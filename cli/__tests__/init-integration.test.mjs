@@ -407,10 +407,10 @@ describe("chorus init — end-to-end (real registry, injected collaborators)", (
     const text = io.lines.join("\n");
     // opencode installed + pi unsupported → no FAILED outcome → exit 0.
     expect(code).toBe(0);
-    // opencode → offline (parked for the `chorus mcp` proxy, no daemonWake field);
-    // pi → pi (wakeable) but not opted in → daemonWake:false.
-    expect(appended.map((a) => a.agentType)).toEqual(["offline", "pi"]);
-    expect(appended[0]).not.toHaveProperty("daemonWake"); // opencode offline
+    // opencode → opencode (wakeable via ACP) and pi → pi (wakeable), neither opted in
+    // → daemonWake:false.
+    expect(appended.map((a) => a.agentType)).toEqual(["opencode", "pi"]);
+    expect(appended[0].daemonWake).toBe(false); // opencode wakeable, not opted in
     expect(appended[1].daemonWake).toBe(false); // pi wakeable, not opted in
     expect(text).toContain("opencode: installed");
     expect(text).toContain("pi: unsupported"); // pi binary absent → graceful degrade

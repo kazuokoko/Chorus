@@ -298,6 +298,24 @@ export function readOpencodeInstallState({ env = process.env } = {}) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// ACP-stdio backends (devin / agy / myagent) — nothing to install into the agent.
+// The daemon wakes them with `<bin> acp` (cli/acp-spawner.mjs) and injects the
+// Chorus MCP server + the agent's own credentials into every ACP session, so there
+// is no plugin or config file to write. The step only confirms the CLI is reachable;
+// `chorus agents add` still seeds the key and (opt-in) enables daemon waking.
+// ---------------------------------------------------------------------------
+export function installAcp(agentId, bin) {
+  return function install(ctx) {
+    const env = ctx.env ?? process.env;
+    const override = env[`CHORUS_${agentId.toUpperCase()}_PATH`];
+    const present = override ? existsSync(override) : binaryOnPath([bin], { env });
+    return out(agentId, SKIPPED, present
+      ? `no plugin needed: woken via \`${bin} acp\` with Chorus MCP injected per session`
+      : `no plugin needed, but \`${bin}\` was not found on PATH — install it or set CHORUS_${agentId.toUpperCase()}_PATH before enabling daemon waking`);
+  };
+}
+
 export function installOpencode(ctx) {
   const run = ctx.run ?? runCommand;
   const env = ctx.env ?? process.env;

@@ -12,7 +12,7 @@
 //      "claude-code" EXPLICITLY here. No caller ever passes the raw init id
 //      through to daemon.json; every write goes through agentTypeForSelection.
 //   2. Any selection the daemon cannot wake as a first-class backend
-//      (opencode / openclaw / hermes, and dsh while its harness is dormant/offline)
+//      (openclaw / hermes, and dsh while its harness is dormant/offline)
 //      maps to the non-wakeable "offline" classification. Its key is still parked
 //      in agents[] for the `chorus mcp` proxy, but the daemon builds no spawner
 //      and dispatches no wake (spawner-select.mjs fail-closes on "offline").
@@ -22,7 +22,7 @@
 // woken as claude-code.
 
 /**
- * Selection id → daemon agentType. claude/codex/kiro/pi/trae are wakeable backends;
+ * Selection id → daemon agentType. claude/codex/kiro/pi/trae and the ACP-stdio backends (opencode/devin/agy/myagent) are wakeable;
  * everything else is classified offline. `dsh` maps to offline because the dsh
  * harness is de-advertised (offline) — re-map it here to bring it back online.
  * @type {Readonly<Record<string, string>>}
@@ -33,7 +33,10 @@ export const SELECTION_TO_AGENT_TYPE = Object.freeze({
   kiro: "kiro",
   pi: "pi", // wakeable via PiSpawner (add-daemon-pi-backend)
   trae: "trae", // wakeable via CodexSpawner({ profile: CODEX_FAMILY.trae }) (add-trae-cli-backend)
-  opencode: "offline",
+  opencode: "opencode", // wakeable via AcpSpawner (`opencode acp`, ACP stdio)
+  devin: "devin", // wakeable via AcpSpawner (`devin acp`)
+  agy: "agy", // wakeable via AcpSpawner (`agy acp`)
+  myagent: "myagent", // wakeable via AcpSpawner (`myagent acp`, a goose build)
   openclaw: "offline",
   dsh: "offline",
   // Hermes presence + wakes come from the Hermes plugin's OWN gateway connection

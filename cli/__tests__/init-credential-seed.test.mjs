@@ -287,13 +287,24 @@ describe("seedCredentials — single agent", () => {
     expect(append.calls[0]).toMatchObject({ url: "https://p", apiKey: "cho_p" });
   });
 
-  it("classifies a non-wakeable selection (opencode) as offline", async () => {
+  it("classifies a non-wakeable selection (openclaw) as offline", async () => {
     const append = fakeAppend();
     const res = await seedCredentials(
-      baseCtx({ selection: ["opencode"], flags: { url: "https://c", apiKey: "cho_o" }, appendAgent: append }),
+      baseCtx({ selection: ["openclaw"], flags: { url: "https://c", apiKey: "cho_o" }, appendAgent: append }),
     );
     expect([].concat(res)[0].action).toBe(SEEDED);
     expect(append.calls[0]).toMatchObject({ agentType: "offline" });
+  });
+});
+
+describe("seedCredentials — ACP-stdio backends", () => {
+  it.each(["opencode", "devin", "agy", "myagent"])("seeds %s as a wakeable agent of the same type and honours --daemon-wake-all", async (id) => {
+    const append = fakeAppend();
+    const res = await seedCredentials(
+      baseCtx({ selection: [id], flags: { url: "https://c", apiKey: "cho_a", daemonWakeAll: true }, appendAgent: append }),
+    );
+    expect([].concat(res)[0].action).toBe(SEEDED);
+    expect(append.calls[0]).toMatchObject({ agentType: id, daemonWake: true });
   });
 });
 
@@ -303,12 +314,12 @@ describe("seedCredentials — multiple agents (one key each)", () => {
     const res = await seedCredentials(
       baseCtx({
         io: { log: () => {}, isTTY: true },
-        selection: ["claude", "codex", "opencode"],
+        selection: ["claude", "codex", "openclaw"],
         flags: { url: "https://c" },
         promptFn: async (q) => {
           if (q.includes("claude")) return "cho_claude";
           if (q.includes("codex")) return "cho_codex";
-          if (q.includes("opencode")) return "cho_open";
+          if (q.includes("openclaw")) return "cho_open";
           return "";
         },
         appendAgent: append,
@@ -384,7 +395,7 @@ describe("seedCredentials — daemonWake opt-in (default off; offline omits the 
   it("an offline agent gets NO daemonWake field (can never wake)", async () => {
     const append = fakeAppend();
     await seedCredentials(
-      baseCtx({ selection: ["opencode"], flags: { url: "https://c", apiKey: "cho_o", daemonWakeAll: true }, appendAgent: append }),
+      baseCtx({ selection: ["openclaw"], flags: { url: "https://c", apiKey: "cho_o", daemonWakeAll: true }, appendAgent: append }),
     );
     expect(append.calls[0].agentType).toBe("offline");
     expect(append.calls[0]).not.toHaveProperty("daemonWake");
@@ -1440,7 +1451,7 @@ describe("seedCredentials — hermes not detected", () => {
   it("does not park a key for hermes when the hermes CLI is not on PATH, and the next agent still gets the prefill", async () => {
     const append = fakeAppend();
     const res = await seedCredentials(baseCtx({
-      selection: ["hermes", "opencode"],
+      selection: ["hermes", "openclaw"],
       flags: { url: "https://c.example", apiKey: "cho_first" },
       appendAgent: append,
       binaryOnPath: () => false,

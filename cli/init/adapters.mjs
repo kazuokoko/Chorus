@@ -15,6 +15,7 @@
 //   - pi       : bin `pi`;       dir ~/.pi|~/.config/pi       (NOT independently verified — probe both; see NOTE)
 //   - dsh      : bin `dsh`;      dir $DSH_HOME|~/.dsh         ($DSH_HOME per dsh integration; see NOTE)
 //   - hermes   : bin `hermes`;   dir $HERMES_HOME|~/.hermes   (hermes_constants.get_hermes_home: HERMES_HOME env → ~/.hermes)
+//   - devin / agy / myagent : ACP-stdio backends (`<bin> acp`); no plugin install, config dirs are best-effort probes
 //   - trae     : bin `traecli` (also `trae-cli`); dir $TRAE_HOME|~/.trae  (traecli 0.209.1: TRAE_HOME overrides ~/.trae)
 //
 // NOTE: openclaw / pi / dsh config-dir specifics were not verifiable on this
@@ -40,6 +41,7 @@ import {
   installPi,
   installHermes,
   installTrae,
+  installAcp,
   readCodexInstallState,
   readOpencodeInstallState,
   readDshInstallState,
@@ -105,6 +107,11 @@ export const AGENT_DESCRIPTORS = [
   { id: "dsh", displayName: "DeepSeek Harness (dsh)", binaries: ["dsh"], configDirs: ["$DSH_HOME", "~/.dsh"], readState: readDshInstallState, install: installDsh },
   { id: "hermes", displayName: "Hermes", binaries: ["hermes"], configDirs: ["$HERMES_HOME", "~/.hermes"], readState: readHermesInstallState, install: installHermes },
   { id: "trae", displayName: "TRAE CLI", binaries: ["traecli", "trae-cli"], configDirs: ["$TRAE_HOME", "~/.trae"], readState: readTraeInstallState, install: installTrae },
+  // ACP-stdio backends (woken via `<bin> acp`, see cli/acp-spawner.mjs): no plugin to
+  // install — the daemon injects the Chorus MCP server into each ACP session.
+  { id: "devin", displayName: "Devin", binaries: ["devin"], configDirs: ["~/.config/devin", "~/.devin"], install: installAcp("devin", "devin") },
+  { id: "agy", displayName: "Antigravity (agy)", binaries: ["agy"], configDirs: ["~/.agy", "~/.config/agy"], install: installAcp("agy", "agy") },
+  { id: "myagent", displayName: "MyAgent (goose)", binaries: ["myagent"], configDirs: ["~/.config/goose", "~/.config/myagent"], install: installAcp("myagent", "myagent") },
 ];
 
 /**

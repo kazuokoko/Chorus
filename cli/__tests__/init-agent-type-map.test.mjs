@@ -25,8 +25,14 @@ describe("agentTypeForSelection", () => {
     expect(agentTypeForSelection("pi")).toBe("pi");
   });
 
-  it("classifies non-wakeable backends (opencode/openclaw/dsh) as offline", () => {
-    expect(agentTypeForSelection("opencode")).toBe("offline");
+  it("maps the ACP-stdio backends (opencode/devin/agy/myagent) to wakeable agent types of the same name", () => {
+    for (const id of ["opencode", "devin", "agy", "myagent"]) {
+      expect(agentTypeForSelection(id)).toBe(id);
+      expect(isWakeableAgentType(agentTypeForSelection(id))).toBe(true);
+    }
+  });
+
+  it("classifies non-wakeable backends (openclaw/dsh) as offline", () => {
     expect(agentTypeForSelection("openclaw")).toBe("offline");
     expect(agentTypeForSelection("dsh")).toBe("offline");
   });
