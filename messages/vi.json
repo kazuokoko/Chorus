@@ -1503,6 +1503,9 @@
         "opencode": "OpenCode",
         "openClaw": "OpenClaw",
         "hermes": "Hermes",
+        "devin": "Devin",
+        "agy": "Antigravity",
+        "myagent": "MyAgent (goose)",
         "other": "Agent khác"
       },
       "profileStep": {
@@ -1536,6 +1539,12 @@
         "step1Tip": "Mẹo: Thêm chúng vào ~/.bashrc hoặc ~/.zshrc để Kiro CLI đọc được khi khởi động.",
         "step2Title": "Bước 2: Chạy chorus agents add",
         "step2Tip": "chorus agents add cài các skill, agent, steering của Chorus và chorus MCP server vào ~/.kiro ở phạm vi toàn cục, nên Chorus khả dụng ở mọi thư mục. Nó đọc CHORUS_URL và CHORUS_API_KEY từ môi trường của bạn (Bước 1). Để cài vào thư mục khác, hãy đặt KIRO_DIR trước khi chạy. Lệnh đầu tiên cài Chorus CLI mới nhất ở phạm vi toàn cục."
+      },
+      "acp": {
+        "step1Title": "Bước 1: Đặt biến môi trường",
+        "step1Tip": "Không cần lưu lâu dài — chorus agents add (Bước 2) sẽ tự lấy chúng.",
+        "step2Title": "Bước 2: Chạy chorus agents add",
+        "step2Tip": "chorus agents add lưu key của agent này vào ~/.chorus/daemon.json. --daemon-wake cho phép Chorus daemon đánh thức nó qua `{bin} acp`, với Chorus MCP server được đưa vào mỗi phiên — không cần cài plugin. Hãy bảo đảm CLI {bin} có trong PATH (hoặc đặt {envVar}) và bản Chorus CLI của bạn hỗ trợ backend ACP, rồi khởi động lại daemon."
       },
       "hermes": {
         "step1Title": "Bước 1: Cài đặt Hermes Agent",

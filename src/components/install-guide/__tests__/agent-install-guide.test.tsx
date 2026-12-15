@@ -50,11 +50,14 @@ const TAB_NAMES = [
   "OpenCode",
   "OpenClaw",
   "Hermes",
+  "Devin",
+  "Antigravity",
+  "MyAgent (goose)",
   "Other Agents",
 ];
 
 describe("AgentInstallGuide dsh onboarding", () => {
-  it("renders ten ordered, non-shrinking tabs in a horizontally scrollable row", () => {
+  it("renders thirteen ordered, non-shrinking tabs in a horizontally scrollable row", () => {
     const { container } = render(<AgentInstallGuide apiKey={null} />);
     const tabList = container.querySelector<HTMLElement>('[data-slot="tabs-list"]');
 
@@ -188,6 +191,23 @@ describe("AgentInstallGuide dsh onboarding", () => {
       expect(screen.getByText(init)).toBeTruthy();
       expect(screen.queryByText(/npx @chorus-aidlc\/chorus agents add/)).toBeNull();
     }
+  });
+
+  it.each([
+    { tab: "Devin", id: "devin", bin: "devin", env: "CHORUS_DEVIN_PATH" },
+    { tab: "Antigravity", id: "agy", bin: "agy", env: "CHORUS_AGY_PATH" },
+    { tab: "MyAgent (goose)", id: "myagent", bin: "myagent", env: "CHORUS_MYAGENT_PATH" },
+  ])("shows the ACP setup for $tab with the live key and daemon-wake flag", async ({ tab, id, bin, env }) => {
+    const user = userEvent.setup();
+    render(<AgentInstallGuide apiKey="cho_live_key" />);
+
+    await user.click(screen.getByRole("tab", { name: tab }));
+    expect(screen.getByText(/export CHORUS_API_KEY="cho_live_key"/)).toBeTruthy();
+    expect(
+      screen.getByText(new RegExp(`chorus agents add --agents ${id} --daemon-wake ${id}`)),
+    ).toBeTruthy();
+    expect(screen.getByText(new RegExp(`${bin} acp.*${env}`))).toBeTruthy();
+    expect(screen.queryByText(/npm install -g/)).toBeNull();
   });
 
   it("removes the manual default-agent step from Codex only", async () => {

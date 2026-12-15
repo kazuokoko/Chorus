@@ -1491,6 +1491,9 @@
         "opencode": "OpenCode",
         "openClaw": "OpenClaw",
         "hermes": "Hermes",
+        "devin": "Devin",
+        "agy": "Antigravity",
+        "myagent": "MyAgent (goose)",
         "other": "その他のエージェント"
       },
       "profileStep": {
@@ -1524,6 +1527,12 @@
         "step1Tip": "ヒント：Kiro CLI が起動時に読み取れるよう、~/.bashrc または ~/.zshrc に追加してください。",
         "step2Title": "ステップ 2：chorus agents add を実行",
         "step2Tip": "chorus agents add は Chorus の skills、agents、steering、および chorus MCP サーバーを ~/.kiro にグローバルインストールし、Chorus をどのディレクトリでも利用できるようにします。CHORUS_URL と CHORUS_API_KEY は環境変数（ステップ 1）から読み取ります。別のディレクトリにインストールするには、実行前に KIRO_DIR を設定してください。 最初のコマンドは最新の Chorus CLI をグローバルにインストールします。"
+      },
+      "acp": {
+        "step1Title": "ステップ 1：環境変数を設定",
+        "step1Tip": "永続化は不要です — chorus agents add（ステップ 2）が自動で読み取ります。",
+        "step2Title": "ステップ 2：chorus agents add を実行",
+        "step2Tip": "chorus agents add はこのエージェントのキーを ~/.chorus/daemon.json に保存します。--daemon-wake を付けると、Chorus daemon が `{bin} acp` 経由でエージェントを起動し、各セッションに Chorus MCP サーバーが注入されます — プラグインのインストールは不要です。{bin} CLI が PATH にあること（または {envVar} を設定）と、お使いの Chorus CLI が ACP バックエンドに対応していることを確認し、daemon を再起動してください。"
       },
       "hermes": {
         "step1Title": "ステップ 1：Hermes Agent をインストール",

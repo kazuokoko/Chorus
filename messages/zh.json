@@ -1491,6 +1491,9 @@
         "opencode": "OpenCode",
         "openClaw": "OpenClaw",
         "hermes": "Hermes",
+        "devin": "Devin",
+        "agy": "Antigravity",
+        "myagent": "MyAgent (goose)",
         "other": "其他智能体"
       },
       "profileStep": {
@@ -1524,6 +1527,12 @@
         "step1Tip": "提示：将这些添加到 ~/.bashrc 或 ~/.zshrc，Kiro CLI 会在启动时读取这两个变量。",
         "step2Title": "第 2 步：运行 chorus agents add",
         "step2Tip": "chorus agents add 会把 Chorus 的 skills、agents、steering 以及 chorus MCP 服务器全局安装到 ~/.kiro，使 Chorus 在任意目录下均可用。它会从环境变量（第 1 步）读取 CHORUS_URL 和 CHORUS_API_KEY。若想安装到其他目录，运行前先设置 KIRO_DIR。 上面第一条命令会全局安装最新版本的 Chorus CLI。"
+      },
+      "acp": {
+        "step1Title": "步骤 1：设置环境变量",
+        "step1Tip": "无需持久保存 — chorus agents add（步骤 2）会自动读取。",
+        "step2Title": "步骤 2：运行 chorus agents add",
+        "step2Tip": "chorus agents add 会把该智能体的密钥保存到 ~/.chorus/daemon.json。--daemon-wake 让 Chorus daemon 通过 `{bin} acp` 唤醒它，并在每个会话中注入 Chorus MCP server — 无需安装插件。请确保 {bin} CLI 在 PATH 中（或设置 {envVar}），且你的 Chorus CLI 版本支持 ACP 后端，然后重启 daemon。"
       },
       "hermes": {
         "step1Title": "第 1 步：安装 Hermes Agent",

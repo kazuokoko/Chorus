@@ -1491,6 +1491,9 @@
         "opencode": "OpenCode",
         "openClaw": "OpenClaw",
         "hermes": "Hermes",
+        "devin": "Devin",
+        "agy": "Antigravity",
+        "myagent": "MyAgent (goose)",
         "other": "Other Agents"
       },
       "profileStep": {
@@ -1524,6 +1527,12 @@
         "step1Tip": "Tip: Add these to ~/.bashrc or ~/.zshrc so Kiro CLI can read them on startup.",
         "step2Title": "Step 2: Run chorus agents add",
         "step2Tip": "chorus agents add installs the Chorus skills, agents, steering, and the chorus MCP server into ~/.kiro globally, so Chorus is available in every directory. It reads CHORUS_URL and CHORUS_API_KEY from your environment (Step 1). To install into a different directory, set KIRO_DIR before running. The first command installs the latest Chorus CLI globally."
+      },
+      "acp": {
+        "step1Title": "Step 1: Set environment variables",
+        "step1Tip": "No need to persist these — chorus agents add (Step 2) picks them up.",
+        "step2Title": "Step 2: Run chorus agents add",
+        "step2Tip": "chorus agents add stores this agent's key in ~/.chorus/daemon.json. --daemon-wake lets the Chorus daemon wake it through `{bin} acp`, with the Chorus MCP server injected into every session — no plugin to install. Make sure the {bin} CLI is on PATH (or set {envVar}) and that your Chorus CLI build supports ACP backends, then restart the daemon."
       },
       "hermes": {
         "step1Title": "Step 1: Install Hermes Agent",

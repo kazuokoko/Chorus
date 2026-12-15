@@ -15,6 +15,13 @@ interface AgentInstallGuideProps {
   apiKey: string | null;
 }
 
+// ACP-stdio backends: no plugin to install; the daemon wakes them via `<bin> acp`.
+const ACP_AGENTS = [
+  { id: "devin", bin: "devin", envVar: "CHORUS_DEVIN_PATH" },
+  { id: "agy", bin: "agy", envVar: "CHORUS_AGY_PATH" },
+  { id: "myagent", bin: "myagent", envVar: "CHORUS_MYAGENT_PATH" },
+] as const;
+
 export function AgentInstallGuide({ apiKey }: AgentInstallGuideProps) {
   const t = useTranslations("onboarding");
   const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -64,6 +71,11 @@ export function AgentInstallGuide({ apiKey }: AgentInstallGuideProps) {
             <TabsTrigger value="hermes" className="shrink-0">
               {t("install.tabs.hermes")}
             </TabsTrigger>
+            {ACP_AGENTS.map((a) => (
+              <TabsTrigger key={a.id} value={a.id} className="shrink-0">
+                {t(`install.tabs.${a.id}`)}
+              </TabsTrigger>
+            ))}
             <TabsTrigger value="other" className="shrink-0">
               {t("install.tabs.other")}
             </TabsTrigger>
@@ -468,6 +480,39 @@ hermes gateway start`}
               </p>
             </div>
           </TabsContent>
+
+          {/* ACP-stdio agents (woken by the daemon through `<bin> acp`) */}
+          {ACP_AGENTS.map((a) => (
+            <TabsContent key={a.id} value={a.id} className="mt-4 space-y-4">
+              <div>
+                <h3 className="mb-2 text-sm font-medium text-foreground">
+                  {t("install.acp.step1Title")}
+                </h3>
+                <CodeBlock
+                  language="bash"
+                  code={`export CHORUS_URL="${origin}"\nexport CHORUS_API_KEY="${displayKey}"`}
+                />
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {t("install.acp.step1Tip")}
+                </p>
+              </div>
+
+              <div>
+                <h3 className="mb-2 text-sm font-medium text-foreground">
+                  {t("install.acp.step2Title")}
+                </h3>
+                <CodeBlock
+                  language="bash"
+                  code={`chorus agents add --agents ${a.id} --daemon-wake ${a.id}`}
+                />
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {t("install.acp.step2Tip", { bin: a.bin, envVar: a.envVar })}
+                </p>
+              </div>
+
+              {profileStep}
+            </TabsContent>
+          ))}
 
           {/* Other Agents Tab */}
           <TabsContent value="other" className="mt-4 space-y-4">
