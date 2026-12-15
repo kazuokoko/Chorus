@@ -30,6 +30,7 @@ import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import ko from "../../../messages/ko.json";
 import ja from "../../../messages/ja.json";
+import viMessages from "../../../messages/vi.json";
 
 type MessageNode = string | { [key: string]: MessageNode };
 type Messages = Record<string, MessageNode>;
@@ -42,6 +43,7 @@ const MESSAGES: Record<string, Messages> = {
   zh: zh as Messages,
   ko: ko as Messages,
   ja: ja as Messages,
+  vi: viMessages as Messages,
 };
 
 const REFERENCE: Locale = defaultLocale; // en

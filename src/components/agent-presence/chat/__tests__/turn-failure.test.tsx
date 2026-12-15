@@ -12,6 +12,7 @@ import en from "../../../../../messages/en.json";
 import zh from "../../../../../messages/zh.json";
 import ja from "../../../../../messages/ja.json";
 import ko from "../../../../../messages/ko.json";
+import viMessages from "../../../../../messages/vi.json";
 import { TurnBand } from "../turn-band";
 
 // The transcript renderer has its own Markdown tests. Diagnostics must never use it.
@@ -21,7 +22,7 @@ vi.mock("@/components/markdown-content", () => ({
   ),
 }));
 
-const messages = { en, zh, ja, ko };
+const messages = { en, zh, ja, ko, vi: viMessages };
 const wakeError: WakeError = {
   kind: "execution",
   source: "codex",

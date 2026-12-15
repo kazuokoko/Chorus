@@ -15,10 +15,13 @@ const GITHUB_URL = "https://github.com/Chorus-AIDLC/Chorus";
 const DOCS_BASE = "https://doc.chorus-ai.dev";
 
 // The docs site serves `en` at the unprefixed root and every other locale under
-// a `/<locale>` path prefix (zh / ja / ko). Keep this in lockstep with the app's
+// a `/<locale>` path prefix (zh / ja / ko). Locales without a translated docs
+// site (vi) fall back to the English root. Keep this in lockstep with the app's
 // supported locale set in src/i18n/config.ts.
+const DOCS_LOCALES_WITHOUT_SITE = new Set(["en", "vi"]);
+
 export function docsUrlForLocale(locale: string): string {
-  return locale === "en" ? DOCS_BASE : `${DOCS_BASE}/${locale}`;
+  return DOCS_LOCALES_WITHOUT_SITE.has(locale) ? DOCS_BASE : `${DOCS_BASE}/${locale}`;
 }
 
 interface ResourceLinksProps {
