@@ -18,6 +18,7 @@
 
 import { ClaudeSpawner } from "./claude-spawner.mjs";
 import { CodexSpawner } from "./codex-spawner.mjs";
+import { AcpSpawner, acpFamilyProfile } from "./acp-spawner.mjs";
 import { CODEX_FAMILY } from "./codex-family.mjs";
 import { DshSpawner } from "./dsh-spawner.mjs";
 import { KiroSpawner } from "./kiro-spawner.mjs";
@@ -93,6 +94,12 @@ export function selectSpawner(agentType, opts = {}) {
     // pi is a first-class wakeable backend — an explicit branch so it NEVER falls
     // through to the claude-code default below (nor is treated as offline).
     return new PiSpawner(opts);
+  }
+  const acpProfile = acpFamilyProfile(agentType);
+  if (acpProfile) {
+    // ACP-stdio backends (opencode / devin / agy): `<bin> acp` speaks the Agent
+    // Client Protocol — one generic spawner serves all of them.
+    return new AcpSpawner(acpProfile, opts);
   }
   return new ClaudeSpawner(opts);
 }

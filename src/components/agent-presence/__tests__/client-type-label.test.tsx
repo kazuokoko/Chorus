@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import en from "../../../../messages/en.json";
 import ja from "../../../../messages/ja.json";
 import ko from "../../../../messages/ko.json";
+import viMessages from "../../../../messages/vi.json";
 import zh from "../../../../messages/zh.json";
 import { useClientTypeLabel } from "@/components/agent-presence/hooks";
 
@@ -53,6 +54,18 @@ describe("useClientTypeLabel", () => {
   it("defines clientDsh in every supported locale", () => {
     for (const messages of [en, zh, ja, ko]) {
       expect(messages.agentConnections.clientDsh).toBe("DeepSeek Harness");
+    }
+  });
+
+  it("renders labels for the ACP-stdio client types and defines them in every locale", () => {
+    const { result } = renderHook(() => useClientTypeLabel());
+    const expected = { opencode: "OpenCode", devin: "Devin", agy: "Antigravity", myagent: "MyAgent" };
+    for (const [type, label] of Object.entries(expected)) expect(result.current(type)).toBe(label);
+    for (const messages of [en, zh, ja, ko, viMessages]) {
+      expect(messages.agentConnections.clientOpencode).toBe("OpenCode");
+      expect(messages.agentConnections.clientDevin).toBe("Devin");
+      expect(messages.agentConnections.clientAgy).toBe("Antigravity");
+      expect(messages.agentConnections.clientMyagent).toBe("MyAgent");
     }
   });
 });

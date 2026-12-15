@@ -28,7 +28,7 @@ import { loginFilePath } from "./credentials.mjs";
  * an OfflineSpawner that refuses to spawn) — an offline value MUST NOT fall through
  * to the claude-code default and wake it. `chorus agents add` maps every non-wakeable
  * selected agent (opencode/openclaw) to this classification. */
-export const KNOWN_AGENTS = ["claude-code", "codex", "kiro", "dsh", "pi", "trae", "offline"];
+export const KNOWN_AGENTS = ["claude-code", "codex", "kiro", "dsh", "pi", "trae", "opencode", "devin", "agy", "myagent", "offline"];
 
 /** The default agent backend when neither --agent nor CHORUS_AGENT is set. */
 export const DEFAULT_AGENT = "claude-code";
@@ -49,6 +49,10 @@ export function backendCli(agentType) {
   // TRAE CLI (Codex fork). Literals must match CODEX_FAMILY.trae (binaries.posix[0]
   // / pathEnv) — asserted by cli/__tests__/trae-registry.test.mjs.
   if (agentType === "trae") return { name: "traecli", envVar: "CHORUS_TRAE_PATH" };
+  if (agentType === "opencode") return { name: "opencode", envVar: "CHORUS_OPENCODE_PATH" };
+  if (agentType === "devin") return { name: "devin", envVar: "CHORUS_DEVIN_PATH" };
+  if (agentType === "agy") return { name: "agy", envVar: "CHORUS_AGY_PATH" };
+  if (agentType === "myagent") return { name: "myagent", envVar: "CHORUS_MYAGENT_PATH" };
   // `offline` has no CLI to resolve — it is never woken (see backendClientType).
   // The daemon does not probe a binary for it; this explicit descriptor keeps the
   // return sensible if some banner path ever reads it (CHORUS_AGENT selects the
@@ -71,6 +75,10 @@ export function backendClientType(agentType) {
   if (agentType === "dsh") return "dsh";
   if (agentType === "pi") return "pi";
   if (agentType === "trae") return "trae";
+  // ACP-stdio backends self-report their own clientType. Requires the matching
+  // patch to the server's connection-registration allowlist (chunk 3839,
+  // `x=[...]` in .next/standalone) which is extended with these three values.
+  if (agentType === "opencode" || agentType === "devin" || agentType === "agy" || agentType === "myagent") return agentType;
   // `offline` is a non-wakeable classification — the daemon SHALL NOT register it
   // as a wakeable connection (daemon-multi-agent spec). It must therefore NOT
   // fall through to the `claude_code` default (which would make an offline agent
