@@ -1508,6 +1508,7 @@
         "myagent": "MyAgent (goose)",
         "other": "Agent khác"
       },
+      "daemonWakeNote": "Tùy chọn: --daemon-wake cho phép Chorus daemon đánh thức agent này khi có công việc được giao. Nếu bỏ qua, agent chỉ kết nối khi bạn tự chạy nó.",
       "profileStep": {
         "title": "Bước 3 (tùy chọn): Đặt agent mặc định cho Chorus CLI",
         "desc": "chorus agents add in ra một dòng export CHORUS_AGENT_PROFILE cho mỗi agent đã cấu hình. Thêm một dòng vào shell của bạn để đặt agent mà chorus CLI mặc định đóng vai; key của nó được lấy từ ~/.chorus/daemon.json."

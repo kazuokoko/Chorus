@@ -1496,6 +1496,7 @@
         "myagent": "MyAgent (goose)",
         "other": "その他のエージェント"
       },
+      "daemonWakeNote": "任意：--daemon-wake を付けると、割り当てられた作業があるときに Chorus daemon がこのエージェントを起動します。付けない場合、エージェントはあなた自身が起動したときだけ接続します。",
       "profileStep": {
         "title": "ステップ 3（任意）：Chorus CLI のデフォルトエージェントを設定",
         "desc": "chorus agents add は設定した各エージェントについて export CHORUS_AGENT_PROFILE の行を出力します。そのうちの1行をシェルに追加すると、chorus CLI がデフォルトでどのエージェントとして動作するかを設定できます。鍵は ~/.chorus/daemon.json から解決されます。"

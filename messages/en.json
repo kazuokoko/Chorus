@@ -1496,6 +1496,7 @@
         "myagent": "MyAgent (goose)",
         "other": "Other Agents"
       },
+      "daemonWakeNote": "Optional: --daemon-wake lets the Chorus daemon wake this agent for dispatched work. Without it, the agent only connects when you run it yourself.",
       "profileStep": {
         "title": "Step 3 (optional): Set the default agent for the Chorus CLI",
         "desc": "chorus agents add prints an export CHORUS_AGENT_PROFILE line for each configured agent. Add one to your shell to set which agent the chorus CLI acts as by default; its key is resolved from ~/.chorus/daemon.json."

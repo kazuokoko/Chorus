@@ -27,6 +27,10 @@ export function AgentInstallGuide({ apiKey }: AgentInstallGuideProps) {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const displayKey = apiKey || "<YOUR_API_KEY>";
 
+  const wakeNote = (
+    <p className="mt-1 text-xs text-muted-foreground">{t("install.daemonWakeNote")}</p>
+  );
+
   const profileStep = (
     <div>
       <h3 className="mb-2 text-sm font-medium text-foreground">
@@ -102,11 +106,12 @@ export function AgentInstallGuide({ apiKey }: AgentInstallGuideProps) {
               </h3>
               <CodeBlock
                 language="bash"
-                code={`npm install -g @chorus-aidlc/chorus\nchorus agents add --agents claude`}
+                code={`npm install -g @chorus-aidlc/chorus\nchorus agents add --agents claude --daemon-wake claude`}
               />
               <p className="mt-2 text-xs text-muted-foreground">
                 {t("install.claudeCode.step2Tip")}
               </p>
+              {wakeNote}
             </div>
           </TabsContent>
 
@@ -131,11 +136,12 @@ export function AgentInstallGuide({ apiKey }: AgentInstallGuideProps) {
               </h3>
               <CodeBlock
                 language="bash"
-                code={`npm install -g @chorus-aidlc/chorus\nchorus agents add --agents codex`}
+                code={`npm install -g @chorus-aidlc/chorus\nchorus agents add --agents codex --daemon-wake codex`}
               />
               <p className="mt-2 text-xs text-muted-foreground">
                 {t("install.codex.step2Tip")}
               </p>
+              {wakeNote}
             </div>
 
           </TabsContent>
@@ -161,11 +167,12 @@ export function AgentInstallGuide({ apiKey }: AgentInstallGuideProps) {
               </h3>
               <CodeBlock
                 language="bash"
-                code={`npm install -g @chorus-aidlc/chorus\nchorus agents add --agents trae`}
+                code={`npm install -g @chorus-aidlc/chorus\nchorus agents add --agents trae --daemon-wake trae`}
               />
               <p className="mt-2 text-xs text-muted-foreground">
                 {t("install.trae.step2Tip")}
               </p>
+              {wakeNote}
             </div>
 
             <div>
@@ -209,11 +216,12 @@ export function AgentInstallGuide({ apiKey }: AgentInstallGuideProps) {
               </h3>
               <CodeBlock
                 language="bash"
-                code={`npm install -g @chorus-aidlc/chorus\nchorus agents add --agents kiro`}
+                code={`npm install -g @chorus-aidlc/chorus\nchorus agents add --agents kiro --daemon-wake kiro`}
               />
               <p className="mt-2 text-xs text-muted-foreground">
                 {t("install.kiro.step2Tip")}
               </p>
+              {wakeNote}
             </div>
 
             {profileStep}
@@ -240,11 +248,12 @@ export function AgentInstallGuide({ apiKey }: AgentInstallGuideProps) {
               </h3>
               <CodeBlock
                 language="bash"
-                code={`npm install -g @chorus-aidlc/chorus\nchorus agents add --agents pi`}
+                code={`npm install -g @chorus-aidlc/chorus\nchorus agents add --agents pi --daemon-wake pi`}
               />
               <p className="mt-2 text-xs text-muted-foreground">
                 {t("install.pi.step2Tip")}
               </p>
+              {wakeNote}
             </div>
 
             {profileStep}
@@ -322,11 +331,12 @@ export function AgentInstallGuide({ apiKey }: AgentInstallGuideProps) {
               </h3>
               <CodeBlock
                 language="bash"
-                code={`npm install -g @chorus-aidlc/chorus\nchorus agents add --agents opencode`}
+                code={`npm install -g @chorus-aidlc/chorus\nchorus agents add --agents opencode --daemon-wake opencode`}
               />
               <p className="mt-2 text-xs text-muted-foreground">
                 {t("install.opencode.step2Tip")}
               </p>
+              {wakeNote}
             </div>
 
             {profileStep}

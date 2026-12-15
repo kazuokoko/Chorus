@@ -1496,6 +1496,7 @@
         "myagent": "MyAgent (goose)",
         "other": "其他智能体"
       },
+      "daemonWakeNote": "可选：--daemon-wake 让 Chorus daemon 在有派发的工作时唤醒该智能体。不加此参数时，智能体只在你自己运行它时才会连接。",
       "profileStep": {
         "title": "第 3 步（可选）：设置 Chorus CLI 的默认 Agent",
         "desc": "chorus agents add 会为每个配置的 agent 打印一行 export CHORUS_AGENT_PROFILE。把其中一行加入 shell，即可设置 chorus CLI 默认以哪个 agent 身份运行；密钥会从 ~/.chorus/daemon.json 解析。"
