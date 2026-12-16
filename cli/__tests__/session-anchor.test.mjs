@@ -183,7 +183,7 @@ describe("scoped session anchors", () => {
         status: "running",
       }),
     ]);
-    const killer = vi.fn(async (child) => runs[0].finish(130));
+    const killer = vi.fn(async () => runs[0].finish(130));
     const redispatchResume = vi.fn();
     const onControl = createControlHandler({
       waker,

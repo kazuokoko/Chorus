@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { OPERATION_ACTIONS, validateOperation } from "./operation.mjs";
+import { parseScopedAnchor } from "./session-anchor.mjs";
 
 const NOOP_LOGGER = { info() {}, warn() {}, error() {} };
 export const ACTION_TO_TURN_TRIGGER = {
@@ -274,7 +275,14 @@ export class EventRouter {
           ...(instruction.startsWith("[Chorus Tracker Research]") ? { researchOnly: true } : {}),
           ...this.#transport(pending),
         };
-        const key = directIdeaUuid ? `idea:${directIdeaUuid}` : `entity:daemon_session:${pending.sessionId}`;
+        // Mirror waker.keyFor's serialization lane: typed scoped anchors (task/review/
+        // document) share the `session:<anchor>` queue with autonomous wakes, so a
+        // human_instruction cannot run concurrently with a document_workflow turn.
+        const key = parseScopedAnchor(pending.sessionId)
+          ? `session:${pending.sessionId}`
+          : directIdeaUuid
+            ? `idea:${directIdeaUuid}`
+            : `entity:daemon_session:${pending.sessionId}`;
         return this.#enqueue(detail, { key, rootIdeaUuid: directIdeaUuid, directIdeaUuid }, scope, pending, detail.researchOnly);
       }
       if (!notification) {

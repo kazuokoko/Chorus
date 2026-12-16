@@ -301,6 +301,50 @@ describe("document-first wake session anchors", () => {
       }),
     );
   });
+
+  it("keeps directIdeaUuid null for an idea-originated Document with an active document-first run", async () => {
+    const sourceIdeaUuid = "source-idea-1";
+    mocks.resolveDirectIdeaUuid.mockResolvedValue(sourceIdeaUuid);
+    mocks.listConnections.mockResolvedValue([
+      conn("conn-1", "host-a", "/work/a"),
+      conn("conn-origin", "host-b", "/work/doc"),
+    ]);
+    mocks.daemonSessionFindFirst.mockImplementation(async ({ select }: { select?: Record<string, boolean> }) => {
+      if (select?.originConnectionUuid && select?.runtimeCwd) {
+        return { originConnectionUuid: "conn-origin", runtimeCwd: "/work/doc" };
+      }
+      if (select?.originConnectionUuid) return { originConnectionUuid: "conn-origin" };
+      return null;
+    });
+    const documentCtx = ctx({
+      entityType: "document",
+      entityUuid: docUuid,
+      action: "mentioned",
+      sessionAnchorHint: "idea",
+    });
+
+    // Even an idea hint cannot pull an active document-first Document into the Idea chat.
+    expect(await resolveWakeSessionAnchor(documentCtx, sourceIdeaUuid)).toBe(`document:${docUuid}`);
+
+    const result = await createTurnAndResolveTarget(documentCtx);
+    expect(result.sessionId).toBe(`document:${docUuid}`);
+    expect(result.targetConnectionUuid).toBe("conn-origin");
+    expect(result.runtimeCwd).toBe("/work/doc");
+    expect(
+      mocks.daemonSessionFindFirst.mock.calls.some(
+        ([args]) =>
+          args?.where?.sessionId === `document:${docUuid}` &&
+          args?.where?.directIdeaUuid === null,
+      ),
+    ).toBe(true);
+    expect(mocks.resolveOrCreateSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: `document:${docUuid}`,
+        directIdeaUuid: null,
+        originConnectionUuid: "conn-origin",
+      }),
+    );
+  });
 });
 
 describe("document-first pins in notification-turn", () => {

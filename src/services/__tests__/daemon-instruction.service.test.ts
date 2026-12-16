@@ -354,6 +354,67 @@ describe("sendInstruction", () => {
     expect(vi.mocked(projectAccess.canActorAccessProject)).not.toHaveBeenCalled();
   });
 
+  it("document:<uuid> session: enforces Document project editor access and carries projectUuid on the notification", async () => {
+    const documentUuid = "doc-0000-0000-0000-000000000001";
+    mockPrisma.daemonSession.findFirst.mockResolvedValue({
+      agentUuid,
+      sessionId: `document:${documentUuid}`,
+      directIdeaUuid: null,
+      originConnectionUuid: connectionUuid,
+    });
+    vi.mocked(projectAccess.resolveEntityProjectUuid).mockClear();
+    vi.mocked(projectAccess.canActorAccessProject).mockClear();
+
+    await sendInstruction(userAuth, { sessionUuid, instructionText: "continue" });
+
+    expect(vi.mocked(projectAccess.resolveEntityProjectUuid)).toHaveBeenCalledWith(
+      companyUuid,
+      "document",
+      documentUuid,
+    );
+    expect(vi.mocked(projectAccess.canActorAccessProject)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(projectAccess.canActorAccessProject)).toHaveBeenCalledWith(
+      companyUuid,
+      { type: "user", uuid: ownerUuid },
+      "proj-1",
+      "editor",
+    );
+    expect(vi.mocked(projectAccess.canActorAccessProject)).toHaveBeenCalledWith(
+      companyUuid,
+      { type: "agent", uuid: agentUuid },
+      "proj-1",
+      "editor",
+    );
+    const arg = mockNotificationCreate.mock.calls[0][0];
+    expect(arg.entityType).toBe(AD_HOC_ENTITY_TYPE);
+    expect(arg.entityUuid).toBe(`document:${documentUuid}`);
+    expect(arg.projectUuid).toBe("proj-1");
+  });
+
+  it("document:<uuid> session with a deleted Document or lost project access → not visible, no turn", async () => {
+    const documentUuid = "doc-0000-0000-0000-000000000002";
+    mockPrisma.daemonSession.findFirst.mockResolvedValue({
+      agentUuid,
+      sessionId: `document:${documentUuid}`,
+      directIdeaUuid: null,
+      originConnectionUuid: connectionUuid,
+    });
+    vi.mocked(projectAccess.resolveEntityProjectUuid).mockResolvedValueOnce(null);
+    await expect(sendInstruction(userAuth, { sessionUuid, instructionText: "go" }))
+      .rejects.toBeInstanceOf(SessionNotVisibleError);
+    expect(mockNotificationCreate).not.toHaveBeenCalled();
+    expect(mockAssertContinuable).not.toHaveBeenCalled();
+
+    vi.mocked(projectAccess.resolveEntityProjectUuid).mockResolvedValueOnce("proj-1");
+    vi.mocked(projectAccess.canActorAccessProject)
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    await expect(sendInstruction(userAuth, { sessionUuid, instructionText: "go" }))
+      .rejects.toBeInstanceOf(SessionNotVisibleError);
+    expect(mockNotificationCreate).not.toHaveBeenCalled();
+    expect(mockAssertContinuable).not.toHaveBeenCalled();
+  });
+
   it("validates text BEFORE any lookup/turn — empty → InstructionTextError, no session lookup, no create", async () => {
     await expect(
       sendInstruction(userAuth, { sessionUuid, instructionText: "   " }),

@@ -69,6 +69,7 @@ import {
 } from "@/services/daemon-execution.service";
 import { resolveProjectAgentCwdTarget } from "@/services/project-agent-cwd.service";
 import { CONVERSATIONAL_IDEA_DESCRIPTION_MAX_CHARS } from "@/lib/conversational-idea";
+import { parseSessionAnchor } from "@/lib/session-anchor";
 import { toCliSessionView } from "@/services/daemon-cli-lease";
 
 // ===== Constants =====
@@ -294,6 +295,11 @@ function keysOnOwnSessionId(session: { sessionId: string; directIdeaUuid: string
   return session.cliHost != null && session.directIdeaUuid != null && session.sessionId !== session.directIdeaUuid;
 }
 
+/** True for a `document:<uuid>` session anchor, which carries no direct idea by design. */
+function isDocumentAnchoredSession(sessionId: string): boolean {
+  return parseSessionAnchor(sessionId).kind === "document";
+}
+
 /**
  * Feed the SINGLE notification chokepoint a `human_instruction` notification so it creates
  * the `pending` turn on the INTENDED `(agentUuid, sessionId)` session, and return the EXACT
@@ -333,6 +339,7 @@ async function createInstructionTurn(params: {
   const { auth, agentUuid, sessionUuid, sessionId, directIdeaUuid, instructionText } = params;
 
   const lineage = directIdeaUuid != null && !params.keyOnSessionId;
+  const documentAnchored = !lineage && isDocumentAnchoredSession(sessionId);
   const entityType = lineage ? "idea" : AD_HOC_ENTITY_TYPE;
   const entityUuid = lineage ? (directIdeaUuid as string) : sessionId;
 
@@ -341,11 +348,10 @@ async function createInstructionTurn(params: {
   // the same window can never make us return the wrong turn's uuid.
   const { turn } = await notificationService.createReturningTurn({
     companyUuid: auth.companyUuid,
-    // Idea-anchored: the idea's project, so the chokepoint's project-access filter applies.
-    // Ad-hoc: "" (owner-scoped, not tied to a project board). The instruction is not
-    // surfaced in the Activity stream. A session keyed on its own id carries no project on
-    // the notification (delivery re-checks the session's Idea project access instead).
-    projectUuid: lineage ? params.projectUuid ?? "" : "",
+    // Idea-anchored and document-anchored sessions carry their project so the chokepoint's
+    // project-access filter applies. Ad-hoc: "" (owner-scoped, not tied to a project
+    // board). The instruction is not surfaced in the Activity stream.
+    projectUuid: lineage || documentAnchored ? params.projectUuid ?? "" : "",
     projectName: "",
     recipientType: "agent",
     recipientUuid: agentUuid,
@@ -433,24 +439,37 @@ export function deliverTurnPing(params: {
  * Returns `{ turn }`. Throws the typed errors above (mapped by the route). A query/write
  * failure propagates (no silent swallow).
  */
-// Private-project isolation for idea-anchored sessions: the session belongs to its idea's
-// CURRENT project. Both the caller and the session's agent (via its owner) must be able to
-// edit it, else the session is treated as not visible (404 non-disclosure, same as an
-// unowned session). Returns the project uuid ("" for ad-hoc sessions, which are
+// Private-project isolation for idea- and document-anchored sessions: the session belongs
+// to its idea's (or scoped Document's) CURRENT project. Both the caller and the session's
+// agent (via its owner) must be able to edit it, else the session is treated as not visible
+// (404 non-disclosure, same as an unowned session). A document anchor fails closed when the
+// Document no longer resolves. Returns the project uuid ("" for ad-hoc sessions, which are
 // owner-scoped and unaffected) so the notification chokepoint can filter recipients too.
 async function assertIdeaSessionProjectAccess(
   auth: { type: string; companyUuid: string; actorUuid: string },
-  session: { agentUuid: string; directIdeaUuid: string | null },
+  session: { agentUuid: string; directIdeaUuid: string | null; sessionId: string },
 ): Promise<string> {
-  if (!session.directIdeaUuid) return "";
-  const ideaProjectUuid = await resolveEntityProjectUuid(auth.companyUuid, "idea", session.directIdeaUuid);
-  if (!ideaProjectUuid) throw new SessionNotVisibleError();
+  let entityType: "idea" | "document" | null = null;
+  let entityUuid: string | null = null;
+  if (session.directIdeaUuid) {
+    entityType = "idea";
+    entityUuid = session.directIdeaUuid;
+  } else {
+    const anchor = parseSessionAnchor(session.sessionId);
+    if (anchor.kind === "document") {
+      entityType = "document";
+      entityUuid = anchor.entityUuid;
+    }
+  }
+  if (!entityType || !entityUuid) return "";
+  const projectUuid = await resolveEntityProjectUuid(auth.companyUuid, entityType, entityUuid);
+  if (!projectUuid) throw new SessionNotVisibleError();
   const [callerOk, agentOk] = await Promise.all([
-    canActorAccessProject(auth.companyUuid, { type: auth.type, uuid: auth.actorUuid }, ideaProjectUuid, "editor"),
-    canActorAccessProject(auth.companyUuid, { type: "agent", uuid: session.agentUuid }, ideaProjectUuid, "editor"),
+    canActorAccessProject(auth.companyUuid, { type: auth.type, uuid: auth.actorUuid }, projectUuid, "editor"),
+    canActorAccessProject(auth.companyUuid, { type: "agent", uuid: session.agentUuid }, projectUuid, "editor"),
   ]);
   if (!callerOk || !agentOk) throw new SessionNotVisibleError();
-  return ideaProjectUuid;
+  return projectUuid;
 }
 
 export async function sendInstruction(

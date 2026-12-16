@@ -382,32 +382,12 @@ export async function resolveWakeSessionAnchor(
   ctx: WakeNotificationContext,
   directIdeaUuid: string | null,
 ): Promise<string> {
-  if (directIdeaUuid) {
-    if (["human_instruction", "idea_creation_requested", "research_requested"].includes(ctx.action)) {
-      return directIdeaUuid;
-    }
-    if (ctx.sessionAnchorHint) {
-      if (ctx.sessionAnchorHint === "idea") return directIdeaUuid;
-      const hint = parseSessionAnchor(ctx.sessionAnchorHint, directIdeaUuid);
-      if (
-        (hint.kind === "task" || hint.kind === "review") &&
-        await resolveDirectIdeaUuid(ctx.companyUuid, hint.entityType, hint.entityUuid) === directIdeaUuid
-      ) {
-        return hint.sessionId;
-      }
-      // A bad hint falls straight to the Idea, never through task ownership.
-      turnLogger.warn(
-        { sessionAnchorHint: ctx.sessionAnchorHint, directIdeaUuid, companyUuid: ctx.companyUuid },
-        "Invalid wake session anchor hint; using Idea session",
-      );
-      return directIdeaUuid;
-    }
-  }
-
-  // Document-first routing runs BEFORE the no-direct-Idea fallback. Orchestration wakes
-  // (run/document/proposal, plus task wakes addressed to the run orchestrator) share the
-  // stable document session; task implementation wakes for a task's logical assignee are
-  // task-scoped. `directIdeaUuid` stays null and is never populated with a document UUID.
+  // Document-first routing runs BEFORE both the direct-Idea hint/fallback and the
+  // no-direct-Idea fallback. Orchestration wakes (run/document/proposal, plus task wakes
+  // addressed to the run orchestrator) share the stable document session; task
+  // implementation wakes for a task's logical assignee are task-scoped. `directIdeaUuid`
+  // stays null and is never populated with a document UUID, even when an internal
+  // Document also resolves an idea lineage through its source Proposal.
   const documentWorkflow =
     directIdeaUuid === null ||
     ctx.entityType === "document_workflow_run" ||
@@ -431,6 +411,29 @@ export async function resolveWakeSessionAnchor(
     }
     return formatSessionAnchor("document", "document", documentWorkflow.documentUuid);
   }
+
+  if (directIdeaUuid) {
+    if (["human_instruction", "idea_creation_requested", "research_requested"].includes(ctx.action)) {
+      return directIdeaUuid;
+    }
+    if (ctx.sessionAnchorHint) {
+      if (ctx.sessionAnchorHint === "idea") return directIdeaUuid;
+      const hint = parseSessionAnchor(ctx.sessionAnchorHint, directIdeaUuid);
+      if (
+        (hint.kind === "task" || hint.kind === "review") &&
+        await resolveDirectIdeaUuid(ctx.companyUuid, hint.entityType, hint.entityUuid) === directIdeaUuid
+      ) {
+        return hint.sessionId;
+      }
+      // A bad hint falls straight to the Idea, never through task ownership.
+      turnLogger.warn(
+        { sessionAnchorHint: ctx.sessionAnchorHint, directIdeaUuid, companyUuid: ctx.companyUuid },
+        "Invalid wake session anchor hint; using Idea session",
+      );
+      return directIdeaUuid;
+    }
+  }
+
   if (!directIdeaUuid) return ctx.entityUuid;
   if (ctx.entityType === "task") {
     const task = await prisma.task.findFirst({
@@ -1146,8 +1149,21 @@ export async function createTurnAndResolveTarget(
         ctx.entityUuid,
       );
     }
+    // A document-first wake is never idea-anchored, even when an internal Document
+    // carries an idea lineage through its source Proposal (PRD Journey J1). Normalize
+    // before document-anchor derivation, origin lookup, and session persistence so
+    // `directIdeaUuid` stays null for the whole document-first contract.
+    if (
+      directIdeaUuid !== null &&
+      (ctx.entityType === "document_workflow_run" ||
+        ctx.entityType === "document" ||
+        ctx.action.startsWith("document_workflow_")) &&
+      await resolveDocumentWorkflowRoute(ctx)
+    ) {
+      directIdeaUuid = null;
+    }
     // Derive the document-first business anchor BEFORE the session-origin lookup so a
-    // document-first orchestration wake can reuse its existing `document:<uuid>` origin
+    // document-first wake can reuse its existing `document:<uuid>` / `task:<uuid>` origin
     // even when `directIdeaUuid` is null (tech design §D6). Idea-anchored wakes keep
     // their existing deferred derivation so an offline pin never touches ownership reads.
     let sessionId: string | null = null;

@@ -172,6 +172,29 @@ describe("event-router dispatchPendingTurn (backfill re-derivation)", () => {
     expect(n.entityUuid).toBe(adHocSession);
   });
 
+  it("serializes a document-anchored pending human_instruction on the scoped session key", () => {
+    const { enqueued, waker, router } = wirePending();
+    router.dispatchPendingTurn({
+      turnUuid: "turn-doc",
+      sessionId: "document:doc-1",
+      directIdeaUuid: null,
+      trigger: "human_instruction",
+      promptText: "Continue the document workflow.",
+    });
+    expect(enqueued).toHaveLength(1);
+    // Same lane as the waker's autonomous document_workflow wakes (`session:<anchor>`),
+    // so a human instruction cannot launch concurrently with a running document turn.
+    expect(enqueued[0].key).toBe("session:document:doc-1");
+    const [n, key] = waker.markQueued.mock.calls[0];
+    expect(key).toBe("session:document:doc-1");
+    expect(n).toMatchObject({
+      action: "human_instruction",
+      sessionId: "document:doc-1",
+      entityType: "daemon_session",
+      entityUuid: "document:doc-1",
+    });
+  });
+
   it("dedupes a pending turn already handled (shared seen set, keyed turn:<uuid>)", () => {
     const { seen, enqueued, router } = wirePending();
     const turn = {
