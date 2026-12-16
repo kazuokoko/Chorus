@@ -1610,6 +1610,7 @@ describe("revokeProposal", () => {
     ]);
 
     const txMock = {
+      $queryRaw: vi.fn(),
       sessionTaskCheckin: { deleteMany: vi.fn() },
       acceptanceCriterion: { deleteMany: vi.fn() },
       taskDependency: { deleteMany: vi.fn() },
@@ -1690,6 +1691,7 @@ describe("revokeProposal", () => {
     ]);
 
     const txMock = {
+      $queryRaw: vi.fn(),
       sessionTaskCheckin: { deleteMany: vi.fn() },
       acceptanceCriterion: { deleteMany: vi.fn() },
       taskDependency: { deleteMany: vi.fn() },
@@ -1717,6 +1719,7 @@ describe("revokeProposal", () => {
     mockPrisma.document.findMany.mockResolvedValue([]);
 
     const txMock = {
+      $queryRaw: vi.fn(),
       sessionTaskCheckin: { deleteMany: vi.fn() },
       acceptanceCriterion: { deleteMany: vi.fn() },
       taskDependency: { deleteMany: vi.fn() },

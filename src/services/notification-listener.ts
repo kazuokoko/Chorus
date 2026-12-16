@@ -743,6 +743,21 @@ export async function notifyIdeaTeamHandoff(event: ActivityEvent): Promise<void>
     ?? (key === "task:status_changed" && (value.status === "to_verify" || value.to === "to_verify") ? TEAM_HANDOFF_LABELS["task:submitted"] : null);
   if (!label) return;
   try {
+    // Linked document-first proposals have their own run-scoped wake
+    // (document_workflow_implementation_started / _proposal_submitted); skip
+    // the Team handoff so approval never emits a second competing wake.
+    if (
+      event.targetType === "proposal" &&
+      (event.action === "approved" || event.action === "submitted")
+    ) {
+      const proposal = await prisma.proposal.findUnique({
+        where: { uuid: event.targetUuid },
+        select: { workflowType: true, documentWorkflowRunUuid: true },
+      });
+      if (proposal?.workflowType === "document_first" && proposal.documentWorkflowRunUuid) {
+        return;
+      }
+    }
     const orchestrators = (await getIdeaTeamOrchestrators(event.companyUuid, event.targetType, event.targetUuid))
       .filter((entry) => !(event.actorType === "agent" && entry.agentUuid === event.actorUuid));
     const agentUuids = [...new Set(orchestrators.map((entry) => entry.agentUuid))];

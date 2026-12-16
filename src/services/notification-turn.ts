@@ -1141,7 +1141,7 @@ export async function createTurnAndResolveTarget(
     const runtimeCwd = pin?.runtimeCwd ?? null;
     const sessionId = await resolveWakeSessionAnchor(ctx, directIdeaUuid);
     const anchor = parseSessionAnchor(sessionId, directIdeaUuid);
-    const scoped = anchor.kind === "task" || anchor.kind === "review";
+    const scoped = anchor.kind === "task" || anchor.kind === "review" || anchor.kind === "document";
     const ideaSession = scoped && !pin && directIdeaUuid
       ? await prisma.daemonSession.findFirst({
           where: { companyUuid: ctx.companyUuid, agentUuid: ctx.recipientUuid, sessionId: directIdeaUuid },

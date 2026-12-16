@@ -1,4 +1,4 @@
-// POST /api/projects/[projectUuid]/documents/[documentUuid]/workflow-runs
+// POST /api/projects/[uuid]/documents/[documentUuid]/workflow-runs
 // Start a document-first workflow run for a document.
 
 import { NextRequest } from "next/server";
@@ -8,16 +8,16 @@ import { getAuthContext, checkAgentPermission } from "@/lib/auth";
 import { requireEntityAccess, requireProjectAccess } from "@/services/project-access.service";
 import { startDocumentWorkflow } from "@/services/document-workflow.service";
 
-type RouteContext = { params: Promise<{ projectUuid: string; documentUuid: string }> };
+type RouteContext = { params: Promise<{ uuid: string; documentUuid: string }> };
 
-export const POST = withErrorHandler<{ projectUuid: string; documentUuid: string }>(
+export const POST = withErrorHandler<{ uuid: string; documentUuid: string }>(
   async (request: NextRequest, context: RouteContext) => {
     const auth = await getAuthContext(request);
     if (!auth) return errors.unauthorized();
     const denied = checkAgentPermission(auth, "document:write");
     if (denied) return denied;
 
-    const { projectUuid, documentUuid } = await context.params;
+    const { uuid: projectUuid, documentUuid } = await context.params;
     await requireProjectAccess(auth, projectUuid, "editor");
     await requireEntityAccess(auth, "document", documentUuid, "editor");
 

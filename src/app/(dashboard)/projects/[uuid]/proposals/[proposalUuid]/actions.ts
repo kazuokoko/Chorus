@@ -43,7 +43,7 @@ export async function approveProposalAction(proposalUuid: string, reviewNote?: s
       return { success: false, error: "Proposal is not pending review" };
     }
 
-    await approveProposal(proposalUuid, auth.companyUuid, auth.actorUuid, reviewNote || null);
+    await approveProposal(proposalUuid, auth.companyUuid, auth.actorUuid, reviewNote || null, auth.type);
 
     await createActivity({
       companyUuid: auth.companyUuid,
@@ -123,7 +123,7 @@ export async function rejectProposalAction(proposalUuid: string, reviewNote?: st
       return { success: false, error: "Proposal is not pending review" };
     }
 
-    await rejectProposal(proposalUuid, auth.actorUuid, reviewNote || "");
+    await rejectProposal(proposalUuid, auth.actorUuid, reviewNote || "", auth.type);
 
     await createActivity({
       companyUuid: auth.companyUuid,
@@ -164,7 +164,7 @@ export async function closeProposalAction(proposalUuid: string, reviewNote: stri
       return { success: false, error: "Proposal is not pending review" };
     }
 
-    await closeProposal(proposalUuid, auth.actorUuid, reviewNote);
+    await closeProposal(proposalUuid, auth.actorUuid, reviewNote, auth.type);
 
     revalidatePath(`/projects/${proposal.projectUuid}/proposals/${proposalUuid}`);
     revalidatePath(`/projects/${proposal.projectUuid}/proposals`);
@@ -194,7 +194,7 @@ export async function revokeProposalAction(proposalUuid: string, reviewNote?: st
       return { success: false, error: "Proposal is not approved" };
     }
 
-    const result = await revokeProposal(proposalUuid, auth.companyUuid, auth.actorUuid, reviewNote);
+    const result = await revokeProposal(proposalUuid, auth.companyUuid, auth.actorUuid, reviewNote, auth.type);
 
     await createActivity({
       companyUuid: auth.companyUuid,

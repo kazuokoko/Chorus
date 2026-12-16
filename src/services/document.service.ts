@@ -11,6 +11,7 @@ import { ApiError } from "@/lib/api-handler";
 import {
   computeContentHash,
   handleDocumentsDeleted,
+  lockDocumentForUpdate,
   publishDocumentDeletedCancellations,
   snapshotDocument,
   type DocumentWorkflowDb,
@@ -663,11 +664,30 @@ export async function deleteDocument(uuid: string, context?: DocumentDeleteConte
       (notFound as Error & { code?: string }).code = "P2025";
       throw notFound;
     }
+    const companyUuid =
+      context.companyUuid ?? (document as { companyUuid?: string }).companyUuid;
+    // Serialize with startDocumentWorkflowRun (which holds this same row lock
+    // before inserting an active run): lock BEFORE cancelling active runs and
+    // deleting the row so no concurrent start can commit a live run on a
+    // document that is being deleted.
+    if (companyUuid) {
+      await lockDocumentForUpdate(
+        tx as unknown as DocumentWorkflowDb,
+        companyUuid,
+        document.uuid,
+      );
+      const stillPresent = await tx.document.findFirst({ where: where as never });
+      if (!stillPresent) {
+        const notFound = new Error("Record to delete does not exist.");
+        (notFound as Error & { code?: string }).code = "P2025";
+        throw notFound;
+      }
+    }
     const cancelledRuns = await handleDocumentsDeleted(
       tx as unknown as DocumentWorkflowDb,
       [document.uuid],
       {
-        companyUuid: context.companyUuid ?? (document as { companyUuid?: string }).companyUuid,
+        companyUuid,
         actorUuid: context.actorUuid,
         actorType: context.actorType,
       },

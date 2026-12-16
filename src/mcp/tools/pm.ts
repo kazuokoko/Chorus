@@ -1332,7 +1332,8 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
       const updated = await proposalService.rejectProposal(
         proposalUuid,
         auth.actorUuid,
-        reviewNote
+        reviewNote,
+        auth.type
       );
 
       await activityService.createActivity({
@@ -1383,7 +1384,8 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         proposal.uuid,
         auth.companyUuid,
         auth.actorUuid,
-        reviewNote
+        reviewNote,
+        auth.type
       );
 
       await activityService.createActivity({

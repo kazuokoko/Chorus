@@ -1,9 +1,10 @@
 // Shared session business keys. Idea and ad-hoc keys remain unchanged.
-export type SessionAnchorEntityType = "task" | "proposal" | "idea" | "document";
+export type ReviewAnchorEntityType = "task" | "proposal" | "idea";
+export type SessionAnchorEntityType = ReviewAnchorEntityType | "document";
 export type SessionAnchor =
   | { kind: "idea"; sessionId: string }
   | { kind: "task"; sessionId: string; entityType: "task"; entityUuid: string }
-  | { kind: "review"; sessionId: string; entityType: SessionAnchorEntityType; entityUuid: string }
+  | { kind: "review"; sessionId: string; entityType: ReviewAnchorEntityType; entityUuid: string }
   | { kind: "document"; sessionId: string; entityType: "document"; entityUuid: string }
   | { kind: "adhoc"; sessionId: string };
 
@@ -23,6 +24,6 @@ export function parseSessionAnchor(sessionId: string, directIdeaUuid?: string | 
   const document = /^document:([^:\s]+)$/.exec(sessionId);
   if (document) return { kind: "document", sessionId, entityType: "document", entityUuid: document[1] };
   const review = /^review:(task|proposal|idea):([^:\s]+)$/.exec(sessionId);
-  if (review) return { kind: "review", sessionId, entityType: review[1] as SessionAnchorEntityType, entityUuid: review[2] };
+  if (review) return { kind: "review", sessionId, entityType: review[1] as ReviewAnchorEntityType, entityUuid: review[2] };
   return { kind: sessionId === directIdeaUuid ? "idea" : "adhoc", sessionId };
 }

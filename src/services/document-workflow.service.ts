@@ -913,30 +913,6 @@ export async function startDocumentWorkflow(params: {
 }
 
 /**
- * Load a run and assert the caller is the owning agent assignee. Used by the
- * agent-only MCP survey/elaboration tools.
- */
-async function requireRunForAgent(
-  companyUuid: string,
-  runUuid: string,
-  actorUuid: string,
-): Promise<{ run: NonNullable<Awaited<ReturnType<typeof prisma.documentWorkflowRun.findFirst>>>; ownerAgentUuid: string }> {
-  const run = await prisma.documentWorkflowRun.findFirst({
-    where: { uuid: runUuid, companyUuid },
-  });
-  if (!run) throw new ApiError("NOT_FOUND", "Document workflow run not found", 404);
-  const ownerAgentUuid = await resolveRunOwnerAgentUuid(companyUuid, run);
-  if (!ownerAgentUuid || ownerAgentUuid !== actorUuid) {
-    throw new ApiError(
-      "FORBIDDEN",
-      "Only the assigned agent can perform this document workflow action",
-      403,
-    );
-  }
-  return { run, ownerAgentUuid };
-}
-
-/**
  * Record agent-attested survey artifacts (structured findings, survey report,
  * repo scan attestation). Only the owning agent assignee; only while surveying
  * or clarifying.
@@ -949,31 +925,57 @@ export async function recordDocumentSurvey(params: {
   surveyReport?: string | null;
   repoSnapshot?: unknown;
 }): Promise<DocumentWorkflowRunDetail> {
-  const { run } = await requireRunForAgent(params.companyUuid, params.runUuid, params.actorUuid);
-  if (run.status !== "surveying" && run.status !== "clarifying") {
-    throw new ApiError(
-      "INVALID_STATUS_TRANSITION",
-      `Cannot update survey in status '${run.status}'; run must be surveying or clarifying`,
-      400,
-    );
-  }
+  const updated = await prisma.$transaction(async (tx) => {
+    await lockRunForUpdate(tx, params.companyUuid, params.runUuid);
+    const run = await tx.documentWorkflowRun.findFirst({
+      where: { uuid: params.runUuid, companyUuid: params.companyUuid },
+    });
+    if (!run) throw new ApiError("NOT_FOUND", "Document workflow run not found", 404);
+    const ownerAgentUuid = await resolveRunOwnerAgentUuid(params.companyUuid, run, tx as never);
+    if (!ownerAgentUuid || ownerAgentUuid !== params.actorUuid) {
+      throw new ApiError(
+        "FORBIDDEN",
+        "Only the assigned agent can perform this document workflow action",
+        403,
+      );
+    }
+    if (run.status !== "surveying" && run.status !== "clarifying") {
+      throw new ApiError(
+        "INVALID_STATUS_TRANSITION",
+        `Cannot update survey in status '${run.status}'; run must be surveying or clarifying`,
+        400,
+      );
+    }
 
-  const data: Record<string, unknown> = {};
-  if (params.findings !== undefined) data.surveyFindings = params.findings;
-  if (params.surveyReport !== undefined) data.surveyReport = params.surveyReport;
-  if (params.repoSnapshot !== undefined) data.repoSnapshot = params.repoSnapshot;
+    const data: Record<string, unknown> = {};
+    if (params.findings !== undefined) {
+      data.surveyFindings = params.findings === null ? Prisma.JsonNull : (params.findings as Prisma.InputJsonValue);
+    }
+    if (params.surveyReport !== undefined) data.surveyReport = params.surveyReport;
+    if (params.repoSnapshot !== undefined) {
+      data.repoSnapshot = params.repoSnapshot === null ? Prisma.JsonNull : (params.repoSnapshot as Prisma.InputJsonValue);
+    }
 
-  if (Object.keys(data).length > 0) {
-    await prisma.documentWorkflowRun.update({
+    if (Object.keys(data).length === 0) return { run, changed: false };
+    await tx.documentWorkflowRun.update({
       where: { uuid: run.uuid },
       data: data as never,
     });
-    emitRunChange(run.companyUuid, run.projectUuid, run.uuid, params.actorUuid);
+    return { run, changed: true };
+  });
+
+  if (updated.changed) {
+    emitRunChange(
+      updated.run.companyUuid,
+      updated.run.projectUuid,
+      updated.run.uuid,
+      params.actorUuid,
+    );
   }
 
   return (await getDocumentWorkflowRun({
     companyUuid: params.companyUuid,
-    runUuid: run.uuid,
+    runUuid: params.runUuid,
   }))!;
 }
 
@@ -1859,26 +1861,7 @@ export async function projectDocumentWorkflowTaskRollup(taskUuid: string): Promi
   if (!run || isTerminalRunStatus(run.status)) return;
   if (run.status !== "implementing" && run.status !== "verifying") return;
 
-  const tasks = await prisma.task.findMany({
-    where: { companyUuid: task.companyUuid, proposalUuid: proposal.uuid },
-    select: { uuid: true, status: true },
-  });
-  if (tasks.length === 0) return;
-
   const activeStatuses = new Set(["open", "assigned", "in_progress"]);
-  const hasExecutable = tasks.some((t) => activeStatuses.has(t.status));
-  const hasToVerify = tasks.some((t) => t.status === "to_verify");
-  const allTerminal = tasks.every((t) => t.status === "done" || t.status === "closed");
-
-  let nextStatus: string | null = null;
-  if (allTerminal) {
-    nextStatus = "done";
-  } else if (run.status === "implementing" && !hasExecutable && hasToVerify) {
-    nextStatus = "verifying";
-  } else if (run.status === "verifying" && hasExecutable) {
-    nextStatus = "implementing";
-  }
-  if (!nextStatus) return;
 
   const updated = await prisma.$transaction(async (tx) => {
     await lockRunForUpdate(tx, run.companyUuid, run.uuid);
@@ -1886,14 +1869,34 @@ export async function projectDocumentWorkflowTaskRollup(taskUuid: string): Promi
       where: { uuid: run.uuid, companyUuid: run.companyUuid },
       select: { status: true },
     });
-    if (!current || isTerminalRunStatus(current.status)) return null;
-    if (current.status === nextStatus) return null;
+    if (!current || (current.status !== "implementing" && current.status !== "verifying")) return null;
     // Re-check linked proposal is still approved inside the lock (revoke race).
     const stillApproved = await tx.proposal.findFirst({
       where: { uuid: proposal.uuid, companyUuid: run.companyUuid, status: "approved" },
       select: { uuid: true },
     });
     if (!stillApproved) return null;
+
+    // Re-read task statuses under the run lock so concurrent verify/reopen
+    // transitions cannot drive a transition from a stale pre-lock snapshot.
+    const tasks = await tx.task.findMany({
+      where: { companyUuid: run.companyUuid, proposalUuid: proposal.uuid },
+      select: { uuid: true, status: true },
+    });
+    if (tasks.length === 0) return null;
+    const hasExecutable = tasks.some((t) => activeStatuses.has(t.status));
+    const hasToVerify = tasks.some((t) => t.status === "to_verify");
+    const allTerminal = tasks.every((t) => t.status === "done" || t.status === "closed");
+
+    let nextStatus: string | null = null;
+    if (allTerminal) {
+      nextStatus = "done";
+    } else if (current.status === "implementing" && !hasExecutable && hasToVerify) {
+      nextStatus = "verifying";
+    } else if (current.status === "verifying" && hasExecutable) {
+      nextStatus = "implementing";
+    }
+    if (!nextStatus || current.status === nextStatus) return null;
 
     await tx.documentWorkflowRun.update({
       where: { uuid: run.uuid },

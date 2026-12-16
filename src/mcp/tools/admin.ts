@@ -85,7 +85,8 @@ export function registerAdminTools(server: McpServer, auth: AgentAuthContext) {
         proposalUuid,
         auth.companyUuid,
         auth.actorUuid,  // Admin Agent as reviewer
-        reviewNote || null
+        reviewNote || null,
+        auth.type
       );
 
       await activityService.createActivity({
@@ -135,7 +136,8 @@ export function registerAdminTools(server: McpServer, auth: AgentAuthContext) {
       const updated = await proposalService.closeProposal(
         proposalUuid,
         auth.actorUuid,
-        reviewNote
+        reviewNote,
+        auth.type
       );
 
       await activityService.createActivity({

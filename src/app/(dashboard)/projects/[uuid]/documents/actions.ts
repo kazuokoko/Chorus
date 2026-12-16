@@ -32,6 +32,7 @@ export async function createDocumentAction(input: {
       title: input.title,
       content: input.content,
       createdByUuid: auth.actorUuid,
+      createdByType: auth.type,
     });
 
     await createActivity({

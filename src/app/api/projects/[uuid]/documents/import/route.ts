@@ -1,4 +1,4 @@
-// POST /api/projects/[projectUuid]/documents/import — import an external document
+// POST /api/projects/[uuid]/documents/import — import an external document
 // (paste text/Markdown or upload .md/.txt) into a project-local Document with
 // source metadata + SHA-256 content hash + initial DocumentVersion snapshot.
 
@@ -7,18 +7,20 @@ import { withErrorHandler } from "@/lib/api-handler";
 import { success, errors } from "@/lib/api-response";
 import { getAuthContext, checkAgentPermission } from "@/lib/auth";
 import { requireProjectAccess } from "@/services/project-access.service";
-import { importExternalDocument } from "@/services/document.service";
+import { EXTERNAL_IMPORT_MAX_BYTES, importExternalDocument } from "@/services/document.service";
 
-type RouteContext = { params: Promise<{ projectUuid: string }> };
+const ALLOWED_UPLOAD_MIME_TYPES = new Set(["text/markdown", "text/plain", "text/x-markdown"]);
 
-export const POST = withErrorHandler<{ projectUuid: string }>(
+type RouteContext = { params: Promise<{ uuid: string }> };
+
+export const POST = withErrorHandler<{ uuid: string }>(
   async (request: NextRequest, context: RouteContext) => {
     const auth = await getAuthContext(request);
     if (!auth) return errors.unauthorized();
     const denied = checkAgentPermission(auth, "document:write");
     if (denied) return denied;
 
-    const { projectUuid } = await context.params;
+    const { uuid: projectUuid } = await context.params;
     await requireProjectAccess(auth, projectUuid, "editor");
 
     const contentType = request.headers.get("content-type") ?? "";
@@ -53,7 +55,11 @@ export const POST = withErrorHandler<{ projectUuid: string }>(
         if (!/\.(md|txt)$/i.test(originalFileName)) {
           return errors.validationError({ file: "Only .md and .txt files are supported" });
         }
-        if (blob.size > 1_000_000) {
+        const mimeType = (blob.type || "").split(";")[0].trim().toLowerCase();
+        if (mimeType && !ALLOWED_UPLOAD_MIME_TYPES.has(mimeType)) {
+          return errors.validationError({ file: "Only Markdown or plain text files are supported" });
+        }
+        if (blob.size > EXTERNAL_IMPORT_MAX_BYTES) {
           return errors.validationError({ file: "File exceeds the maximum import size" });
         }
         content = await blob.text();

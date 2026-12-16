@@ -55,7 +55,8 @@ export const POST = withErrorHandler<{ uuid: string }>(
     const updated = await closeProposal(
       proposal.uuid,
       auth.actorUuid,
-      body.reviewNote.trim()
+      body.reviewNote.trim(),
+      auth.type
     );
 
     return success(updated);

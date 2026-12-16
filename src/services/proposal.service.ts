@@ -400,11 +400,12 @@ export async function validateProposal(
         const normalizedSnapshot = run.normalizedDocumentVersionUuid
           ? await prisma.documentVersion.findFirst({
               where: { uuid: run.normalizedDocumentVersionUuid, companyUuid },
-              select: { uuid: true, version: true, documentType: true },
+              select: { uuid: true, version: true, documentType: true, documentUuid: true },
             })
           : null;
         if (
           !normalizedSnapshot ||
+          normalizedSnapshot.documentUuid !== run.documentUuid ||
           (run.normalizedDocumentVersion != null && normalizedSnapshot.version !== run.normalizedDocumentVersion) ||
           (normalizedSnapshot.documentType !== "tech_design" && normalizedSnapshot.documentType !== "spec")
         ) {
@@ -945,6 +946,15 @@ export async function createProposal(
 
   const linkedRunUuid = params.documentWorkflowRunUuid ?? null;
 
+  // Workflow-combination validation: a document-first proposal must be linked
+  // to a run, and a linked run only accepts document inputs + document_first.
+  if (params.documentWorkflowRunUuid && params.inputType !== "document") {
+    throw new ApiError("VALIDATION_ERROR", "documentWorkflowRunUuid is only valid for inputType=document proposals", 400);
+  }
+  if (params.workflowType === "document_first" && !params.documentWorkflowRunUuid) {
+    throw new ApiError("VALIDATION_ERROR", "workflowType=document_first requires documentWorkflowRunUuid", 400);
+  }
+
   // Document-first linked proposal creation (tech design §6.1): lock the run
   // row to serialize the single-active-proposal rule, require an approved
   // survey + valid normalized design snapshot, validate same-project document
@@ -1175,7 +1185,8 @@ export async function approveProposal(
   proposalUuid: string,
   companyUuid: string,
   reviewedByUuid: string,
-  reviewNote?: string | null
+  reviewNote?: string | null,
+  actorType = "user"
 ): Promise<ApprovalResult> {
   const proposal = await prisma.proposal.findFirst({
     where: { uuid: proposalUuid, companyUuid },
@@ -1381,7 +1392,7 @@ export async function approveProposal(
       companyUuid: proposal.companyUuid,
       projectUuid: proposal.projectUuid,
       runUuid: linkedRunUuid,
-      actorType: "user",
+      actorType,
       actorUuid: reviewedByUuid,
       action: "document_workflow_implementation_started",
       value: {
@@ -1427,7 +1438,8 @@ export async function revokeProposal(
   proposalUuid: string,
   companyUuid: string,
   revokedByUuid: string,
-  reviewNote?: string
+  reviewNote?: string,
+  actorType = "user"
 ): Promise<RevokeResult> {
   // 1. Validate proposal exists, belongs to company, status === 'approved'
   const proposal = await prisma.proposal.findFirst({
@@ -1502,6 +1514,14 @@ export async function revokeProposal(
 
     let cancelledRuns: Array<{ uuid: string; companyUuid: string; projectUuid: string; documentUuid: string }> = [];
     if (docUuids.length > 0) {
+      // Serialize with concurrent start-run transactions: lock every document
+      // row (sorted for a stable lock order) BEFORE the delete hook reads/
+      // cancels active runs, so a concurrent start cannot commit a live run on
+      // a document this transaction is about to delete.
+      for (const docUuid of [...docUuids].sort()) {
+        await documentWorkflowService.lockDocumentForUpdate(tx as never, companyUuid, docUuid);
+      }
+
       await tx.comment.deleteMany({
         where: { targetType: "document", targetUuid: { in: docUuids } },
       });
@@ -1511,7 +1531,7 @@ export async function revokeProposal(
       cancelledRuns = await documentWorkflowService.handleDocumentsDeleted(
         tx as never,
         docUuids,
-        { companyUuid, actorUuid: revokedByUuid, actorType: "user" },
+        { companyUuid, actorUuid: revokedByUuid, actorType },
       );
 
       await tx.document.deleteMany({
@@ -1548,7 +1568,7 @@ export async function revokeProposal(
 
   await documentWorkflowService.publishDocumentDeletedCancellations(txResult.cancelledRuns, {
     actorUuid: revokedByUuid,
-    actorType: "user",
+    actorType,
   });
 
   if (linkedRunUuid && txResult.runRevisionWake) {
@@ -1556,7 +1576,7 @@ export async function revokeProposal(
       companyUuid: proposal.companyUuid,
       projectUuid: proposal.projectUuid,
       runUuid: linkedRunUuid,
-      actorType: "user",
+      actorType,
       actorUuid: revokedByUuid,
       action: "document_workflow_proposal_revoked",
       value: { proposalUuid, ...(reviewNote ? { reviewNote } : {}) },
@@ -1571,7 +1591,8 @@ export async function revokeProposal(
 export async function rejectProposal(
   proposalUuid: string,
   reviewedByUuid: string,
-  reviewNote: string
+  reviewNote: string,
+  actorType = "user"
 ): Promise<ProposalResponse> {
   const existing = await prisma.proposal.findFirst({ where: { uuid: proposalUuid } });
   const linkedRunUuid =
@@ -1619,7 +1640,7 @@ export async function rejectProposal(
       companyUuid: existing.companyUuid,
       projectUuid,
       runUuid: linkedRunUuid,
-      actorType: "user",
+      actorType,
       actorUuid: reviewedByUuid,
       action: "document_workflow_proposal_rejected",
       value: { proposalUuid, reviewNote },
@@ -1649,7 +1670,8 @@ export async function rejectProposal(
 export async function closeProposal(
   proposalUuid: string,
   closedByUuid: string,
-  reviewNote: string
+  reviewNote: string,
+  actorType = "user"
 ): Promise<ProposalResponse> {
   const existing = await prisma.proposal.findFirst({ where: { uuid: proposalUuid } });
   const linkedRunUuid =
@@ -1666,8 +1688,16 @@ export async function closeProposal(
         where: { uuid: linkedRunUuid, companyUuid: existing.companyUuid },
       });
       if (!run) throw new ApiError("NOT_FOUND", "Document workflow run not found", 404);
+      // Re-read the proposal AFTER acquiring the run lock: a concurrent
+      // approveProposal may have transitioned it to approved + implementing
+      // while this transaction waited for the lock.
+      const lockedProposal = await tx.proposal.findFirst({
+        where: { uuid: proposalUuid, companyUuid: existing.companyUuid },
+        select: { uuid: true, status: true },
+      });
+      if (!lockedProposal) throw new ApiError("NOT_FOUND", "Proposal not found", 404);
       if (
-        existing.status === "approved" &&
+        lockedProposal.status === "approved" &&
         (run.status === "implementing" || run.status === "verifying")
       ) {
         throw new ApiError(
@@ -1690,7 +1720,7 @@ export async function closeProposal(
       });
       let shouldWake = false;
       if (
-        (existing.status === "draft" || existing.status === "pending") &&
+        (lockedProposal.status === "draft" || lockedProposal.status === "pending") &&
         (run.status === "planning" || run.status === "proposal_review")
       ) {
         await tx.documentWorkflowRun.update({
@@ -1708,7 +1738,7 @@ export async function closeProposal(
         companyUuid: existing.companyUuid,
         projectUuid,
         runUuid: linkedRunUuid,
-        actorType: "user",
+        actorType,
         actorUuid: closedByUuid,
         action: "document_workflow_proposal_closed",
         value: { proposalUuid, reviewNote },

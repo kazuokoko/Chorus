@@ -70,10 +70,16 @@ export async function startElaboration({
   // Validate questions format
   validateQuestionsFormat(questions);
 
+  // Validate explicit target type (tech design §4.5): only idea and
+  // document_workflow_run targets are supported.
+  if (targetType !== undefined && targetType !== "idea" && targetType !== "document_workflow_run") {
+    throw new Error(`Unsupported elaboration targetType '${targetType}'`);
+  }
+
   // Polymorphic target (tech design §D3): document workflow runs use their own
   // contract (surveying -> clarifying, no idea resolve/verify). Legacy idea
   // callers omit targetType (or pass "idea") and keep the existing path below.
-  if (targetType === "document_workflow_run" || (!ideaUuid && (targetUuid || runUuid))) {
+  if (targetType === "document_workflow_run" || (!targetType && !ideaUuid && (targetUuid || runUuid))) {
     const runTarget = runUuid ?? targetUuid;
     if (!runTarget) throw new Error("runUuid or targetUuid is required for document workflow elaboration");
     const mod = await import("@/services/document-workflow.service");
@@ -87,6 +93,7 @@ export async function startElaboration({
     });
     return round as unknown as ElaborationRoundResponse;
   }
+  ideaUuid = ideaUuid ?? (targetType === "idea" ? targetUuid : undefined);
   if (!ideaUuid) throw new Error("Idea not found");
 
   // Load idea and verify ownership + status
@@ -211,7 +218,10 @@ export async function answerElaboration({
   actorType: string;
   answers: AnswerInput[];
 }): Promise<ElaborationRoundResponse> {
-  if (targetType === "document_workflow_run" || (!ideaUuid && (targetUuid || runUuid))) {
+  if (targetType !== undefined && targetType !== "idea" && targetType !== "document_workflow_run") {
+    throw new Error(`Unsupported elaboration targetType '${targetType}'`);
+  }
+  if (targetType === "document_workflow_run" || (!targetType && !ideaUuid && (targetUuid || runUuid))) {
     const runTarget = runUuid ?? targetUuid;
     if (!runTarget) throw new Error("runUuid or targetUuid is required for document workflow elaboration");
     const mod = await import("@/services/document-workflow.service");
@@ -225,6 +235,7 @@ export async function answerElaboration({
     });
     return round as unknown as ElaborationRoundResponse;
   }
+  ideaUuid = ideaUuid ?? (targetType === "idea" ? targetUuid : undefined);
   if (!ideaUuid) throw new Error("Idea not found");
   // Resolve the target round. When roundUuid is omitted, auto-locate the
   // Idea's single active (pending_answers) round.
@@ -586,13 +597,17 @@ export async function getElaboration({
   targetUuid?: string;
   runUuid?: string;
 }): Promise<ElaborationResponse> {
-  if (targetType === "document_workflow_run" || (!ideaUuid && (targetUuid || runUuid))) {
+  if (targetType !== undefined && targetType !== "idea" && targetType !== "document_workflow_run") {
+    throw new Error(`Unsupported elaboration targetType '${targetType}'`);
+  }
+  if (targetType === "document_workflow_run" || (!targetType && !ideaUuid && (targetUuid || runUuid))) {
     const runTarget = runUuid ?? targetUuid;
     if (!runTarget) throw new Error("runUuid or targetUuid is required for document workflow elaboration");
     const mod = await import("@/services/document-workflow.service");
     const result = await mod.getDocumentWorkflowElaboration({ companyUuid, runUuid: runTarget });
     return result as unknown as ElaborationResponse;
   }
+  ideaUuid = ideaUuid ?? (targetType === "idea" ? targetUuid : undefined);
   if (!ideaUuid) throw new Error("Idea not found");
   const idea = await prisma.idea.findFirst({
     where: { uuid: ideaUuid, companyUuid },
