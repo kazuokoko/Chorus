@@ -28,7 +28,7 @@ function walk(dir: string, pick: (file: string) => boolean): string[] {
 const rel = (file: string) => relative(ROOT, file).split(sep).join("/");
 
 // Any of these in a route file counts as an access check.
-const ROUTE_ACCESS = /\b(requireProjectAccess|requireEntityAccess|requireProjectOperation|getProjectAccess)\b|project-member\.service|project-group(-preview)?\.service/;
+const ROUTE_ACCESS = /\b(requireProjectAccess|requireEntityAccess|requireProjectOperation|getProjectAccess)\b|project-member\.service|project-assigned-agent-team\.service|project-group(-preview)?\.service/;
 
 const GROUP_ROUTE = /^src\/app\/api\/project-groups(?:\/|\/\[uuid\]\/)/;
 const GROUP_ACCESS = /\b(requireGroupOperation|getGroupAccess)\b|project-group(-member|-preview)?\.service/;

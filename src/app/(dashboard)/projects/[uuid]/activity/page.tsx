@@ -33,6 +33,8 @@ const actionConfig: Record<string, { i18nKey: string; color: string }> = {
   rejected: { i18nKey: "activity.actionRejected", color: "text-[#D32F2F] dark:text-[#F08078]" },
   claimed: { i18nKey: "activity.actionClaimed", color: "text-[#7B1FA2] dark:text-[#C98FE0]" },
   completed: { i18nKey: "activity.actionCompleted", color: "text-[#00796B] dark:text-[#4FD1C0]" },
+  project_agent_team_assigned: { i18nKey: "groupDashboard.activity.project_agent_team_assigned", color: "text-[#1976D2] dark:text-[#5AA9F0]" },
+  project_agent_team_unassigned: { i18nKey: "groupDashboard.activity.project_agent_team_unassigned", color: "text-[#D32F2F] dark:text-[#F08078]" },
 };
 
 const entityTypeConfig: Record<string, { i18nKey: string; color: string }> = {

@@ -36,6 +36,8 @@ describe("localized group activity", () => {
     ["group_updated", "Group settings or visibility updated"],
     ["project_group_changed", "Project moved between groups"],
     ["project_visibility_changed", "Project visibility changed"],
+    ["project_agent_team_assigned", "Agent team assigned to project"],
+    ["project_agent_team_unassigned", "Agent team unassigned from project"],
   ])("renders the %s audit action", (action, expected) => {
     label("en", en, "project_group", action);
     expect(screen.getByTestId("activity")).toHaveTextContent(expected);

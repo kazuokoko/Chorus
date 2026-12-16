@@ -1380,6 +1380,8 @@
       "project_member_role_changed": "Vai trò thành viên dự án đã thay đổi",
       "project_member_removed": "Đã xóa thành viên dự án",
       "project_visibility_changed": "Chế độ hiển thị dự án đã thay đổi",
+      "project_agent_team_assigned": "Đã gán nhóm agent vào dự án",
+      "project_agent_team_unassigned": "Đã bỏ gán nhóm agent khỏi dự án",
       "project_group_changed": "Dự án đã được chuyển giữa các nhóm",
       "group_created": "Đã tạo nhóm",
       "group_updated": "Đã cập nhật cài đặt hoặc chế độ hiển thị của nhóm",
@@ -2365,7 +2367,33 @@
     "privateBadge": "Dự án riêng tư",
     "privateTooltip": "Riêng tư — chỉ thành viên dự án mới thấy được dự án này",
     "viewerBanner": "Bạn chỉ có quyền xem dự án này. Hãy nhờ admin của dự án cấp quyền Editor để thực hiện thay đổi.",
-    "commentsReadOnly": "Viewer có thể đọc bình luận nhưng không thể đăng."
+    "commentsReadOnly": "Viewer có thể đọc bình luận nhưng không thể đăng.",
+    "agentTeams": {
+      "title": "Nhóm agent được gán",
+      "description": "Chọn nhóm agent nào được phép xử lý công việc trong project này.",
+      "restrictedHint": "Chỉ các agent thuộc nhóm được gán mới có thể xử lý item trong project.",
+      "unrestrictedHint": "Chưa gán nhóm nào. Mọi agent vốn đã được phân quyền đều có thể xử lý item trong project.",
+      "empty": "Chưa có nhóm agent nào được gán.",
+      "loading": "Đang tải nhóm agent…",
+      "loadFailed": "Không tải được nhóm agent.",
+      "memberCount": "{count} agent",
+      "moreMembers": "+{count}",
+      "unassign": "Bỏ gán {name}",
+      "addTitle": "Gán một nhóm thuộc sở hữu của bạn",
+      "selectTeam": "Chọn nhóm agent",
+      "assign": "Gán nhóm",
+      "assigning": "Đang gán…",
+      "assigned": "Đã gán nhóm agent.",
+      "unassigned": "Đã bỏ gán nhóm agent.",
+      "noAvailableTeams": "Không còn template nhóm nào chưa gán. Hãy tạo nhóm trong Cài đặt → Nhóm trước.",
+      "errors": {
+        "forbidden": "Chỉ admin project mới có thể quản lý nhóm agent được gán.",
+        "conflict": "Nhóm này đã được gán.",
+        "invalid": "Nhóm đã chọn không hợp lệ hoặc không thuộc sở hữu của bạn.",
+        "notFound": "Nhóm đã gán không còn tồn tại.",
+        "generic": "Không thể cập nhật nhóm agent được gán."
+      }
+    }
   },
   "accessImpact": {
     "title": "Tác động đến quyền truy cập",

@@ -31,6 +31,7 @@ model Company {
   agents                     Agent[]
   agentTeams                 AgentTeam[]
   projectAgentTeams          ProjectAgentTeam[]
+  projectAssignedAgentTeams ProjectAssignedAgentTeam[]
   apiKeys                    ApiKey[]
   projects                   Project[]
   ideas                      Idea[]
@@ -158,6 +159,7 @@ model AgentTeam {
   updatedAt   DateTime          @updatedAt
   members     AgentTeamMember[]
   projectTeams ProjectAgentTeam[]
+  projectAssignments ProjectAssignedAgentTeam[]
 
   @@index([companyUuid, ownerUuid])
   @@index([ownerUuid])
@@ -185,6 +187,28 @@ model ProjectAgentTeam {
   @@index([companyUuid, ownerUuid])
   @@index([ownerUuid])
   @@index([templateUuid])
+}
+
+// Project-level assignment of an agent team. When at least one row exists for
+// a project, agents must belong to one of the assigned teams to access and
+// process that project. Human project access is intentionally unaffected.
+model ProjectAssignedAgentTeam {
+  uuid           String    @id @default(uuid())
+  companyUuid    String
+  company        Company   @relation(fields: [companyUuid], references: [uuid], onDelete: Cascade)
+  projectUuid    String
+  project        Project   @relation(fields: [projectUuid], references: [uuid], onDelete: Cascade)
+  teamUuid       String
+  team           AgentTeam @relation(fields: [teamUuid], references: [uuid], onDelete: Cascade)
+  ownerUuid      String
+  assignedByUuid String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([projectUuid, teamUuid])
+  @@index([companyUuid, projectUuid])
+  @@index([companyUuid, teamUuid])
+  @@index([ownerUuid])
 }
 
 model AgentTeamMember {
@@ -293,6 +317,7 @@ model Project {
   activities          Activity[]
   agentCwdPreferences ProjectAgentCwdPreference[]
   agentTeams          ProjectAgentTeam[]
+  assignedAgentTeams  ProjectAssignedAgentTeam[]
   members             ProjectMember[]
 
   @@index([companyUuid])

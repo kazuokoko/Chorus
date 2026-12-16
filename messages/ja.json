@@ -1368,6 +1368,8 @@
       "project_member_role_changed": "プロジェクトメンバーの役割を変更",
       "project_member_removed": "プロジェクトメンバーを削除",
       "project_visibility_changed": "プロジェクトの公開範囲を変更",
+      "project_agent_team_assigned": "プロジェクトにエージェントチームを割り当て",
+      "project_agent_team_unassigned": "プロジェクトのエージェントチーム割り当てを解除",
       "project_group_changed": "プロジェクトのグループを移動",
       "group_created": "グループを作成",
       "group_updated": "グループの設定または公開範囲を更新",
@@ -2353,7 +2355,33 @@
     "privateBadge": "非公開プロジェクト",
     "privateTooltip": "非公開 — プロジェクトメンバーのみがこのプロジェクトを閲覧できます",
     "viewerBanner": "このプロジェクトは閲覧のみ可能です。変更するにはプロジェクト管理者に編集者権限を依頼してください。",
-    "commentsReadOnly": "閲覧者はコメントを読めますが、投稿はできません。"
+    "commentsReadOnly": "閲覧者はコメントを読めますが、投稿はできません。",
+    "agentTeams": {
+      "title": "割り当て済みエージェントチーム",
+      "description": "このプロジェクトの作業を処理できるエージェントチームを選択します。",
+      "restrictedHint": "割り当てられたチームに属するエージェントのみがプロジェクト項目を処理できます。",
+      "unrestrictedHint": "チームは割り当てられていません。本来権限のあるすべてのエージェントがプロジェクト項目を処理できます。",
+      "empty": "割り当てられたエージェントチームはありません。",
+      "loading": "エージェントチームを読み込み中…",
+      "loadFailed": "エージェントチームを読み込めませんでした。",
+      "memberCount": "{count} エージェント",
+      "moreMembers": "+{count}",
+      "unassign": "{name} の割り当てを解除",
+      "addTitle": "所有するチームを割り当て",
+      "selectTeam": "エージェントチームを選択",
+      "assign": "チームを割り当て",
+      "assigning": "割り当て中…",
+      "assigned": "エージェントチームを割り当てました。",
+      "unassigned": "エージェントチームの割り当てを解除しました。",
+      "noAvailableTeams": "未割り当てのチームテンプレートがありません。先に「設定 → チーム」で作成してください。",
+      "errors": {
+        "forbidden": "プロジェクト管理者のみが割り当て済みエージェントチームを管理できます。",
+        "conflict": "このチームはすでに割り当てられています。",
+        "invalid": "選択したチームが無効か、あなたの所有ではありません。",
+        "notFound": "割り当てられたチームは存在しません。",
+        "generic": "割り当て済みエージェントチームを更新できませんでした。"
+      }
+    }
   },
   "accessImpact": {
     "title": "アクセス権の変更",

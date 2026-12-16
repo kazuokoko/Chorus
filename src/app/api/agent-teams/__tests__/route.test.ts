@@ -19,6 +19,7 @@ vi.mock("@/lib/logger", () => ({
   createRequestLogger: () => ({ error: mocks.log }),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/event-bus", () => ({ eventBus: { emit: vi.fn(), emitChange: vi.fn(), emitProjectAccessChanged: vi.fn() } }));
 vi.mock("@/services/agent-team.service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/agent-team.service")>()),
   listAgentTeams: mocks.list,

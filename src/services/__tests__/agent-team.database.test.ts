@@ -15,7 +15,7 @@ vi.mock("@/generated/prisma/client", async () => import("../../generated/prisma/
 const state = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock("@/lib/prisma", () => ({ get prisma() { return state.db; } }));
 vi.mock("@/lib/event-bus", () => ({
-  eventBus: { emit: vi.fn(), emitChange: vi.fn() }, controlEventName: (uuid: string) => `control:${uuid}`,
+  eventBus: { emit: vi.fn(), emitChange: vi.fn(), emitProjectAccessChanged: vi.fn() }, controlEventName: (uuid: string) => `control:${uuid}`,
 }));
 
 describe("agent teams against isolated in-memory PostgreSQL", () => {
@@ -26,6 +26,8 @@ describe("agent teams against isolated in-memory PostgreSQL", () => {
   let db: PrismaClient;
   let teams: typeof import("../agent-team.service");
   let projectTeams: typeof import("../project-agent-team.service");
+  let assignedTeams: typeof import("../project-assigned-agent-team.service");
+  let projectAccess: typeof import("../project-access.service");
   let agents: typeof import("../agent.service");
   let auth: UserAuthContext;
   let otherOwner: UserAuthContext;
@@ -49,6 +51,8 @@ describe("agent teams against isolated in-memory PostgreSQL", () => {
     state.db = db;
     teams = await import("../agent-team.service");
     projectTeams = await import("../project-agent-team.service");
+    assignedTeams = await import("../project-assigned-agent-team.service");
+    projectAccess = await import("../project-access.service");
     agents = await import("../agent.service");
   }, 60_000);
 
@@ -415,6 +419,43 @@ describe("agent teams against isolated in-memory PostgreSQL", () => {
     expect(frozen?.roles.lead).toHaveLength(101);
     expect(frozen?.roles.development).toHaveLength(101);
     expect((await projectTeams.saveProjectAgentTeam(auth, project.uuid, { templateUuid: null, overrides: { development: memberUuids } }))?.roles.lead).toHaveLength(101);
+  });
+
+
+  it("gates project access through assigned personal teams until the final assignment is removed", async () => {
+    const project = await db.project.create({ data: { companyUuid: auth.companyUuid, name: "Restricted", createdByUuid: auth.actorUuid } });
+    await db.projectMember.create({ data: { companyUuid: auth.companyUuid, projectUuid: project.uuid, userUuid: auth.actorUuid, role: "admin" } });
+    await db.projectMember.create({ data: { companyUuid: auth.companyUuid, projectUuid: project.uuid, userUuid: otherOwner.actorUuid, role: "admin" } });
+    const team = await teams.createAgentTeam(auth, { name: "Allowed", members: [binding(agentUuid)] });
+    const memberAuth = { type: "agent" as const, companyUuid: auth.companyUuid, actorUuid: agentUuid, ownerUuid: auth.actorUuid };
+    const outsiderAuth = { type: "agent" as const, companyUuid: auth.companyUuid, actorUuid: secondAgentUuid, ownerUuid: auth.actorUuid };
+
+    expect((await projectAccess.computeProjectAccess(memberAuth, project.uuid)).level).toBe("admin");
+    expect((await projectAccess.computeProjectAccess(outsiderAuth, project.uuid)).level).toBe("admin");
+
+    const assignment = await assignedTeams.assignAgentTeam(auth, project.uuid, { teamUuid: team.uuid });
+    expect(assignment).toMatchObject({ projectUuid: project.uuid, teamUuid: team.uuid, ownerUuid: auth.actorUuid, assignedByUuid: auth.actorUuid, name: "Allowed" });
+    expect(assignment.members).toEqual([{ agentUuid, agentName: "Own agent", role: "development" }]);
+    expect((await projectAccess.computeProjectAccess(memberAuth, project.uuid)).level).toBe("admin");
+    expect((await projectAccess.computeProjectAccess(outsiderAuth, project.uuid)).level).toBe("none");
+    expect((await projectAccess.computeProjectAccess(auth, project.uuid)).level).toBe("admin");
+    expect(await projectAccess.accessibleProjectUuids(memberAuth)).toContain(project.uuid);
+    expect(await projectAccess.accessibleProjectUuids(outsiderAuth)).not.toContain(project.uuid);
+
+    await expect(assignedTeams.assignAgentTeam(auth, project.uuid, { teamUuid: team.uuid })).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(assignedTeams.assignAgentTeam(otherOwner, project.uuid, { teamUuid: team.uuid })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(teams.deleteAgentTeam(auth, team.uuid)).rejects.toMatchObject({ code: "CONFLICT" });
+
+    await teams.updateAgentTeam(auth, team.uuid, { members: [binding(secondAgentUuid)] });
+    expect((await projectAccess.computeProjectAccess(memberAuth, project.uuid)).level).toBe("none");
+    expect((await projectAccess.computeProjectAccess(outsiderAuth, project.uuid)).level).toBe("admin");
+    expect((await assignedTeams.listAssignedAgentTeams(auth, project.uuid))[0].members).toEqual([{ agentUuid: secondAgentUuid, agentName: "Second agent", role: "development" }]);
+
+    await expect(assignedTeams.unassignAgentTeam(auth, project.uuid, team.uuid)).resolves.toMatchObject({ removed: true, teamUuid: team.uuid });
+    expect((await projectAccess.computeProjectAccess(memberAuth, project.uuid)).level).toBe("admin");
+    expect((await projectAccess.computeProjectAccess(outsiderAuth, project.uuid)).level).toBe("admin");
+    await expect(assignedTeams.unassignAgentTeam(auth, project.uuid, team.uuid)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(teams.deleteAgentTeam(auth, team.uuid)).resolves.toEqual({ deleted: true });
   });
 
   it("deletes only the scoped template and its bindings, never agents or other teams", async () => {

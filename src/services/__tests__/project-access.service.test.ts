@@ -7,11 +7,15 @@ interface P {
   description?: string | null; createdByUuid?: string | null; createdAt?: Date; updatedAt?: Date;
 }
 interface M { projectUuid: string; userUuid: string; companyUuid: string; role: string }
+interface A { projectUuid: string; teamUuid: string; companyUuid: string }
+interface TM { teamUuid: string; agentUuid: string }
 
 const db = vi.hoisted(() => ({
   projects: [] as P[],
   members: [] as M[],
   agents: [] as { uuid: string; companyUuid: string; ownerUuid: string | null }[],
+  assignments: [] as A[],
+  teamMembers: [] as TM[],
   entities: {} as Record<string, { uuid: string; companyUuid: string; projectUuid: string }[]>,
   comments: [] as { uuid: string; companyUuid: string; targetType: string; targetUuid: string }[],
 }));
@@ -19,14 +23,23 @@ const db = vi.hoisted(() => ({
 function matchesWhere(p: P, where: Record<string, unknown>): boolean {
   if (where.companyUuid && p.companyUuid !== where.companyUuid) return false;
   if (where.uuid && typeof where.uuid === "string" && p.uuid !== where.uuid) return false;
+  const visibility = where.visibility as { not?: string } | undefined;
+  if (visibility?.not !== undefined && p.visibility === visibility.not) return false;
+  const uuidIn = where.uuid as { in?: string[] } | undefined;
+  if (uuidIn && typeof uuidIn === "object" && uuidIn.in && !uuidIn.in.includes(p.uuid)) return false;
+  if (where.group) return false;
+  const assigned = where.assignedAgentTeams as { none?: object; some?: { team?: { members?: { some?: { agentUuid?: string } } } } } | undefined;
+  if (assigned) {
+    const rows = db.assignments.filter((assignment) => assignment.projectUuid === p.uuid);
+    if (assigned.none !== undefined && rows.length > 0) return false;
+    const agentUuid = assigned.some?.team?.members?.some?.agentUuid;
+    if (assigned.some && (!agentUuid || !rows.some((assignment) => db.teamMembers.some((member) => member.teamUuid === assignment.teamUuid && member.agentUuid === agentUuid)))) return false;
+  }
+  if (Array.isArray(where.AND)) {
+    return (where.AND as Record<string, unknown>[]).every((clause) => matchesWhere(p, clause));
+  }
   if (Array.isArray(where.OR)) {
-    return (where.OR as Record<string, unknown>[]).some((clause) => {
-      const vis = clause.visibility as { not?: string } | undefined;
-      if (vis?.not !== undefined) return p.visibility !== vis.not;
-      const u = clause.uuid as { in?: string[] } | undefined;
-      if (u?.in) return u.in.includes(p.uuid);
-      return false;
-    });
+    return (where.OR as Record<string, unknown>[]).some((clause) => matchesWhere(p, clause));
   }
   return true;
 }
@@ -76,6 +89,21 @@ Object.assign(mockPrisma, {
       return scoped.filter((x) => x.userUuid === where.userUuid)
         .map((m) => ({ projectUuid: m.projectUuid }));
     }),
+  },
+  projectAssignedAgentTeam: {
+    findMany: vi.fn(async ({ where }: { where: { companyUuid: string; projectUuid?: string } }) =>
+      db.assignments.filter((assignment) => assignment.companyUuid === where.companyUuid
+        && (where.projectUuid === undefined || assignment.projectUuid === where.projectUuid))
+        .map((assignment) => ({ teamUuid: assignment.teamUuid, projectUuid: assignment.projectUuid })),
+    ),
+  },
+  agentTeamMember: {
+    findFirst: vi.fn(async ({ where }: { where: { agentUuid: string; teamUuid: { in: string[] } } }) =>
+      db.teamMembers.find((member) => member.agentUuid === where.agentUuid && where.teamUuid.in.includes(member.teamUuid)) ?? null),
+    findMany: vi.fn(async ({ where }: { where: { agentUuid: { in: string[] }; teamUuid: { in: string[] } } }) =>
+      db.teamMembers.filter((member) => where.agentUuid.in.includes(member.agentUuid) && where.teamUuid.in.includes(member.teamUuid))
+        .map((member) => ({ agentUuid: member.agentUuid })),
+    ),
   },
   agent: {
     findMany: vi.fn(async ({ where }: { where: { companyUuid: string; uuid: { in: string[] } } }) =>
@@ -158,8 +186,11 @@ beforeEach(() => {
   ];
   db.agents = [
     { uuid: "a-editor", companyUuid: C, ownerUuid: "u-editor" },
+    { uuid: "a-outsider", companyUuid: C, ownerUuid: "u-editor" },
     { uuid: "a-orphan", companyUuid: C, ownerUuid: null },
   ];
+  db.assignments = [];
+  db.teamMembers = [];
   db.entities = {
     task: [{ uuid: "t-priv", companyUuid: C, projectUuid: "priv" }, { uuid: "t-pub", companyUuid: C, projectUuid: "pub" }],
     idea: [{ uuid: "i-priv", companyUuid: C, projectUuid: "priv" }],
@@ -415,6 +446,47 @@ describe("redactLineageByAccess", () => {
   it("no idea nodes → untouched", async () => {
     const none = { rootIdeaUuid: null, directIdeaUuid: null, lineage: [], resolvedVia: "not_found" };
     expect(await redactLineageByAccess(user("u-nobody"), none)).toBe(none);
+  });
+});
+
+describe("assigned agent team restriction", () => {
+  beforeEach(() => {
+    db.assignments = [{ projectUuid: "pub", teamUuid: "team-1", companyUuid: C }];
+    db.teamMembers = [{ teamUuid: "team-1", agentUuid: "a-editor" }];
+  });
+
+  it("allows only member agents while leaving users unaffected", async () => {
+    expect((await getProjectAccess(agent("a-editor", "u-editor"), "pub")).level).toBe("editor");
+    expect((await getProjectAccess(agent("a-outsider", "u-editor"), "pub")).level).toBe("none");
+    expect((await getProjectAccess(user("u-nobody"), "pub")).level).toBe("editor");
+  });
+
+  it("restores legacy unrestricted access when no team is assigned", async () => {
+    db.assignments = [];
+    expect((await getProjectAccess(agent("a-outsider", "u-editor"), "pub")).level).toBe("editor");
+  });
+
+  it("filters restricted projects out of discovery for outside agents", async () => {
+    expect(await accessibleProjectUuids(agent("a-editor", "u-editor"))).toEqual(["pub", "priv"]);
+    expect(await accessibleProjectUuids(agent("a-outsider", "u-editor"))).toEqual(["priv"]);
+  });
+
+  it("blocks outside agents in third-party assignment checks", async () => {
+    expect(await canActorAccessProject(C, { type: "agent", uuid: "a-editor" }, "pub", "editor")).toBe(true);
+    expect(await canActorAccessProject(C, { type: "agent", uuid: "a-outsider" }, "pub", "editor")).toBe(false);
+  });
+
+  it("keeps user recipients but removes outside agent recipients on public projects", async () => {
+    const recipients = [
+      { type: "user", uuid: "u-nobody" },
+      { type: "agent", uuid: "a-editor" },
+      { type: "agent", uuid: "a-outsider" },
+      { type: "agent", uuid: "a-orphan" },
+    ];
+    expect(await filterRecipientsByProjectAccess(C, "pub", recipients)).toEqual([
+      { type: "user", uuid: "u-nobody" },
+      { type: "agent", uuid: "a-editor" },
+    ]);
   });
 });
 

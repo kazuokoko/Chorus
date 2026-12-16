@@ -43,6 +43,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { AccessImpactPreview, type AccessImpact } from "@/components/access-impact-preview";
+import { ProjectAssignedTeamsSection } from "@/components/agent-team/project-assigned-teams";
 
 export type ProjectVisibility = "public" | "private";
 export type ProjectAccessLevel = "viewer" | "editor" | "admin";
@@ -482,6 +483,14 @@ export function ProjectAccessTab({
           <AddMemberRow excludeUuids={memberUuids} onAdd={addMember} inheritedMembers={isGroup ? [] : members} automaticAdminUuids={automaticAdminUuids} />
         )}
       </section>}
+
+      {!isGroup && (
+        <ProjectAssignedTeamsSection
+          projectUuid={projectUuid}
+          isAdmin={isAdmin}
+          onChanged={onMembersChanged}
+        />
+      )}
     </div>
   );
 }

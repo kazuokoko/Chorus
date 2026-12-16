@@ -1368,6 +1368,8 @@
       "project_member_role_changed": "已修改项目成员角色",
       "project_member_removed": "已移除项目成员",
       "project_visibility_changed": "已修改项目可见性",
+      "project_agent_team_assigned": "已将 Agent 团队分配到项目",
+      "project_agent_team_unassigned": "已取消项目的 Agent 团队分配",
       "project_group_changed": "已移动项目分组",
       "group_created": "已创建项目组",
       "group_updated": "已更新组设置或可见性",
@@ -2353,7 +2355,33 @@
     "privateBadge": "私有项目",
     "privateTooltip": "私有项目 — 仅项目成员可见",
     "viewerBanner": "你对此项目只有查看权限。如需修改，请联系项目管理员授予编辑者权限。",
-    "commentsReadOnly": "查看者只能阅读评论，无法发表评论。"
+    "commentsReadOnly": "查看者只能阅读评论，无法发表评论。",
+    "agentTeams": {
+      "title": "已分配的 Agent 团队",
+      "description": "选择允许处理此项目工作的 Agent 团队。",
+      "restrictedHint": "只有已分配团队中的 Agent 才能处理项目事项。",
+      "unrestrictedHint": "尚未分配团队。任何本来就有权限的 Agent 都可以处理项目事项。",
+      "empty": "尚未分配 Agent 团队。",
+      "loading": "正在加载 Agent 团队…",
+      "loadFailed": "加载 Agent 团队失败。",
+      "memberCount": "{count} 个 Agent",
+      "moreMembers": "+{count}",
+      "unassign": "取消分配 {name}",
+      "addTitle": "分配你拥有的团队",
+      "selectTeam": "选择 Agent 团队",
+      "assign": "分配团队",
+      "assigning": "正在分配…",
+      "assigned": "已分配 Agent 团队。",
+      "unassigned": "已取消分配 Agent 团队。",
+      "noAvailableTeams": "没有可分配的未使用团队模板。请先在“设置 → 团队”中创建。",
+      "errors": {
+        "forbidden": "只有项目管理员可以管理已分配的 Agent 团队。",
+        "conflict": "该团队已被分配。",
+        "invalid": "所选团队无效或不属于你。",
+        "notFound": "已分配的团队不存在。",
+        "generic": "无法更新已分配的 Agent 团队。"
+      }
+    }
   },
   "accessImpact": {
     "title": "访问权限变化",

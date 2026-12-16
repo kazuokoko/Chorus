@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { eventBus } from "@/lib/event-bus";
 import type { Prisma } from "@/generated/prisma/client";
 import { AGENT_TEAM_ROLES, getAgentTeamRoleEligibility } from "@/lib/agent-team-roles";
 import { computeEffectivePermissions } from "@/lib/authz/permissions";
@@ -55,7 +56,7 @@ function scopeFor(auth: AuthContext) {
 }
 
 type Scope = ReturnType<typeof scopeFor>;
-type TeamDb = Pick<typeof prisma, "agent" | "agentTeam" | "agentTeamMember" | "projectAgentTeam">;
+type TeamDb = Pick<typeof prisma, "agent" | "agentTeam" | "agentTeamMember" | "projectAgentTeam" | "projectAssignedAgentTeam">;
 
 const agentSelect = { uuid: true, name: true, roles: true, permissions: true } as const;
 
@@ -178,14 +179,14 @@ export async function createAgentTeam(auth: AuthContext, input: unknown) {
 
 export async function updateAgentTeam(auth: AuthContext, uuid: string, input: unknown) {
   const scope = scopeFor(auth);
-  return serialTransaction(async (client) => {
+  const updated = await serialTransaction(async (client) => {
     const team = await requireTeam(client, scope, uuid);
     const body = parseInput(updateSchema, input);
     if (body.members !== undefined) {
       await validateMembers(client, scope, body.members, new Set(team.members.map(tupleKey)));
       await client.agentTeamMember.deleteMany({ where: { teamUuid: team.uuid, team: scope } });
     }
-    const updated = await client.agentTeam.update({
+    const updatedTeam = await client.agentTeam.update({
       where: { uuid: team.uuid, ...scope },
       data: {
         name: body.name,
@@ -194,14 +195,26 @@ export async function updateAgentTeam(auth: AuthContext, uuid: string, input: un
       },
       include: teamInclude(scope),
     });
-    return toDto(updated);
+    const assignments = body.members === undefined ? [] : await client.projectAssignedAgentTeam.findMany({
+      where: { companyUuid: scope.companyUuid, teamUuid: team.uuid },
+      select: { projectUuid: true },
+    });
+    return { dto: toDto(updatedTeam), projectUuids: assignments.map((assignment) => assignment.projectUuid) };
   });
+  for (const projectUuid of updated.projectUuids) {
+    eventBus.emitProjectAccessChanged({ companyUuid: scope.companyUuid, projectUuid, userUuids: [] });
+  }
+  return updated.dto;
 }
 
 export async function deleteAgentTeam(auth: AuthContext, uuid: string) {
   const scope = scopeFor(auth);
   return serialTransaction(async (client) => {
     const team = await requireTeam(client, scope, uuid);
+    const assignmentCount = await client.projectAssignedAgentTeam.count({ where: { teamUuid: team.uuid } });
+    if (assignmentCount > 0) {
+      throw new AgentTeamError("CONFLICT", "Agent team is assigned to projects", { assignmentCount });
+    }
     const configs = await client.projectAgentTeam.findMany({ where: { ...scope, templateUuid: team.uuid } });
     for (const config of configs) {
       await client.projectAgentTeam.update({

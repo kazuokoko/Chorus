@@ -1368,6 +1368,8 @@
       "project_member_role_changed": "Project member role changed",
       "project_member_removed": "Project member removed",
       "project_visibility_changed": "Project visibility changed",
+      "project_agent_team_assigned": "Agent team assigned to project",
+      "project_agent_team_unassigned": "Agent team unassigned from project",
       "project_group_changed": "Project moved between groups",
       "group_created": "Group created",
       "group_updated": "Group settings or visibility updated",
@@ -2353,7 +2355,33 @@
     "privateBadge": "Private project",
     "privateTooltip": "Private — only project members can see this project",
     "viewerBanner": "You have view-only access to this project. Ask a project admin for Editor access to make changes.",
-    "commentsReadOnly": "Viewers can read comments but cannot post."
+    "commentsReadOnly": "Viewers can read comments but cannot post.",
+    "agentTeams": {
+      "title": "Assigned agent teams",
+      "description": "Choose which agent teams are allowed to process work in this project.",
+      "restrictedHint": "Only agents in the assigned teams can process project items.",
+      "unrestrictedHint": "No team is assigned. Any otherwise-authorized agent can process project items.",
+      "empty": "No agent teams assigned.",
+      "loading": "Loading agent teams…",
+      "loadFailed": "Failed to load agent teams.",
+      "memberCount": "{count, plural, one {# agent} other {# agents}}",
+      "moreMembers": "+{count}",
+      "unassign": "Unassign {name}",
+      "addTitle": "Assign a team you own",
+      "selectTeam": "Select an agent team",
+      "assign": "Assign team",
+      "assigning": "Assigning…",
+      "assigned": "Agent team assigned.",
+      "unassigned": "Agent team unassigned.",
+      "noAvailableTeams": "No unassigned team templates available. Create one in Settings → Teams first.",
+      "errors": {
+        "forbidden": "Only project admins can manage assigned agent teams.",
+        "conflict": "This team is already assigned.",
+        "invalid": "The selected team is invalid or not owned by you.",
+        "notFound": "The assigned team no longer exists.",
+        "generic": "Could not update assigned agent teams."
+      }
+    }
   },
   "accessImpact": {
     "title": "Access impact",

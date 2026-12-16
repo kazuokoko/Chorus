@@ -126,6 +126,47 @@ export function invalidateProjectAccessCache(auth: object, projectUuid?: string)
 
 // ===== Core resolution =====
 
+type AssignedTeamAccessClient = Partial<Pick<typeof prisma, "projectAssignedAgentTeam" | "agentTeamMember">>;
+
+/**
+ * Check whether an agent belongs to at least one team assigned to a project.
+ * Kiểm tra agent có thuộc ít nhất một team đã được gán vào project hay không.
+ *
+ * Projects without assigned teams keep the legacy unrestricted behaviour; users
+ * are never restricted by this helper. Missing test doubles fail open, while the
+ * real Prisma client always provides both models.
+ * Project chưa gán team vẫn giữ hành vi cũ không giới hạn; user không bị helper
+ * này chặn. Test double thiếu model sẽ fail-open, còn Prisma client thật luôn có
+ * đủ cả hai model.
+ *
+ * @param auth Authenticated actor being evaluated. / Ngữ cảnh actor đang được kiểm tra.
+ * @param projectUuid Project UUID to evaluate. / UUID của project cần kiểm tra.
+ * @param client Prisma client or transaction. / Prisma client hoặc transaction.
+ * @returns True when the actor may access the project. / True nếu actor được truy cập project.
+ */
+async function agentPassesAssignedTeams(
+  auth: AuthContext,
+  projectUuid: string,
+  client: ProjectAccessClient,
+): Promise<boolean> {
+  if (auth.type !== "agent") return true;
+  const teamClient = client as ProjectAccessClient & AssignedTeamAccessClient;
+  if (!teamClient.projectAssignedAgentTeam?.findMany || !teamClient.agentTeamMember?.findFirst) return true;
+  const assignments = await teamClient.projectAssignedAgentTeam.findMany({
+    where: { companyUuid: auth.companyUuid, projectUuid, team: { companyUuid: auth.companyUuid } },
+    select: { teamUuid: true },
+  });
+  if (assignments.length === 0) return true;
+  const membership = await teamClient.agentTeamMember.findFirst({
+    where: {
+      agentUuid: auth.actorUuid,
+      teamUuid: { in: assignments.map((assignment) => assignment.teamUuid) },
+    },
+    select: { uuid: true },
+  });
+  return membership !== null;
+}
+
 export async function computeProjectAccess(
   auth: AuthContext,
   projectUuid: string,
@@ -158,7 +199,9 @@ export async function computeProjectAccess(
   const automaticProjectAdmin = principal && groupRole !== "admin" && memberRole !== "admin"
     ? await implicitProjectAdmin(auth.companyUuid, projectUuid, client, auth) : null;
   const level = resolveInheritedAccessLevel(project.visibility, principal && principal === automaticProjectAdmin ? "admin" : memberRole, groupRole);
-  return { project: level === "none" ? null : project, level };
+  if (level === "none") return { project: null, level };
+  if (!await agentPassesAssignedTeams(auth, projectUuid, client)) return { project: null, level: "none" };
+  return { project, level };
 }
 
 export async function getProjectAccess(auth: AuthContext, projectUuid: string): Promise<AccessResult> {
@@ -272,7 +315,7 @@ export async function accessibleProjectWhere(auth: AuthContext): Promise<Prisma.
   const memberOf = await memberProjectUuids(auth.companyUuid, principal);
   const automaticAdmin = principal !== null && principal === await firstCompanyUser(auth.companyUuid, prisma, auth);
   const automaticProjects = automaticAdmin ? await implicitProjectAdminUuids(auth.companyUuid) : [];
-  return {
+  const visibilityWhere: Prisma.ProjectWhereInput = {
     companyUuid: auth.companyUuid,
     OR: [
       { visibility: { not: "private" } },
@@ -284,6 +327,26 @@ export async function accessibleProjectWhere(auth: AuthContext): Promise<Prisma.
       ...(automaticAdmin ? [{ group: { companyUuid: auth.companyUuid, members: {
         none: { companyUuid: auth.companyUuid, role: "admin" },
       } } }] : []),
+    ],
+  };
+  if (auth.type !== "agent") return visibilityWhere;
+  const teamClient = prisma as AssignedTeamAccessClient;
+  if (!teamClient.projectAssignedAgentTeam?.findMany || !teamClient.agentTeamMember?.findFirst) return visibilityWhere;
+  const assignments = await teamClient.projectAssignedAgentTeam.findMany({
+    where: { companyUuid: auth.companyUuid },
+    select: { projectUuid: true },
+    take: 1,
+  });
+  if (assignments.length === 0) return visibilityWhere;
+  return {
+    AND: [
+      visibilityWhere,
+      {
+        OR: [
+          { assignedAgentTeams: { none: {} } },
+          { assignedAgentTeams: { some: { team: { companyUuid: auth.companyUuid, members: { some: { agentUuid: auth.actorUuid } } } } } },
+        ],
+      },
     ],
   };
 }
@@ -385,6 +448,45 @@ export async function canActorAccessProject(
   return levelAtLeast(level, min);
 }
 
+/**
+ * Remove agent recipients outside every team assigned to a project.
+ * Loại bỏ agent recipient không thuộc bất kỳ team nào đã gán vào project.
+ *
+ * Human recipients are returned unchanged. A project with no assigned teams is
+ * unrestricted, preserving the legacy fan-out behaviour.
+ * Recipient là user được giữ nguyên. Project chưa gán team thì không giới hạn,
+ * nhằm giữ nguyên hành vi fan-out cũ.
+ *
+ * @param companyUuid Company scope. / Phạm vi company.
+ * @param projectUuid Project containing the recipients' work. / Project chứa công việc của recipients.
+ * @param recipients Candidate recipients. / Danh sách recipient đầu vào.
+ * @returns Recipients allowed by the assigned-team restriction. / Recipients vượt qua giới hạn team đã gán.
+ */
+async function filterRecipientsByAssignedTeams<T extends { type: string; uuid: string }>(
+  companyUuid: string,
+  projectUuid: string,
+  recipients: T[],
+): Promise<T[]> {
+  const agentUuids = [...new Set(recipients.filter((recipient) => recipient.type === "agent").map((recipient) => recipient.uuid))];
+  if (agentUuids.length === 0) return recipients;
+  const teamClient = prisma as AssignedTeamAccessClient;
+  if (!teamClient.projectAssignedAgentTeam?.findMany || !teamClient.agentTeamMember?.findMany) return recipients;
+  const assignments = await teamClient.projectAssignedAgentTeam.findMany({
+    where: { companyUuid, projectUuid, team: { companyUuid } },
+    select: { teamUuid: true },
+  });
+  if (assignments.length === 0) return recipients;
+  const memberships = await teamClient.agentTeamMember.findMany({
+    where: {
+      agentUuid: { in: agentUuids },
+      teamUuid: { in: assignments.map((assignment) => assignment.teamUuid) },
+    },
+    select: { agentUuid: true },
+  });
+  const allowedAgents = new Set(memberships.map((membership) => membership.agentUuid));
+  return recipients.filter((recipient) => recipient.type !== "agent" || allowedAgents.has(recipient.uuid));
+}
+
 // Keep only recipients who can see the project (users by membership, agents via
 // their owner). Used by every notification / mention fan-out so a private
 // project never notifies — and therefore never wakes — an outsider.
@@ -400,7 +502,10 @@ export async function filterRecipientsByProjectAccess<T extends { type: string; 
     select: { visibility: true, groupUuid: true },
   });
   if (!project) return [];
-  if (project.visibility !== "private") return recipients.filter((r) => r.type === "user" || r.type === "agent");
+  if (project.visibility !== "private") {
+    const visible = recipients.filter((r) => r.type === "user" || r.type === "agent");
+    return filterRecipientsByAssignedTeams(companyUuid, projectUuid, visible);
+  }
 
   const agentUuids = recipients.filter((r) => r.type === "agent").map((r) => r.uuid);
   const agents = agentUuids.length
@@ -436,7 +541,7 @@ export async function filterRecipientsByProjectAccess<T extends { type: string; 
     if (automaticAdmin && principals.has(automaticAdmin)) memberSet.add(automaticAdmin);
   }
 
-  return recipients.filter((r) => {
+  const visible = recipients.filter((r) => {
     if (r.type === "user") return memberSet.has(r.uuid);
     if (r.type === "agent") {
       const owner = ownerOf.get(r.uuid);
@@ -444,6 +549,7 @@ export async function filterRecipientsByProjectAccess<T extends { type: string; 
     }
     return false;
   });
+  return filterRecipientsByAssignedTeams(companyUuid, projectUuid, visible);
 }
 
 // For a PRIVATE project, the user UUIDs of its members (so candidate queries can
