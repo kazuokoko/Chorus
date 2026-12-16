@@ -95,11 +95,30 @@ describe("GET /api/entities/[type]/[uuid]/root-idea", () => {
 
   it("accepts each valid entity type", async () => {
     mockResolveRootIdea.mockResolvedValue({ rootIdeaUuid: null, lineage: [], resolvedVia: "not_found" });
-    for (const type of ["task", "document", "proposal", "idea"]) {
+    for (const type of ["task", "document", "proposal", "idea", "document_workflow_run"]) {
       const res = await GET(makeRequest(), makeContext(type, "x"));
       expect(res.status).toBe(200);
     }
-    expect(mockResolveRootIdea).toHaveBeenCalledTimes(4);
+    expect(mockResolveRootIdea).toHaveBeenCalledTimes(5);
+  });
+
+  it("returns success null attribution for a document_workflow_run instead of 400", async () => {
+    mockResolveRootIdea.mockResolvedValue({
+      rootIdeaUuid: null,
+      directIdeaUuid: null,
+      lineage: [],
+      resolvedVia: "document_workflow_run",
+    });
+    const res = await GET(makeRequest(), makeContext("document_workflow_run", "run-1"));
+    const body = await readJson(res);
+    expect(res.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.data).toMatchObject({
+      rootIdeaUuid: null,
+      directIdeaUuid: null,
+      resolvedVia: "document_workflow_run",
+    });
+    expect(mockResolveRootIdea).toHaveBeenCalledWith(companyUuid, "document_workflow_run", "run-1");
   });
 
   it("returns 400 for an invalid entity type and never calls the service", async () => {

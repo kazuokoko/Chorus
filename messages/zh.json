@@ -1986,6 +1986,7 @@
     "childSession": {
       "task": "任务：{title}",
       "review": "评审：{title}",
+      "document": "文档：{title}",
       "instructionNote": "请在想法对话中发送指令。此子对话用于任务开发或评审。"
     },
     "badgeIdea": "想法",
@@ -2010,6 +2011,7 @@
     "triggerElaborationVerified": "已验证",
     "triggerStartDevelopment": "开发",
     "triggerYoloRequested": "Yolo",
+    "triggerDocumentWorkflow": "文档工作流",
     "triggerUnknown": "回合",
     "turnLabel": "第 {seq} 回合",
     "usageBadgeLabel": "{total} tok",

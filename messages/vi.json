@@ -1998,6 +1998,7 @@
     "childSession": {
       "task": "Task: {title}",
       "review": "Duyệt: {title}",
+      "document": "Tài liệu: {title}",
       "instructionNote": "Hãy gửi chỉ thị từ cuộc trò chuyện của Idea. Cuộc trò chuyện con này dành cho công việc task hoặc duyệt."
     },
     "badgeIdea": "Idea",
@@ -2022,6 +2023,7 @@
     "triggerElaborationVerified": "Đã xác minh",
     "triggerStartDevelopment": "Phát triển",
     "triggerYoloRequested": "Yolo",
+    "triggerDocumentWorkflow": "Luồng tài liệu",
     "triggerUnknown": "Lượt",
     "turnLabel": "Lượt {seq}",
     "usageBadgeLabel": "{total} tok",

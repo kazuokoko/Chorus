@@ -407,6 +407,49 @@ To turn OpenSpec off, set `CHORUS_OPENSPEC_MODE=off` — the mode then falls bac
 
 ---
 
+## Document-first workflow (Document → Survey → Proposal → Tasks)
+
+When a project has `documentFirstEnabled`, a Document can start a document-first workflow run instead of (or before) an Idea. A document-first workflow has NO synthetic Idea and NEVER uses an Idea UUID as its session or lineage anchor; its stable conversation anchor is `document:<documentUuid>`, and task execution still uses task-scoped `task:<taskUuid>` sessions. Human gates (survey approval, proposal approval) are human-only; an agent cannot approve its own survey or proposal.
+
+### 1. Read the run, config, and bound snapshots first
+
+- Call `chorus_get_document_workflow` with `runUuid` (or `documentUuid` for the active/latest run) and read `status`, `surveyScope`, `repoScanConfig`, `surveyFindings`, `surveyReport`, `repoSnapshot`, and the input/normalized `DocumentVersion` refs.
+- Read the exact bound `inputDocumentVersion` / `normalizedDocumentVersion` snapshot content and hash (`inputSnapshot` / `normalizedSnapshot`) before reading the current Document. If the current Document was edited after a gate, the bound snapshot remains the approved plan artifact; do not silently treat later edits as approved.
+- Survey wakes (`document_workflow_survey_requested`, `document_workflow_elaboration_answered`, `document_workflow_changes_requested`) continue the survey; proposal wakes (`document_workflow_survey_approved`, `document_workflow_proposal_rejected`, `document_workflow_proposal_revoked`, `document_workflow_proposal_closed`) author/revise the plan; `document_workflow_implementation_started` orchestrates implementation.
+
+### 2. Survey the document and optional repo
+
+- Survey the bound input Document for scope, existing implementation, missing pieces, contradictions, ambiguities, assumptions, and risks.
+- When `surveyScope` is `document_and_code`, scan the real workspace/repo from the daemon cwd. When `surveyScope` is `document_only`, do not claim a repo scan.
+- If the repo scan is unavailable, record the reason in the attestation instead of silently claiming it was scanned.
+
+### 3. Record structured findings and repo attestation
+
+- Call `chorus_pm_update_document_workflow_survey` with `runUuid`, structured `findings` (grouped as contradiction / ambiguity / assumption / risk), a Markdown `surveyReport`, and optional `repoSnapshot` attestation.
+- `repoSnapshot` is agent-attested metadata only: host/cwd, repo remote, branch, commit hash, scannedAt, include/exclude/depth, file count, manifest hash, notable evidence paths, and exclusions. Never upload file contents or secrets.
+
+### 4. Open and resume conflict elaboration correctly
+
+- If contradictions or missing information need a human decision, call `chorus_pm_start_document_workflow_elaboration` with `runUuid`, `depth`, and `questions[]`. This targets the run (`document_workflow_run`), not an Idea; do NOT use the Idea elaboration tools or call `chorus_pm_validate_elaboration`.
+- A run can have at most one `pending_answers` round at a time. On `document_workflow_elaboration_answered`, read `chorus_get_document_workflow` and `chorus_get_document_workflow_elaboration` (`runUuid`), then RESUME THE SURVEY from the answers (not idea validation and not immediate proposal authoring). If gaps remain, open a follow-up round with `chorus_pm_start_document_workflow_elaboration`; otherwise update findings/report and continue normalization. When all required answers are saved the run auto-transitions `clarifying → surveying` and wakes the agent.
+
+### 5. Normalize the design artifact and submit the survey
+
+- Normalize the Document to type `tech_design` or `spec` (not `report`); update its type/title/content with `chorus_pm_update_document` when needed. Submit-time validation rejects other types.
+- Record the updated findings/report/repo attestation with `chorus_pm_update_document_workflow_survey`, then call `chorus_pm_submit_document_survey` (`runUuid`). Submission requires no pending required elaboration questions, a non-empty `surveyReport`, and a normalized `tech_design`/`spec` Document. It appends a `normalized_output` `DocumentVersion` snapshot and moves the run to `survey_review`.
+- Stop at the human survey gate. Approval/changes-requested are human UI actions, not agent tools; do not self-approve.
+
+### 6. Author the proposal after survey approval (without duplicating the input Document)
+
+- On `document_workflow_survey_approved`, read the approved normalized snapshot with `chorus_get_document_workflow`, then call `chorus_pm_create_proposal` with `inputType: "document"`, `inputUuids` containing the normalized input Document UUID, and `documentWorkflowRunUuid: "<runUuid>"`.
+- `documentDrafts` must only contain ADDITIONAL new documents (add via `chorus_pm_add_document_draft`); never copy or re-materialize the normalized input Document into `documentDrafts`. Add implementation task drafts with `chorus_pm_add_task_draft` and dependencies via `dependsOnDraftUuids`, then `chorus_pm_validate_proposal` and `chorus_pm_submit_proposal`.
+- On `document_workflow_proposal_rejected` or `document_workflow_proposal_revoked`, read `chorus_get_proposal` and the run, revise the SAME draft proposal (update/remove/add drafts as needed, keep the normalized input Document referenced and out of `documentDrafts`), then validate and resubmit. On `document_workflow_proposal_closed`, create a REPLACEMENT proposal linked to the same run; do not reopen the closed proposal.
+
+### 7. Orchestrate implementation after approval
+
+- Proposal approval is the implementation gate for document-first: on `document_workflow_implementation_started`, read the run (`chorus_get_document_workflow`), proposal (`chorus_get_proposal`), and materialized tasks (`chorus_list_tasks` / `chorus_get_unblocked_tasks`), then orchestrate/claim tasks in dependency order following the develop workflow.
+- Do not assume an Idea exists, do not expect a separate Start Development click, and do not call Idea-only tools for document-first runs. Leave task verification and human gates on their normal workflow.
+
 ## Status Lifecycle Reference
 
 ### Idea Status Flow

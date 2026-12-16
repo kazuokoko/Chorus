@@ -168,6 +168,12 @@ function scopeHeader(sessionId) {
       "Other tasks of the same Idea may run concurrently in this working directory: " +
       "before editing files, work in your own git worktree (e.g. EnterWorktree / `git worktree add`).";
   }
+  if (scope.kind === "document") {
+    return `This wake runs in a document-scoped workflow session for document ${scope.entityUuid}; ` +
+      "it has no memory of an Idea session. Read the document workflow run (chorus_get_document_workflow) " +
+      "and the bound DocumentVersion snapshots first, follow the document-first workflow steps, and " +
+      "leave human review gates pending rather than approving them yourself.";
+  }
   return `This is a review-scoped session for ${scope.entityType} ${scope.entityUuid}; ` +
     "it never carries development memory. Stay read-only.";
 }
@@ -374,6 +380,89 @@ function buildPromptBody(n) {
         `final done state and completion report, but do NOT merge or push a pull request ` +
         `without explicit human approval.\n${mentionGuidance(n, "idea")}`
       );
+    case "document_workflow_survey_requested":
+      return (
+        `[Chorus] Document-first workflow survey requested for '${n.entityTitle}' ` +
+        `(runUuid: ${n.entityUuid}, projectUuid: ${n.projectUuid}). Use chorus_get_document_workflow ` +
+        `(runUuid: "${n.entityUuid}") to read the run config, surveyScope, and the bound survey_input ` +
+        `DocumentVersion snapshot before reading the current Document. Survey the document (and the repo ` +
+        `when surveyScope is document_and_code); record structured findings, surveyReport, and agent-attested ` +
+        `repoSnapshot metadata via chorus_pm_update_document_workflow_survey (metadata/path hashes only — ` +
+        `never upload secrets or file contents). If contradictions or missing information need human input, ` +
+        `open a conflict elaboration round with chorus_pm_start_document_workflow_elaboration and end the turn. ` +
+        `Otherwise normalize the Document to type tech_design or spec (use chorus_pm_update_document if the type ` +
+        `or content must change), then submit with chorus_pm_submit_document_survey. Do not approve gates yourself.`
+      );
+    case "document_workflow_elaboration_answered":
+      return (
+        `[Chorus] Conflict elaboration answers were submitted for document workflow '${n.entityTitle}' ` +
+        `(runUuid: ${n.entityUuid}, projectUuid: ${n.projectUuid}). Read the run and the answers with ` +
+        `chorus_get_document_workflow (runUuid: "${n.entityUuid}") and chorus_get_document_workflow_elaboration ` +
+        `(runUuid: "${n.entityUuid}"). This resumes the document-first SURVEY — it is NOT an Idea elaboration: ` +
+        `do NOT run Idea elaboration resolve/validate steps and do NOT jump ahead to the next stage. Continue surveying and ` +
+        `normalizing the Document from the answers; open a follow-up round with ` +
+        `chorus_pm_start_document_workflow_elaboration if new conflicts remain. Once resolved, update findings/` +
+        `surveyReport via chorus_pm_update_document_workflow_survey, normalize the Document to tech_design or spec, ` +
+        `and call chorus_pm_submit_document_survey.`
+      );
+    case "document_workflow_survey_approved":
+      return (
+        `[Chorus] The survey was APPROVED for document workflow '${n.entityTitle}' ` +
+        `(runUuid: ${n.entityUuid}, projectUuid: ${n.projectUuid}). Read the run and the approved normalized ` +
+        `DocumentVersion snapshot with chorus_get_document_workflow (runUuid: "${n.entityUuid}"). Author the ` +
+        `implementation proposal: call chorus_pm_create_proposal with inputType "document", inputUuids referencing ` +
+        `the normalized input Document, and documentWorkflowRunUuid: "${n.entityUuid}". Add task drafts with ` +
+        `chorus_pm_add_task_draft and only additional new documents with chorus_pm_add_document_draft — do NOT ` +
+        `duplicate the normalized input Document in documentDrafts. Validate with chorus_pm_validate_proposal, ` +
+        `then call chorus_pm_submit_proposal and leave the human approval gate pending.`
+      );
+    case "document_workflow_changes_requested":
+      return (
+        `[Chorus] Survey CHANGES were requested for document workflow '${n.entityTitle}' ` +
+        `(runUuid: ${n.entityUuid}, projectUuid: ${n.projectUuid}). Read the run, review note, and bound versions ` +
+        `with chorus_get_document_workflow (runUuid: "${n.entityUuid}"). Address the feedback: update the ` +
+        `normalized Document with chorus_pm_update_document (including type — it must be tech_design or spec), ` +
+        `update structured findings/surveyReport via chorus_pm_update_document_workflow_survey, resolve any open ` +
+        `conflict elaboration, then submit again with chorus_pm_submit_document_survey.`
+      );
+    case "document_workflow_proposal_rejected":
+      return (
+        `[Chorus] The linked proposal for document workflow '${n.entityTitle}' was REJECTED ` +
+        `(runUuid: ${n.entityUuid}, projectUuid: ${n.projectUuid}). Read the review note with chorus_get_proposal ` +
+        `and read the run with chorus_get_document_workflow (runUuid: "${n.entityUuid}"). Revise the SAME draft ` +
+        `proposal: update task/document drafts with chorus_pm_update_task_draft / chorus_pm_update_document_draft ` +
+        `(do not create a replacement proposal and do not duplicate the normalized input Document in ` +
+        `documentDrafts), then call chorus_pm_validate_proposal and chorus_pm_submit_proposal.`
+      );
+    case "document_workflow_proposal_revoked":
+      return (
+        `[Chorus] The approved proposal for document workflow '${n.entityTitle}' was REVOKED ` +
+        `(runUuid: ${n.entityUuid}, projectUuid: ${n.projectUuid}). Read the run with chorus_get_document_workflow ` +
+        `(runUuid: "${n.entityUuid}") and the linked draft proposal with chorus_get_proposal. Materialized tasks and ` +
+        `documents were rolled back and the proposal is back in draft — revise the SAME draft proposal's plan ` +
+        `(re-add task drafts with chorus_pm_add_task_draft as needed, keep the normalized input Document referenced ` +
+        `and not duplicated in documentDrafts), then call chorus_pm_validate_proposal and chorus_pm_submit_proposal.`
+      );
+    case "document_workflow_proposal_closed":
+      return (
+        `[Chorus] The linked proposal for document workflow '${n.entityTitle}' was CLOSED ` +
+        `(runUuid: ${n.entityUuid}, projectUuid: ${n.projectUuid}). Read the run with chorus_get_document_workflow ` +
+        `(runUuid: "${n.entityUuid}"). Create a REPLACEMENT proposal linked to the same run: call ` +
+        `chorus_pm_create_proposal with inputType "document", inputUuids referencing the normalized input Document, ` +
+        `and documentWorkflowRunUuid: "${n.entityUuid}" (do not duplicate the input Document in documentDrafts), ` +
+        `add task drafts with chorus_pm_add_task_draft, then call chorus_pm_validate_proposal and ` +
+        `chorus_pm_submit_proposal. Do not reopen the closed proposal.`
+      );
+    case "document_workflow_implementation_started":
+      return (
+        `[Chorus] Implementation STARTED for document workflow '${n.entityTitle}' (runUuid: ${n.entityUuid}, ` +
+        `projectUuid: ${n.projectUuid}). The proposal is approved and its tasks are materialized. Read the run ` +
+        `with chorus_get_document_workflow (runUuid: "${n.entityUuid}"), the proposal with chorus_get_proposal, ` +
+        `and the materialized tasks (chorus_list_tasks / chorus_get_unblocked_tasks with projectUuid: ` +
+        `"${n.projectUuid}"). Orchestrate implementation in dependency order: dispatch or claim ready tasks, ` +
+        `respect dependencies, and follow the develop workflow. There is NO Idea container for this workflow — ` +
+        `do not assume an ideaUuid or run idea elaboration.`
+      );
     case "proposal_rejected":
       return (
         `[Chorus] Proposal '${n.entityTitle}' was REJECTED (proposalUuid: ${n.entityUuid}, ` +
@@ -556,4 +645,14 @@ export const WAKE_ACTIONS = new Set([
   "human_instruction",
   "idea_creation_requested",
   "research_requested",
+  // Document-first workflow agent-actionable wakes (one canonical trigger family;
+  // human notification-only document workflow actions are deliberately absent).
+  "document_workflow_survey_requested",
+  "document_workflow_elaboration_answered",
+  "document_workflow_survey_approved",
+  "document_workflow_changes_requested",
+  "document_workflow_proposal_rejected",
+  "document_workflow_proposal_revoked",
+  "document_workflow_proposal_closed",
+  "document_workflow_implementation_started",
 ]);

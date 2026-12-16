@@ -40,6 +40,28 @@ describe("executionMatchesSession", () => {
     expect(executionMatchesSession(exec({ entityType: "task", entityUuid: "sid-1" }), adHoc)).toBe(false);
   });
 
+  it("matches a document-scoped anchor by its own session discriminator, not as ad-hoc", () => {
+    const documentSession = { sessionId: "document:doc-1", directIdeaUuid: null };
+    expect(
+      executionMatchesSession(
+        exec({ entityType: "document", entityUuid: "doc-1", sessionId: "document:doc-1" }),
+        documentSession,
+      ),
+    ).toBe(true);
+    expect(
+      executionMatchesSession(
+        exec({ entityType: "document", entityUuid: "doc-2", sessionId: "document:doc-2" }),
+        documentSession,
+      ),
+    ).toBe(false);
+    expect(
+      executionMatchesSession(
+        exec({ entityType: "daemon_session", entityUuid: "document:doc-1" }),
+        documentSession,
+      ),
+    ).toBe(false);
+  });
+
   it("matches an idea-anchored conversation by idea:<directIdeaUuid>", () => {
     expect(executionMatchesSession(exec({ entityType: "idea", entityUuid: "idea-9", rootIdeaUuid: null }), ideaSession)).toBe(true);
     expect(executionMatchesSession(exec({ entityType: "idea", entityUuid: "idea-8", rootIdeaUuid: null }), ideaSession)).toBe(false);

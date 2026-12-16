@@ -533,6 +533,126 @@
   {
    "name": "no_action",
    "notification": {}
+  },
+  {
+   "name": "document_workflow_survey_requested",
+   "notification": {
+    "uuid": "n-1",
+    "projectUuid": "p-1111",
+    "entityType": "document_workflow_run",
+    "entityUuid": "r-4444",
+    "entityTitle": "Design Spec",
+    "message": "workflow update",
+    "actorType": "user",
+    "actorUuid": "u-9",
+    "actorName": "Felix",
+    "action": "document_workflow_survey_requested"
+   }
+  },
+  {
+   "name": "document_workflow_elaboration_answered",
+   "notification": {
+    "uuid": "n-1",
+    "projectUuid": "p-1111",
+    "entityType": "document_workflow_run",
+    "entityUuid": "r-4444",
+    "entityTitle": "Design Spec",
+    "message": "workflow update",
+    "actorType": "user",
+    "actorUuid": "u-9",
+    "actorName": "Felix",
+    "action": "document_workflow_elaboration_answered"
+   }
+  },
+  {
+   "name": "document_workflow_survey_approved",
+   "notification": {
+    "uuid": "n-1",
+    "projectUuid": "p-1111",
+    "entityType": "document_workflow_run",
+    "entityUuid": "r-4444",
+    "entityTitle": "Design Spec",
+    "message": "workflow update",
+    "actorType": "user",
+    "actorUuid": "u-9",
+    "actorName": "Felix",
+    "action": "document_workflow_survey_approved"
+   }
+  },
+  {
+   "name": "document_workflow_changes_requested",
+   "notification": {
+    "uuid": "n-1",
+    "projectUuid": "p-1111",
+    "entityType": "document_workflow_run",
+    "entityUuid": "r-4444",
+    "entityTitle": "Design Spec",
+    "message": "workflow update",
+    "actorType": "user",
+    "actorUuid": "u-9",
+    "actorName": "Felix",
+    "action": "document_workflow_changes_requested"
+   }
+  },
+  {
+   "name": "document_workflow_proposal_rejected",
+   "notification": {
+    "uuid": "n-1",
+    "projectUuid": "p-1111",
+    "entityType": "document_workflow_run",
+    "entityUuid": "r-4444",
+    "entityTitle": "Design Spec",
+    "message": "workflow update",
+    "actorType": "user",
+    "actorUuid": "u-9",
+    "actorName": "Felix",
+    "action": "document_workflow_proposal_rejected"
+   }
+  },
+  {
+   "name": "document_workflow_proposal_revoked",
+   "notification": {
+    "uuid": "n-1",
+    "projectUuid": "p-1111",
+    "entityType": "document_workflow_run",
+    "entityUuid": "r-4444",
+    "entityTitle": "Design Spec",
+    "message": "workflow update",
+    "actorType": "user",
+    "actorUuid": "u-9",
+    "actorName": "Felix",
+    "action": "document_workflow_proposal_revoked"
+   }
+  },
+  {
+   "name": "document_workflow_proposal_closed",
+   "notification": {
+    "uuid": "n-1",
+    "projectUuid": "p-1111",
+    "entityType": "document_workflow_run",
+    "entityUuid": "r-4444",
+    "entityTitle": "Design Spec",
+    "message": "workflow update",
+    "actorType": "user",
+    "actorUuid": "u-9",
+    "actorName": "Felix",
+    "action": "document_workflow_proposal_closed"
+   }
+  },
+  {
+   "name": "document_workflow_implementation_started",
+   "notification": {
+    "uuid": "n-1",
+    "projectUuid": "p-1111",
+    "entityType": "document_workflow_run",
+    "entityUuid": "r-4444",
+    "entityTitle": "Design Spec",
+    "message": "workflow update",
+    "actorType": "user",
+    "actorUuid": "u-9",
+    "actorName": "Felix",
+    "action": "document_workflow_implementation_started"
+   }
   }
  ],
  "batch": [

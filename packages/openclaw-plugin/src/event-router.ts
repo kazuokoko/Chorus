@@ -241,6 +241,16 @@ export class ChorusEventRouter {
         case "task_reopened":
           this.handleTaskReopened(notification, attribution);
           break;
+        case "document_workflow_survey_requested":
+        case "document_workflow_elaboration_answered":
+        case "document_workflow_survey_approved":
+        case "document_workflow_changes_requested":
+        case "document_workflow_proposal_rejected":
+        case "document_workflow_proposal_revoked":
+        case "document_workflow_proposal_closed":
+        case "document_workflow_implementation_started":
+          this.handleDocumentWorkflow(notification, attribution);
+          break;
         default:
           this.logger.info(`Unhandled notification action: "${notification.action}"`);
           break;
@@ -502,6 +512,72 @@ export class ChorusEventRouter {
    * approval. Mirrors the daemon's cli/prompts.mjs `yolo_requested` case (plugin voice; no
    * headless preamble).
    */
+  /**
+   * Document-first workflow wake family (survey -> gate -> proposal -> implementation).
+   * Mirrors cli/prompts.mjs `document_workflow_*` cases in the plugin voice. The run is
+   * keyed by `n.entityUuid`; never assume an Idea container/directIdeaUuid.
+   */
+  private handleDocumentWorkflow(n: NotificationDetail, attr: WakeAttribution): void {
+    const runUuid = n.entityUuid;
+    const project = n.projectUuid;
+    let message: string;
+    switch (n.action) {
+      case "document_workflow_survey_requested":
+        message =
+          `[Chorus] Document-first workflow survey requested for '${n.entityTitle}' (runUuid: ${runUuid}, projectUuid: ${project}). ` +
+          `Use chorus_get_document_workflow (runUuid: "${runUuid}") to read run config and the bound survey_input DocumentVersion; ` +
+          `survey the document/repo, record findings/surveyReport/repoSnapshot via chorus_pm_update_document_workflow_survey, ` +
+          `open conflict elaboration with chorus_pm_start_document_workflow_elaboration if needed, normalize to tech_design/spec, ` +
+          `then chorus_pm_submit_document_survey. Do not approve gates yourself.`;
+        break;
+      case "document_workflow_elaboration_answered":
+        message =
+          `[Chorus] Conflict elaboration answers were submitted for document workflow '${n.entityTitle}' (runUuid: ${runUuid}, projectUuid: ${project}). ` +
+          `Use chorus_get_document_workflow and chorus_get_document_workflow_elaboration (runUuid: "${runUuid}") to read the answers, then RESUME the survey: ` +
+          `it is not an Idea elaboration — do not run Idea elaboration resolve/validate steps or jump ahead to another stage. ` +
+          `Continue survey/normalization, open a follow-up round if needed, then submit with chorus_pm_submit_document_survey.`;
+        break;
+      case "document_workflow_survey_approved":
+        message =
+          `[Chorus] The survey was APPROVED for document workflow '${n.entityTitle}' (runUuid: ${runUuid}, projectUuid: ${project}). ` +
+          `Read the run and bound normalized DocumentVersion with chorus_get_document_workflow (runUuid: "${runUuid}"). Author a proposal with ` +
+          `chorus_pm_create_proposal using documentWorkflowRunUuid: "${runUuid}" and inputType "document" (reference the normalized input Document; ` +
+          `do not duplicate it in documentDrafts), add task drafts, then chorus_pm_validate_proposal and chorus_pm_submit_proposal.`;
+        break;
+      case "document_workflow_changes_requested":
+        message =
+          `[Chorus] Survey CHANGES were requested for document workflow '${n.entityTitle}' (runUuid: ${runUuid}, projectUuid: ${project}). ` +
+          `Read the run with chorus_get_document_workflow (runUuid: "${runUuid}"), address the review note by updating the Document via ` +
+          `chorus_pm_update_document (type must be tech_design or spec) and survey artifacts via chorus_pm_update_document_workflow_survey, ` +
+          `then resubmit with chorus_pm_submit_document_survey.`;
+        break;
+      case "document_workflow_proposal_rejected":
+        message =
+          `[Chorus] The linked proposal for document workflow '${n.entityTitle}' was REJECTED (runUuid: ${runUuid}, projectUuid: ${project}). ` +
+          `Read the review note with chorus_get_proposal and the run with chorus_get_document_workflow. Revise the SAME draft proposal ` +
+          `(do not create a replacement; do not duplicate the normalized input Document in documentDrafts), then validate and resubmit.`;
+        break;
+      case "document_workflow_proposal_revoked":
+        message =
+          `[Chorus] The approved proposal for document workflow '${n.entityTitle}' was REVOKED (runUuid: ${runUuid}, projectUuid: ${project}). ` +
+          `Read the run and linked draft proposal, revise the SAME draft proposal plan (re-add task drafts as needed), then validate and resubmit.`;
+        break;
+      case "document_workflow_proposal_closed":
+        message =
+          `[Chorus] The linked proposal for document workflow '${n.entityTitle}' was CLOSED (runUuid: ${runUuid}, projectUuid: ${project}). ` +
+          `Create a REPLACEMENT proposal linked to the same run via chorus_pm_create_proposal with documentWorkflowRunUuid: "${runUuid}" ` +
+          `and inputType "document", then submit; do not reopen the closed proposal.`;
+        break;
+      default:
+        message =
+          `[Chorus] Implementation STARTED for document workflow '${n.entityTitle}' (runUuid: ${runUuid}, projectUuid: ${project}). ` +
+          `Read the approved proposal and materialized tasks, then orchestrate implementation in dependency order following the develop workflow. ` +
+          `There is no Idea container — do not assume an ideaUuid.`;
+        break;
+    }
+    this.wakeWithHandoff(message, this.contextKeyFor(n.action, n.entityUuid), n, attr);
+  }
+
   private handleYoloRequested(n: NotificationDetail, attr: WakeAttribution): void {
     const mentionGuidance = this.buildMentionGuidance(n, "idea");
 

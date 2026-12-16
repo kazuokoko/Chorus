@@ -367,6 +367,89 @@ def build_prompt_body(n: Mapping[str, Any]) -> Optional[str]:
             "final done state and completion report, but do NOT merge or push a pull request "
             f"without explicit human approval.\n{_mention_guidance(n, 'idea')}"
         )
+    if action == "document_workflow_survey_requested":
+        return (
+            f"[Chorus] Document-first workflow survey requested for '{title}' "
+            f"(runUuid: {uuid}, projectUuid: {project}). Use chorus_get_document_workflow "
+            f'(runUuid: "{uuid}") to read the run config, surveyScope, and the bound survey_input '
+            "DocumentVersion snapshot before reading the current Document. Survey the document (and the repo "
+            "when surveyScope is document_and_code); record structured findings, surveyReport, and agent-attested "
+            "repoSnapshot metadata via chorus_pm_update_document_workflow_survey (metadata/path hashes only — "
+            "never upload secrets or file contents). If contradictions or missing information need human input, "
+            "open a conflict elaboration round with chorus_pm_start_document_workflow_elaboration and end the turn. "
+            "Otherwise normalize the Document to type tech_design or spec (use chorus_pm_update_document if the type "
+            "or content must change), then submit with chorus_pm_submit_document_survey. Do not approve gates yourself."
+        )
+    if action == "document_workflow_elaboration_answered":
+        return (
+            f"[Chorus] Conflict elaboration answers were submitted for document workflow '{title}' "
+            f"(runUuid: {uuid}, projectUuid: {project}). Read the run and the answers with "
+            f'chorus_get_document_workflow (runUuid: "{uuid}") and chorus_get_document_workflow_elaboration '
+            f'(runUuid: "{uuid}"). This resumes the document-first SURVEY — it is NOT an Idea elaboration: '
+            "do NOT run Idea elaboration resolve/validate steps and do NOT jump ahead to the next stage. Continue surveying and "
+            "normalizing the Document from the answers; open a follow-up round with "
+            "chorus_pm_start_document_workflow_elaboration if new conflicts remain. Once resolved, update findings/"
+            "surveyReport via chorus_pm_update_document_workflow_survey, normalize the Document to tech_design or spec, "
+            "and call chorus_pm_submit_document_survey."
+        )
+    if action == "document_workflow_survey_approved":
+        return (
+            f"[Chorus] The survey was APPROVED for document workflow '{title}' "
+            f"(runUuid: {uuid}, projectUuid: {project}). Read the run and the approved normalized "
+            f'DocumentVersion snapshot with chorus_get_document_workflow (runUuid: "{uuid}"). Author the '
+            'implementation proposal: call chorus_pm_create_proposal with inputType "document", inputUuids referencing '
+            f'the normalized input Document, and documentWorkflowRunUuid: "{uuid}". Add task drafts with '
+            "chorus_pm_add_task_draft and only additional new documents with chorus_pm_add_document_draft — do NOT "
+            "duplicate the normalized input Document in documentDrafts. Validate with chorus_pm_validate_proposal, "
+            "then call chorus_pm_submit_proposal and leave the human approval gate pending."
+        )
+    if action == "document_workflow_changes_requested":
+        return (
+            f"[Chorus] Survey CHANGES were requested for document workflow '{title}' "
+            f"(runUuid: {uuid}, projectUuid: {project}). Read the run, review note, and bound versions "
+            f'with chorus_get_document_workflow (runUuid: "{uuid}"). Address the feedback: update the '
+            "normalized Document with chorus_pm_update_document (including type — it must be tech_design or spec), "
+            "update structured findings/surveyReport via chorus_pm_update_document_workflow_survey, resolve any open "
+            "conflict elaboration, then submit again with chorus_pm_submit_document_survey."
+        )
+    if action == "document_workflow_proposal_rejected":
+        return (
+            f"[Chorus] The linked proposal for document workflow '{title}' was REJECTED "
+            f"(runUuid: {uuid}, projectUuid: {project}). Read the review note with chorus_get_proposal "
+            f'and read the run with chorus_get_document_workflow (runUuid: "{uuid}"). Revise the SAME draft '
+            "proposal: update task/document drafts with chorus_pm_update_task_draft / chorus_pm_update_document_draft "
+            "(do not create a replacement proposal and do not duplicate the normalized input Document in "
+            "documentDrafts), then call chorus_pm_validate_proposal and chorus_pm_submit_proposal."
+        )
+    if action == "document_workflow_proposal_revoked":
+        return (
+            f"[Chorus] The approved proposal for document workflow '{title}' was REVOKED "
+            f"(runUuid: {uuid}, projectUuid: {project}). Read the run with chorus_get_document_workflow "
+            f'(runUuid: "{uuid}") and the linked draft proposal with chorus_get_proposal. Materialized tasks and '
+            "documents were rolled back and the proposal is back in draft — revise the SAME draft proposal's plan "
+            "(re-add task drafts with chorus_pm_add_task_draft as needed, keep the normalized input Document referenced "
+            "and not duplicated in documentDrafts), then call chorus_pm_validate_proposal and chorus_pm_submit_proposal."
+        )
+    if action == "document_workflow_proposal_closed":
+        return (
+            f"[Chorus] The linked proposal for document workflow '{title}' was CLOSED "
+            f"(runUuid: {uuid}, projectUuid: {project}). Read the run with chorus_get_document_workflow "
+            f'(runUuid: "{uuid}"). Create a REPLACEMENT proposal linked to the same run: call '
+            'chorus_pm_create_proposal with inputType "document", inputUuids referencing the normalized input Document, '
+            f'and documentWorkflowRunUuid: "{uuid}" (do not duplicate the input Document in documentDrafts), '
+            "add task drafts with chorus_pm_add_task_draft, then call chorus_pm_validate_proposal and "
+            "chorus_pm_submit_proposal. Do not reopen the closed proposal."
+        )
+    if action == "document_workflow_implementation_started":
+        return (
+            f"[Chorus] Implementation STARTED for document workflow '{title}' (runUuid: {uuid}, "
+            f"projectUuid: {project}). The proposal is approved and its tasks are materialized. Read the run "
+            f'with chorus_get_document_workflow (runUuid: "{uuid}"), the proposal with chorus_get_proposal, '
+            "and the materialized tasks (chorus_list_tasks / chorus_get_unblocked_tasks with projectUuid: "
+            f'"{project}"). Orchestrate implementation in dependency order: dispatch or claim ready tasks, '
+            "respect dependencies, and follow the develop workflow. There is NO Idea container for this workflow — "
+            "do not assume an ideaUuid or run idea elaboration."
+        )
     if action == "proposal_rejected":
         return (
             f"[Chorus] Proposal '{title}' was REJECTED (proposalUuid: {uuid}, "
@@ -537,4 +620,12 @@ WAKE_ACTIONS = frozenset({
     "human_instruction",
     "idea_creation_requested",
     "research_requested",
+    "document_workflow_survey_requested",
+    "document_workflow_elaboration_answered",
+    "document_workflow_survey_approved",
+    "document_workflow_changes_requested",
+    "document_workflow_proposal_rejected",
+    "document_workflow_proposal_revoked",
+    "document_workflow_proposal_closed",
+    "document_workflow_implementation_started",
 })

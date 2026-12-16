@@ -388,7 +388,9 @@ function toTokenUsageView(raw: unknown): TokenUsage | null {
 
 function executionSessionId(sessionId: string): string {
   const anchor = parseSessionAnchor(sessionId);
-  return anchor.kind === "task" || anchor.kind === "review" ? sessionId : "";
+  return anchor.kind === "task" || anchor.kind === "review" || anchor.kind === "document"
+    ? sessionId
+    : "";
 }
 
 const CURRENT_BACKEND_INCLUDE = {
@@ -2191,7 +2193,7 @@ async function resolveLegacyIdeaTurn(params: {
   });
   const scoped = sessions.filter((session) => {
     const anchor = parseSessionAnchor(session.sessionId ?? "");
-    return anchor.kind === "task" || anchor.kind === "review";
+    return anchor.kind === "task" || anchor.kind === "review" || anchor.kind === "document";
   });
   if (scoped.length === 0) return { handled: false };
 
@@ -2222,7 +2224,7 @@ async function resolveLegacyIdeaTurn(params: {
       const anchor = parseSessionAnchor(session.sessionId ?? "", params.sessionId);
       const notification = parseWakeContext(turn.wakeContext)?.notification;
       const entityMatches = notification?.entityType === params.entityType && notification?.entityUuid === params.entityUuid;
-      if (anchor.kind === "task" || anchor.kind === "review") {
+      if (anchor.kind === "task" || anchor.kind === "review" || anchor.kind === "document") {
         return anchor.entityType === params.entityType && anchor.entityUuid === params.entityUuid &&
           (!notification || entityMatches);
       }
@@ -3183,6 +3185,22 @@ async function canAgentReceiveSessionTurn(
   }
   if (turn.session.directIdeaUuid) {
     const projectUuid = await resolveEntityProjectUuid(companyUuid, "idea", turn.session.directIdeaUuid, db);
+    return !!projectUuid && canActorAccessProject(companyUuid, actor, projectUuid, "viewer", db);
+  }
+
+  // Typed scoped anchors (task:<uuid>, review:<type>:<uuid>, document:<uuid>) carry
+  // their provenance as entityType + bare uuid. Document-first orchestration sessions
+  // have directIdeaUuid=null, so resolve project access from the parsed anchor (a
+  // deleted Document no longer grants provenance). Older per-connection sessions append
+  // ::connectionUuid and keep the legacy split fallback below.
+  const scopedAnchor = parseSessionAnchor(turn.session.sessionId ?? "");
+  if (scopedAnchor.kind === "task" || scopedAnchor.kind === "review" || scopedAnchor.kind === "document") {
+    const projectUuid = await resolveEntityProjectUuid(
+      companyUuid,
+      scopedAnchor.entityType,
+      scopedAnchor.entityUuid,
+      db,
+    );
     return !!projectUuid && canActorAccessProject(companyUuid, actor, projectUuid, "viewer", db);
   }
 

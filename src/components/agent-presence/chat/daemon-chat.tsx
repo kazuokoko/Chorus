@@ -450,8 +450,8 @@ export function DaemonChat() {
       ideaTitle?: string | null;
     }): string => {
       const anchor = parseSessionAnchor(s.sessionId, s.directIdeaUuid);
-      if (anchor.kind === "task" || anchor.kind === "review") {
-        const title = s.title?.trim().replace(/^(Task|Review):\s*/, "") || anchor.entityUuid.slice(0, 8);
+      if (anchor.kind === "task" || anchor.kind === "review" || anchor.kind === "document") {
+        const title = s.title?.trim().replace(/^(Task|Review|Document):\s*/, "") || anchor.entityUuid.slice(0, 8);
         return t(`childSession.${anchor.kind}`, { title });
       }
       if (s.title?.trim()) return s.title.trim();
@@ -477,7 +477,7 @@ export function DaemonChat() {
         // An idea-anchored conversation gets a resource badge before its name; an ad-hoc
         // one (named by the human's opening message) does not.
         ideaAnchored: session.directIdeaUuid != null &&
-          !["task", "review"].includes(parseSessionAnchor(session.sessionId, session.directIdeaUuid).kind),
+          !["task", "review", "document"].includes(parseSessionAnchor(session.sessionId, session.directIdeaUuid).kind),
         // This conversation's own live status — resolved from the SAME cross-connection
         // match the composer's Interrupt uses (origin slice preferred, all-slice fallback),
         // so the row's dot and the composer's Interrupt button can never disagree after a

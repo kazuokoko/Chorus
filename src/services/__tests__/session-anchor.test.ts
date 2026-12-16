@@ -28,14 +28,23 @@ describe("session anchor codec", () => {
   it.each([
     ["idea", "idea", "I", "I"], ["task", "task", "T", "task:T"],
     ["review", "task", "T", "review:task:T"], ["review", "proposal", "P", "review:proposal:P"],
-    ["review", "idea", "I", "review:idea:I"],
+    ["review", "idea", "I", "review:idea:I"], ["document", "document", "D", "document:D"],
   ] as const)("formats %s/%s", (kind, type, uuid, expected) => {
     expect(formatSessionAnchor(kind, type, uuid)).toBe(expected);
     expect(parseSessionAnchor(expected, "I").kind).toBe(kind);
   });
+  it("parses a typed document anchor into document + bare uuid", () => {
+    expect(parseSessionAnchor("document:D", "I")).toEqual({
+      kind: "document",
+      sessionId: "document:D",
+      entityType: "document",
+      entityUuid: "D",
+    });
+  });
   it.each([
     "task:", "review:document:X", "review:task:", "review:task:T:extra", "adhoc",
     "task: ", "task:T X", "task:T\tX", "review:task: ", "review:task:T X", "review:task:T\tX",
+    "document:", "document:D X", "document:D:extra",
   ])("leaves malformed/non-anchor %s ad hoc", (id) => {
     expect(parseSessionAnchor(id, "I").kind).toBe("adhoc");
   });

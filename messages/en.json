@@ -1986,6 +1986,7 @@
     "childSession": {
       "task": "Task: {title}",
       "review": "Review: {title}",
+      "document": "Document: {title}",
       "instructionNote": "Send instructions from the Idea conversation. This child conversation is for task work or review."
     },
     "badgeIdea": "Idea",
@@ -2010,6 +2011,7 @@
     "triggerElaborationVerified": "Verified",
     "triggerStartDevelopment": "Develop",
     "triggerYoloRequested": "Yolo",
+    "triggerDocumentWorkflow": "Document workflow",
     "triggerUnknown": "Turn",
     "turnLabel": "Turn {seq}",
     "usageBadgeLabel": "{total} tok",

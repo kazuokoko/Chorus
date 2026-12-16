@@ -413,6 +413,8 @@ it as `sessionId`; it is not the Agent Session `sessionUuid` used by check-in to
 | --- | --- |
 | Idea orchestration | Bare direct Idea UUID |
 | Development of an Idea-backed task | `task:<taskUuid>` |
+| Document-first workflow orchestration (run/document/proposal) | `document:<documentUuid>` |
+| Document-first task implementation (logical task assignee) | `task:<taskUuid>` |
 | Task review | `review:task:<taskUuid>` |
 | Proposal review | `review:proposal:<proposalUuid>` |
 | Whole-Idea code review | `review:idea:<ideaUuid>` |

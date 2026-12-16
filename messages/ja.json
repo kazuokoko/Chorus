@@ -1986,6 +1986,7 @@
     "childSession": {
       "task": "タスク: {title}",
       "review": "レビュー: {title}",
+      "document": "ドキュメント: {title}",
       "instructionNote": "指示は着想の会話から送信してください。この子会話はタスク作業またはレビュー用です。"
     },
     "badgeIdea": "着想",
@@ -2010,6 +2011,7 @@
     "triggerElaborationVerified": "確認済み",
     "triggerStartDevelopment": "開発",
     "triggerYoloRequested": "Yolo",
+    "triggerDocumentWorkflow": "ドキュメントワークフロー",
     "triggerUnknown": "ターン",
     "turnLabel": "ターン {seq}",
     "usageBadgeLabel": "{total} tok",
