@@ -99,6 +99,17 @@ export function ProjectSettingsModal({
       ? "document_first"
       : "idea_first",
   );
+  // Discard unsaved workflow toggles whenever the dialog closes (cancel/save)
+  // or the server props refresh, keeping the controls in sync with persisted state.
+  useEffect(() => {
+    if (open) return;
+    setDocFirstEnabled(Boolean(initialDocumentFirstEnabled));
+    setDefaultWorkflowType(
+      initialDocumentFirstEnabled && initialDefaultWorkflowType === "document_first"
+        ? "document_first"
+        : "idea_first",
+    );
+  }, [open, initialDocumentFirstEnabled, initialDefaultWorkflowType]);
   const [generalError, setGeneralError] = useState<string | null>(null);
   const cwdSettingsRef = useRef<ProjectAgentCwdSettingsHandle>(null);
   const [cwdError, setCwdError] = useState<{ agentUuid: string; message: string } | null>(null);

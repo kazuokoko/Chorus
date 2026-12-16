@@ -198,8 +198,9 @@ export function ImplementDocumentDialog({
   const offlineQueueNotice = useMemo(() => {
     if (surveyScope !== "document_only" || !selectedAgentUuid) return false;
     if (targetMode === "instance") return false;
+    if (!capabilityOk || loadingTarget || targetError) return false;
     return resolvedTarget?.availability !== "ready";
-  }, [surveyScope, selectedAgentUuid, targetMode, resolvedTarget]);
+  }, [surveyScope, selectedAgentUuid, targetMode, capabilityOk, loadingTarget, targetError, resolvedTarget]);
 
   const canSubmit =
     !!selectedAgentUuid &&

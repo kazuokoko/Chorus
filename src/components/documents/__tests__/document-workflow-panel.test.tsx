@@ -170,6 +170,14 @@ describe("DocumentWorkflowPanel", () => {
     );
   });
 
+  it("renders unmapped repo attestation keys instead of an empty definition list", () => {
+    renderPanel({
+      run: makeRun({ repoSnapshot: { unavailableReason: "scan tool missing" } }),
+    });
+    expect(screen.getByText("unavailableReason")).toBeInTheDocument();
+    expect(screen.getByText("scan tool missing")).toBeInTheDocument();
+  });
+
   it("requires a note for request changes and reflects the returned state/revision count", async () => {
     requestDocumentSurveyChangesAction.mockResolvedValue({
       success: true,

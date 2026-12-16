@@ -93,6 +93,37 @@ describe("ProjectSettingsModal workflow settings", () => {
     );
   });
 
+  it("resets unsaved workflow changes when the dialog is closed and reopened", async () => {
+    render(
+      <ProjectSettingsModal
+        projectUuid="project-1"
+        projectName="Project One"
+        projectDescription={null}
+        documentFirstEnabled
+        defaultWorkflowType="document_first"
+      />,
+    );
+    const enabledSwitch = await screen.findByRole("switch", {
+      name: "projectSettings.workflow.enableLabel",
+    });
+    expect(enabledSwitch).toBeChecked();
+    fireEvent.click(enabledSwitch);
+    expect(enabledSwitch).not.toBeChecked();
+    expect(screen.getByTestId("workflow-disabled-reset-note")).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("switch", { name: "projectSettings.workflow.enableLabel" })).toBeNull(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "dashboard.settings" }));
+    const reopenedSwitch = await screen.findByRole("switch", {
+      name: "projectSettings.workflow.enableLabel",
+    });
+    expect(reopenedSwitch).toBeChecked();
+    expect(screen.queryByTestId("workflow-disabled-reset-note")).toBeNull();
+  });
+
   it("surfaces a general save error without closing the dialog", async () => {
     updateProjectAction.mockResolvedValue({
       success: false,

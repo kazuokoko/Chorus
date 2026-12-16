@@ -110,6 +110,8 @@ const REPO_ATTESTATION_FIELDS: Array<{ keys: string[]; labelKey: string }> = [
   { keys: ["exclusions", "excluded"], labelKey: "repoAttestation.exclusions" },
 ];
 
+const REPO_ATTESTATION_MAPPED_KEYS = new Set(REPO_ATTESTATION_FIELDS.flatMap((field) => field.keys));
+
 interface DocumentWorkflowPanelProps {
   projectUuid: string;
   run: WorkflowRunView;
@@ -526,6 +528,16 @@ export function DocumentWorkflowPanel({
                   </div>
                 );
               })}
+              {Object.entries(repoSnapshotObj)
+                .filter(([key]) => !REPO_ATTESTATION_MAPPED_KEYS.has(key))
+                .map(([key, value]) => (
+                  <div key={`extra-${key}`} className="min-w-0">
+                    <dt className="break-all font-mono text-muted-foreground">{key}</dt>
+                    <dd className="break-all font-mono text-[11px] text-foreground">
+                      {formatFieldValue(value)}
+                    </dd>
+                  </div>
+                ))}
               {Object.keys(repoSnapshotObj).length === 0 && (
                 <p className="text-xs text-muted-foreground">{tw("repoAttestation.noAttestation")}</p>
               )}
