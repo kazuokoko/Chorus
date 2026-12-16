@@ -340,6 +340,11 @@ describe("MCP tool permission wiring", () => {
         // idea:admin-gated (a directed reassignment/takeover). admin_agent
         // carries idea:admin; pm_agent (idea:write only) does not.
         "chorus_pm_assign_idea",
+        // Document-first workflow tools (document:write-gated).
+        "chorus_pm_start_document_workflow",
+        "chorus_pm_update_document_workflow_survey",
+        "chorus_pm_submit_document_survey",
+        "chorus_pm_start_document_workflow_elaboration",
       ]);
       expect(registered).toEqual(expected);
     });

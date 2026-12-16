@@ -53,6 +53,12 @@ export const TOOL_PERMISSIONS = {
   // Document writes
   chorus_pm_create_document: "document:write",
   chorus_pm_update_document: "document:write",
+  // Document-first workflow (agent-owned survey/planning tools; gate approvals
+  // are human-only and never exposed via MCP).
+  chorus_pm_start_document_workflow: "document:write",
+  chorus_pm_update_document_workflow_survey: "document:write",
+  chorus_pm_submit_document_survey: "document:write",
+  chorus_pm_start_document_workflow_elaboration: "document:write",
   // Idea-completion report (public-namespaced, gated on document:write).
   // See add-idea-completion-report spec delta `mcp-tool-surface`.
   chorus_create_report: "document:write",
@@ -127,6 +133,8 @@ export const TOOL_READ_PERMISSIONS: Record<string, Permission> = {
   chorus_get_proposals: "proposal:read",
   chorus_get_document: "document:read",
   chorus_get_documents: "document:read",
+  chorus_get_document_workflow: "document:read",
+  chorus_get_document_workflow_elaboration: "document:read",
 };
 
 export type ToolProjectAccessPolicy =
@@ -145,6 +153,8 @@ export const TOOL_PROJECT_ACCESS_OVERRIDES = {
   chorus_get_ideas: { scope: "resource", required: "viewer" },
   chorus_get_documents: { scope: "resource", required: "viewer" },
   chorus_get_document: { scope: "resource", required: "viewer" },
+  chorus_get_document_workflow: { scope: "resource", required: "viewer" },
+  chorus_get_document_workflow_elaboration: { scope: "resource", required: "viewer" },
   chorus_get_activity: { scope: "resource", required: "viewer" },
   chorus_get_task: { scope: "resource", required: "viewer" },
   chorus_list_tasks: { scope: "resource", required: "viewer" },

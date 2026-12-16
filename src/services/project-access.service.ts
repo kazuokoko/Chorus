@@ -18,7 +18,7 @@ export type ProjectAccessClient = Pick<typeof prisma, "project" | "projectMember
 export type ProjectVisibility = "public" | "private";
 export type ProjectMemberRole = "viewer" | "editor" | "admin";
 export type ProjectAccessLevel = "none" | ProjectMemberRole;
-export type AccessEntityType = "project" | "idea" | "proposal" | "task" | "document" | "comment";
+export type AccessEntityType = "project" | "idea" | "proposal" | "task" | "document" | "comment" | "document_workflow_run";
 
 // Project-management operations (Tech Design D2 operation table)
 export type ProjectOperation = "manage_project" | "change_visibility" | "manage_members";
@@ -49,6 +49,7 @@ const ENTITY_LABEL: Record<AccessEntityType, string> = {
   task: "Task",
   document: "Document",
   comment: "Comment",
+  document_workflow_run: "DocumentWorkflowRun",
 };
 
 // Thrown when the actor has no access — indistinguishable from "does not exist".
@@ -257,7 +258,7 @@ export async function resolveEntityProjectUuid(
   companyUuid: string,
   entityType: AccessEntityType | string,
   entityUuid: string,
-  client: Pick<typeof prisma, "project" | "idea" | "proposal" | "task" | "document" | "comment"> = prisma,
+  client: Pick<typeof prisma, "project" | "idea" | "proposal" | "task" | "document" | "comment"> & Partial<Pick<typeof prisma, "documentWorkflowRun">> = prisma,
 ): Promise<string | null> {
   const where = { uuid: entityUuid, companyUuid };
   const select = { projectUuid: true } as const;
@@ -266,6 +267,8 @@ export async function resolveEntityProjectUuid(
       const p = await client.project.findFirst({ where, select: { uuid: true } });
       return p?.uuid ?? null;
     }
+    case "document_workflow_run":
+      return (await client.documentWorkflowRun?.findFirst({ where, select }))?.projectUuid ?? null;
     case "idea":
       return (await client.idea.findFirst({ where, select }))?.projectUuid ?? null;
     case "proposal":

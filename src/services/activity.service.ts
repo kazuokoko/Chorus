@@ -7,7 +7,7 @@ import { eventBus } from "@/lib/event-bus";
 import { batchResolveActorIdentities } from "@/lib/uuid-resolver";
 import { lockResearchProject } from "@/services/research-eligibility.service";
 
-export type TargetType = "idea" | "task" | "proposal" | "document" | "project";
+export type TargetType = "idea" | "task" | "proposal" | "document" | "project" | "document_workflow_run";
 
 export interface ActivityListParams {
   companyUuid: string;

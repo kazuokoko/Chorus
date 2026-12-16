@@ -234,6 +234,7 @@ describe("constants", () => {
         "start_development",
         "yolo_requested",
         "task_assigned",
+        "document_workflow",
       ].sort(),
     );
   });

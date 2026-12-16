@@ -7,10 +7,31 @@ import { formatCreatedBy } from "@/lib/uuid-resolver";
 import { eventBus } from "@/lib/event-bus";
 import * as activityService from "@/services/activity.service";
 import logger from "@/lib/logger";
+import { ApiError } from "@/lib/api-handler";
+import {
+  computeContentHash,
+  handleDocumentsDeleted,
+  publishDocumentDeletedCancellations,
+  snapshotDocument,
+  type DocumentWorkflowDb,
+} from "@/services/document-workflow.service";
 
 const docLogger = logger.child({ module: "document.service" });
 
 // ===== Type Definitions =====
+
+/** Editable Document types (report is system-authored and cannot be set via update). */
+export const EDITABLE_DOCUMENT_TYPES = ["prd", "tech_design", "adr", "spec", "guide"] as const;
+export type EditableDocumentType = (typeof EDITABLE_DOCUMENT_TYPES)[number];
+
+export const EXTERNAL_DOCUMENT_SOURCE_TYPES = ["external_paste", "external_upload"] as const;
+export type ExternalDocumentSourceType = (typeof EXTERNAL_DOCUMENT_SOURCE_TYPES)[number];
+
+export const EXTERNAL_IMPORT_MAX_BYTES = 1_000_000;
+
+export function isEditableDocumentType(value: unknown): value is EditableDocumentType {
+  return typeof value === "string" && (EDITABLE_DOCUMENT_TYPES as readonly string[]).includes(value);
+}
 
 export interface DocumentListParams {
   companyUuid: string;
@@ -28,12 +49,42 @@ export interface DocumentCreateParams {
   content?: string | null;
   proposalUuid?: string | null;
   createdByUuid: string;
+  createdByType?: string;
+  sourceType?: string;
+  sourceMetadata?: Record<string, unknown> | null;
 }
 
 export interface DocumentUpdateParams {
   title?: string;
   content?: string | null;
   incrementVersion?: boolean;
+  /** Validated editable type (prd | tech_design | adr | spec | guide; never report). */
+  type?: string;
+  createdByType?: string;
+  createdByUuid?: string;
+}
+
+export interface ImportExternalDocumentParams {
+  companyUuid: string;
+  projectUuid: string;
+  title: string;
+  type?: string;
+  content: string;
+  sourceType: ExternalDocumentSourceType;
+  sourceMetadata?: {
+    name?: string | null;
+    url?: string | null;
+    originalFileName?: string | null;
+    importNote?: string | null;
+  } | null;
+  importedBy: string;
+  importedByType?: string;
+}
+
+export interface DocumentDeleteContext {
+  companyUuid?: string;
+  actorUuid: string;
+  actorType?: string;
 }
 
 // API response format
@@ -44,6 +95,8 @@ export interface DocumentResponse {
   content?: string | null;
   version: number;
   proposalUuid: string | null;
+  sourceType?: string;
+  sourceMetadata?: unknown;
   project?: { uuid: string; name: string };
   createdBy: { type: string; uuid: string; name: string } | null;
   createdAt: string;
@@ -61,6 +114,8 @@ async function formatDocumentResponse(
     content?: string | null;
     version: number;
     proposalUuid: string | null;
+    sourceType?: string;
+    sourceMetadata?: unknown;
     createdByUuid: string;
     createdAt: Date;
     updatedAt: Date;
@@ -81,6 +136,9 @@ async function formatDocumentResponse(
     updatedAt: doc.updatedAt.toISOString(),
   };
 
+  if (doc.sourceType !== undefined) response.sourceType = doc.sourceType;
+  if (doc.sourceMetadata !== undefined) response.sourceMetadata = doc.sourceMetadata;
+
   if (includeContent && doc.content !== undefined) {
     response.content = doc.content;
   }
@@ -90,6 +148,11 @@ async function formatDocumentResponse(
   }
 
   return response;
+}
+
+function supportsTransactions(db: unknown): boolean {
+  const candidate = db as { $transaction?: unknown; document?: { create?: unknown } };
+  return typeof candidate.$transaction === "function" && !!candidate.document?.create;
 }
 
 // ===== Service Methods =====
@@ -201,33 +264,95 @@ export async function getDocumentByUuidUnscoped(uuid: string) {
   });
 }
 
+/** List append-only DocumentVersion snapshots for a document (audit). */
+export async function listDocumentVersions(companyUuid: string, documentUuid: string) {
+  return prisma.documentVersion.findMany({
+    where: { companyUuid, documentUuid },
+    orderBy: { version: "desc" },
+  });
+}
+
+/** Fetch a specific DocumentVersion snapshot (survives source document delete). */
+export async function getDocumentVersion(companyUuid: string, versionUuid: string) {
+  return prisma.documentVersion.findFirst({
+    where: { uuid: versionUuid, companyUuid },
+  });
+}
+
 // Create Document
 export async function createDocument(
   params: DocumentCreateParams
 ): Promise<DocumentResponse> {
-  const doc = await prisma.document.create({
-    data: {
-      companyUuid: params.companyUuid,
-      projectUuid: params.projectUuid,
-      type: params.type,
-      title: params.title,
-      content: params.content,
-      version: 1,
-      proposalUuid: params.proposalUuid,
-      createdByUuid: params.createdByUuid,
-    },
-    select: {
-      uuid: true,
-      type: true,
-      title: true,
-      content: true,
-      version: true,
-      proposalUuid: true,
-      createdByUuid: true,
-      createdAt: true,
-      updatedAt: true,
-    },
-  });
+  const createdByType = params.createdByType ?? "agent";
+  const data = {
+    companyUuid: params.companyUuid,
+    projectUuid: params.projectUuid,
+    type: params.type,
+    title: params.title,
+    content: params.content,
+    version: 1,
+    proposalUuid: params.proposalUuid,
+    createdByUuid: params.createdByUuid,
+    ...(params.sourceType ? { sourceType: params.sourceType } : {}),
+    ...(params.sourceMetadata !== undefined
+      ? { sourceMetadata: params.sourceMetadata as never }
+      : {}),
+  };
+
+  let doc;
+  if (supportsTransactions(prisma)) {
+    doc = await prisma.$transaction(async (tx) => {
+      const created = await tx.document.create({
+        data,
+        select: {
+          uuid: true,
+          type: true,
+          title: true,
+          content: true,
+          version: true,
+          proposalUuid: true,
+          sourceType: true,
+          sourceMetadata: true,
+          createdByUuid: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+      await snapshotDocument(
+        tx as unknown as DocumentWorkflowDb,
+        {
+          uuid: created.uuid,
+          companyUuid: params.companyUuid,
+          projectUuid: params.projectUuid,
+          version: created.version,
+          title: created.title,
+          type: created.type,
+          content: created.content ?? null,
+        },
+        "create",
+        createdByType,
+        params.createdByUuid,
+      );
+      return created;
+    });
+  } else {
+    doc = await prisma.document.create({
+      data,
+      select: {
+        uuid: true,
+        type: true,
+        title: true,
+        content: true,
+        version: true,
+        proposalUuid: true,
+        sourceType: true,
+        sourceMetadata: true,
+        createdByUuid: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+  }
 
   // Report-only side effects: SSE fan-out (document + idea) and Activity-driven
   // notification. All three are best-effort — the Document insert above is the
@@ -238,6 +363,124 @@ export async function createDocument(
   }
 
   return formatDocumentResponse(doc, true);
+}
+
+/**
+ * Import an external document (paste/upload) as a project-local Document with
+ * immutable source metadata and SHA-256 content hash. The initial
+ * DocumentVersion snapshot is written in the same transaction with reason
+ * `import`. Content is hashed/stored verbatim (no newline normalization).
+ */
+export async function importExternalDocument(
+  params: ImportExternalDocumentParams,
+): Promise<DocumentResponse> {
+  if (!params.title || !params.title.trim()) {
+    throw new ApiError("VALIDATION_ERROR", "Title is required", 400);
+  }
+  if (typeof params.content !== "string") {
+    throw new ApiError("VALIDATION_ERROR", "Content is required", 400);
+  }
+  const bytes = Buffer.byteLength(params.content, "utf8");
+  if (bytes > EXTERNAL_IMPORT_MAX_BYTES) {
+    throw new ApiError(
+      "VALIDATION_ERROR",
+      `Document content exceeds the maximum import size of ${EXTERNAL_IMPORT_MAX_BYTES} bytes`,
+      400,
+    );
+  }
+  if (!(EXTERNAL_DOCUMENT_SOURCE_TYPES as readonly string[]).includes(params.sourceType)) {
+    throw new ApiError("VALIDATION_ERROR", `Invalid sourceType '${params.sourceType}'`, 400);
+  }
+  const type = params.type ?? "spec";
+  if (!isEditableDocumentType(type)) {
+    throw new ApiError(
+      "VALIDATION_ERROR",
+      `Invalid document type '${type}'; expected one of ${EDITABLE_DOCUMENT_TYPES.join(", ")}`,
+      400,
+    );
+  }
+
+  let originalFileName: string | null = params.sourceMetadata?.originalFileName?.trim() || null;
+  if (originalFileName) {
+    // Sanitize to a basename and enforce .md/.txt extensions.
+    originalFileName = originalFileName.replace(/^.*[\\/]/, "").replace(/[^\w.\- ]+/g, "_");
+    if (!/\.(md|txt)$/i.test(originalFileName)) {
+      throw new ApiError(
+        "VALIDATION_ERROR",
+        "Only .md and .txt files are supported for external document upload",
+        400,
+      );
+    }
+  }
+
+  const contentHash = computeContentHash(params.content);
+  const importedAt = new Date().toISOString();
+  const sourceMetadata: Record<string, unknown> = {
+    ...(params.sourceMetadata?.name ? { name: params.sourceMetadata.name } : {}),
+    ...(params.sourceMetadata?.url ? { url: params.sourceMetadata.url } : {}),
+    ...(originalFileName ? { originalFileName } : {}),
+    ...(params.sourceMetadata?.importNote ? { importNote: params.sourceMetadata.importNote } : {}),
+    importedBy: params.importedBy,
+    importedAt,
+    contentHash,
+  };
+
+  const createdByType = params.importedByType ?? "user";
+  const created = await prisma.$transaction(async (tx) => {
+    const doc = await tx.document.create({
+      data: {
+        companyUuid: params.companyUuid,
+        projectUuid: params.projectUuid,
+        type,
+        title: params.title.trim(),
+        content: params.content,
+        version: 1,
+        sourceType: params.sourceType,
+        sourceMetadata: sourceMetadata as never,
+        createdByUuid: params.importedBy,
+      },
+      select: {
+        uuid: true,
+        type: true,
+        title: true,
+        content: true,
+        version: true,
+        proposalUuid: true,
+        sourceType: true,
+        sourceMetadata: true,
+        createdByUuid: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+    await snapshotDocument(
+      tx as unknown as DocumentWorkflowDb,
+      {
+        uuid: doc.uuid,
+        companyUuid: params.companyUuid,
+        projectUuid: params.projectUuid,
+        version: doc.version,
+        title: doc.title,
+        type: doc.type,
+        content: doc.content ?? null,
+      },
+      "import",
+      createdByType,
+      params.importedBy,
+    );
+    return doc;
+  });
+
+  eventBus.emitChange({
+    companyUuid: params.companyUuid,
+    projectUuid: params.projectUuid,
+    entityType: "document",
+    entityUuid: created.uuid,
+    action: "created",
+    actorUuid: params.importedBy,
+  });
+
+  return formatDocumentResponse(created, true);
 }
 
 // Encapsulates the report-only fan-out: document/created event, idea/updated
@@ -270,9 +513,6 @@ async function emitReportSideEffects(
 
   if (!params.proposalUuid) return;
 
-  // Step 2 — resolve idea. Direct Prisma read instead of going through
-  // proposal.service to avoid a service-layer circular import (proposal.service
-  // already imports from document.service for createDocumentFromProposal).
   let ideaUuid: string | null = null;
   try {
     const proposal = await prisma.proposal.findFirst({
@@ -293,7 +533,6 @@ async function emitReportSideEffects(
 
   if (!ideaUuid) return;
 
-  // Step 3 — idea/updated event. Drives IdeaTrackerList reportCount refresh.
   try {
     eventBus.emitChange({
       companyUuid: params.companyUuid,
@@ -310,9 +549,6 @@ async function emitReportSideEffects(
     );
   }
 
-  // Step 4 — Activity event. Routed through activity.service so the existing
-  // notification-listener picks it up; the new "report_created" action mapping
-  // lives in notification-listener.ts (separate task in this proposal).
   try {
     const actor = await formatCreatedBy(params.createdByUuid);
     const actorType = actor?.type ?? "agent";
@@ -341,34 +577,124 @@ async function emitReportSideEffects(
 // Update Document
 export async function updateDocument(
   uuid: string,
-  { title, content, incrementVersion }: DocumentUpdateParams
+  { title, content, incrementVersion, type, createdByType, createdByUuid }: DocumentUpdateParams
 ): Promise<DocumentResponse> {
-  const data: { title?: string; content?: string | null; version?: { increment: number } } = {};
-
-  if (title !== undefined) {
-    data.title = title;
-  }
-  if (content !== undefined) {
-    data.content = content;
-  }
-  if (incrementVersion) {
-    data.version = { increment: 1 };
+  if (type !== undefined && !isEditableDocumentType(type)) {
+    throw new ApiError(
+      "VALIDATION_ERROR",
+      `Document type '${type}' is not editable; allowed types: ${EDITABLE_DOCUMENT_TYPES.join(", ")}`,
+      400,
+    );
   }
 
-  const doc = await prisma.document.update({
-    where: { uuid },
-    data,
-    include: {
-      project: { select: { uuid: true, name: true } },
-    },
-  });
+  const data: {
+    title?: string;
+    content?: string | null;
+    type?: string;
+    version?: { increment: number };
+  } = {};
+
+  if (title !== undefined) data.title = title;
+  if (content !== undefined) data.content = content;
+  if (type !== undefined) data.type = type;
+  if (incrementVersion) data.version = { increment: 1 };
+
+  let doc;
+  if (supportsTransactions(prisma) && Object.keys(data).length > 0) {
+    doc = await prisma.$transaction(async (tx) => {
+      const existing = await tx.document.findFirst({ where: { uuid } });
+      if (!existing) {
+        const notFound = new Error("Record to update not found.");
+        (notFound as Error & { code?: string }).code = "P2025";
+        throw notFound;
+      }
+      const updated = await tx.document.update({
+        where: { uuid },
+        data,
+        include: { project: { select: { uuid: true, name: true } } },
+      });
+      const companyUuid = (existing as { companyUuid?: string }).companyUuid ??
+        (updated as { companyUuid?: string }).companyUuid ?? "";
+      const projectUuid = (existing as { projectUuid?: string }).projectUuid ??
+        (updated as { projectUuid?: string }).projectUuid ?? "";
+      if (companyUuid && projectUuid) {
+        await snapshotDocument(
+          tx as unknown as DocumentWorkflowDb,
+          {
+            uuid: updated.uuid,
+            companyUuid,
+            projectUuid,
+            version: updated.version,
+            title: updated.title,
+            type: updated.type,
+            content: updated.content ?? null,
+          },
+          "update",
+          createdByType ?? "user",
+          createdByUuid ?? ((existing as { createdByUuid?: string }).createdByUuid ?? updated.createdByUuid ?? "system"),
+        );
+      }
+      return updated;
+    });
+  } else {
+    doc = await prisma.document.update({
+      where: { uuid },
+      data,
+      include: { project: { select: { uuid: true, name: true } } },
+    });
+  }
 
   return formatDocumentResponse(doc, true);
 }
 
 // Delete Document
-export async function deleteDocument(uuid: string) {
-  return prisma.document.delete({ where: { uuid } });
+export async function deleteDocument(uuid: string, context?: DocumentDeleteContext) {
+  if (!context) {
+    // Legacy signature — direct delete (callers that do not supply actor context).
+    return prisma.document.delete({ where: { uuid } });
+  }
+
+  const deleted = await prisma.$transaction(async (tx) => {
+    const where: Record<string, unknown> = { uuid };
+    if (context.companyUuid) where.companyUuid = context.companyUuid;
+    const document = await tx.document.findFirst({ where: where as never });
+    if (!document) {
+      const notFound = new Error("Record to delete does not exist.");
+      (notFound as Error & { code?: string }).code = "P2025";
+      throw notFound;
+    }
+    const cancelledRuns = await handleDocumentsDeleted(
+      tx as unknown as DocumentWorkflowDb,
+      [document.uuid],
+      {
+        companyUuid: context.companyUuid ?? (document as { companyUuid?: string }).companyUuid,
+        actorUuid: context.actorUuid,
+        actorType: context.actorType,
+      },
+    );
+    const removed = await tx.document.delete({ where: { uuid: document.uuid } });
+    return { removed, cancelledRuns };
+  });
+
+  await publishDocumentDeletedCancellations(deleted.cancelledRuns, {
+    actorUuid: context.actorUuid,
+    actorType: context.actorType,
+  });
+  return deleted.removed;
+}
+
+/**
+ * Tx-aware delete used by bulk-delete paths (e.g. proposal revoke): runs the
+ * shared document-workflow cancellation hook for every document then deletes
+ * them. Caller owns the transaction and emits cancellation activities after
+ * commit via publishDocumentDeletedCancellations if desired.
+ */
+export async function handleDocumentsDeletedInTx(
+  tx: DocumentWorkflowDb,
+  documentUuids: string[],
+  actor: { companyUuid?: string; actorUuid: string; actorType?: string },
+) {
+  return handleDocumentsDeleted(tx, documentUuids, actor);
 }
 
 // Create Document from Proposal
@@ -404,6 +730,32 @@ export async function createDocumentFromProposal(
       updatedAt: true,
     },
   });
+
+  // Materialized documents must also write a DocumentVersion snapshot (never
+  // bypass the append-only audit trail). Tolerate legacy test doubles without
+  // a documentVersion model.
+  const dbAny = db as unknown as Partial<DocumentWorkflowDb>;
+  if (dbAny.documentVersion && typeof dbAny.documentVersion.create === "function") {
+    try {
+      await snapshotDocument(
+        db as unknown as DocumentWorkflowDb,
+        {
+          uuid: created.uuid,
+          companyUuid,
+          projectUuid,
+          version: created.version,
+          title: created.title,
+          type: created.type,
+          content: created.content ?? null,
+        },
+        "proposal_materialized",
+        "agent",
+        createdByUuid,
+      );
+    } catch (err) {
+      docLogger.warn({ err, documentUuid: created.uuid }, "Failed to snapshot materialized document");
+    }
+  }
 
   return formatDocumentResponse(created, true);
 }

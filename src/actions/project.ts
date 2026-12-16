@@ -54,7 +54,7 @@ export async function createProject(
 // Update project action
 export async function updateProject(
   uuid: string,
-  data: { name?: string; description?: string }
+  data: { name?: string; description?: string; documentFirstEnabled?: boolean; defaultWorkflowType?: string }
 ): Promise<ActionSuccess<{ uuid: string }> | ActionError> {
   const auth = await getServerAuthContext();
 

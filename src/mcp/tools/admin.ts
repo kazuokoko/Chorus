@@ -424,7 +424,11 @@ export function registerAdminTools(server: McpServer, auth: AgentAuthContext) {
         return { content: [{ type: "text", text: "Document not found" }], isError: true };
       }
 
-      await documentService.deleteDocument(documentUuid);
+      await documentService.deleteDocument(documentUuid, {
+        companyUuid: auth.companyUuid,
+        actorUuid: auth.actorUuid,
+        actorType: auth.type,
+      });
 
       return {
         content: [{ type: "text", text: `Document ${documentUuid} deleted` }],

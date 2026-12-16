@@ -147,6 +147,16 @@ export const NOTIFICATION_ACTION_TO_TURN_TRIGGER: Record<string, TurnTrigger> = 
   idea_claimed: "task_assigned",
   proposal_approved: "task_assigned",
   proposal_rejected: "task_assigned",
+  // Document-first workflow canonical trigger (one trigger for all 8
+  // agent-actionable document workflow actions).
+  document_workflow_survey_requested: "document_workflow",
+  document_workflow_elaboration_answered: "document_workflow",
+  document_workflow_survey_approved: "document_workflow",
+  document_workflow_changes_requested: "document_workflow",
+  document_workflow_proposal_rejected: "document_workflow",
+  document_workflow_proposal_revoked: "document_workflow",
+  document_workflow_proposal_closed: "document_workflow",
+  document_workflow_implementation_started: "document_workflow",
 };
 
 /**
@@ -217,6 +227,7 @@ const IDEA_SESSION_ORIGIN_UPGRADE_TRIGGERS = new Set<TurnTrigger>([
 const RESIDUAL_CWD_UPGRADE_TRIGGERS = new Set<TurnTrigger>([
   ...IDEA_SESSION_ORIGIN_UPGRADE_TRIGGERS,
   "mentioned",
+  "document_workflow",
 ]);
 
 /**
@@ -239,6 +250,18 @@ export async function resolveWakeSessionAnchor(
   ctx: WakeNotificationContext,
   directIdeaUuid: string | null,
 ): Promise<string> {
+  // Document-first orchestration wakes anchor on the stable document session
+  // (`document:<documentUuid>`), never a synthetic idea uuid.
+  if (ctx.entityType === "document_workflow_run") {
+    const run = await prisma.documentWorkflowRun.findFirst({
+      where: { companyUuid: ctx.companyUuid, uuid: ctx.entityUuid },
+      select: { documentUuid: true },
+    });
+    return run ? formatSessionAnchor("document", "document", run.documentUuid) : ctx.entityUuid;
+  }
+  if (ctx.entityType === "document" && ctx.action.startsWith("document_workflow_")) {
+    return formatSessionAnchor("document", "document", ctx.entityUuid);
+  }
   if (!directIdeaUuid) return ctx.entityUuid;
   if (["human_instruction", "idea_creation_requested", "research_requested"].includes(ctx.action)) {
     return directIdeaUuid;
@@ -460,6 +483,48 @@ async function resolvePinnedTarget(
   // (1) Mention pin — HARD. A human typed an exact place; offline stays notify-only.
   if (trigger === "mentioned") {
     return makePinnedTarget(ctx.pinnedHost, ctx.pinnedCwd, false);
+  }
+
+  // Document-first run pin: its assignee is agent/agent_instance. An
+  // agent_instance assignee is a HARD pin with the same-agent guard; a bare
+  // agent run with resolved cwdSource/cwdHost/runtimeCwd is also a hard cwd
+  // target equivalent (tech design §D6).
+  if (ctx.entityType === "document_workflow_run") {
+    const run = await prisma.documentWorkflowRun.findFirst({
+      where: { uuid: ctx.entityUuid, companyUuid: ctx.companyUuid },
+      select: {
+        assigneeType: true,
+        assigneeUuid: true,
+        cwdSource: true,
+        cwdHost: true,
+        runtimeCwd: true,
+      },
+    });
+    if (!run) return null;
+    if (run.assigneeType === "agent_instance" && run.assigneeUuid) {
+      const place = await resolveInstancePlace(ctx.companyUuid, run.assigneeUuid);
+      if (place && place.agentUuid === ctx.recipientUuid) {
+        return run.runtimeCwd
+          ? {
+              host: run.cwdHost?.trim() ? run.cwdHost : place.host,
+              cwd: null,
+              runtimeCwd: run.runtimeCwd,
+              soft: false,
+            }
+          : makePinnedTarget(place.host, place.cwd, false);
+      }
+    } else if (
+      (run.cwdSource === "registered_instance" || run.cwdSource === "project_fixed") &&
+      run.cwdHost
+    ) {
+      return {
+        host: run.cwdHost,
+        cwd: null,
+        runtimeCwd: run.runtimeCwd,
+        soft: false,
+      };
+    }
+    return null;
   }
 
   // Steps 2-3 are assignment lineage and only make sense for a lineage-walkable entity.
@@ -1091,6 +1156,12 @@ export async function createTurnAndResolveTarget(
         : anchor.entityType === "proposal" ? await prisma.proposal.findFirst({ where, select: { title: true } })
         : await prisma.idea.findFirst({ where, select: { title: true } });
       if (target?.title) title = `${anchor.kind === "task" ? "Task" : "Review"}: ${target.title}`.slice(0, 200);
+    } else if (anchor.kind === "document") {
+      const doc = await prisma.document.findFirst({
+        where: { companyUuid: ctx.companyUuid, uuid: anchor.entityUuid },
+        select: { title: true },
+      });
+      if (doc?.title) title = `Document: ${doc.title}`.slice(0, 200);
     }
 
     // (5) Session business key — ONE conversation per idea per agent (fix idea 2ddd1d11:

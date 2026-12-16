@@ -14,6 +14,8 @@ import { accessibleProjectUuids } from "@/services/project-access.service";
 import type { AuthContext } from "@/types/auth";
 import { createDocumentFromProposal } from "./document.service";
 import { createTasksFromProposal } from "./task.service";
+import * as documentWorkflowService from "./document-workflow.service";
+import { ApiError } from "@/lib/api-handler";
 import {
   ACCEPTANCE_CRITERIA_REQUIRED_MESSAGE,
   hasNonEmptyAcceptanceCriteria,
@@ -106,6 +108,9 @@ export interface ProposalCreateParams {
   taskDrafts?: TaskDraftInput[];          // Optional: used by frontend, not exposed via MCP
   createdByUuid: string;
   createdByType?: string;  // agent | user
+  /** Optional document-first workflow linkage. */
+  workflowType?: string;
+  documentWorkflowRunUuid?: string | null;
 }
 
 // API response format
@@ -115,6 +120,8 @@ export interface ProposalResponse {
   description: string | null;
   inputType: string;
   inputUuids: string[];
+  workflowType: string;
+  documentWorkflowRunUuid: string | null;
   documentDrafts: DocumentDraft[] | null;
   taskDrafts: TaskDraft[] | null;
   status: string;
@@ -197,6 +204,8 @@ async function formatProposalResponse(
     description: string | null;
     inputType: string;
     inputUuids: unknown;  // JSON field - array of UUID strings
+    workflowType?: string | null;
+    documentWorkflowRunUuid?: string | null;
     documentDrafts: unknown;
     taskDrafts: unknown;
     status: string;
@@ -223,6 +232,8 @@ async function formatProposalResponse(
     description: proposal.description,
     inputType: proposal.inputType,
     inputUuids: proposal.inputUuids as string[],
+    workflowType: proposal.workflowType ?? "idea_first",
+    documentWorkflowRunUuid: proposal.documentWorkflowRunUuid ?? null,
     documentDrafts: proposal.documentDrafts as DocumentDraft[] | null,
     taskDrafts: proposal.taskDrafts as TaskDraft[] | null,
     status: proposal.status,
@@ -322,8 +333,113 @@ export async function validateProposal(
 
   // --- Error Level ---
 
-  // E1: Must have at least one document draft (any type)
-  if (documentDrafts.length === 0) {
+  // Document-input proposal validation (tech design §6.1 / §D7). A linked
+  // document-first run needs a valid normalized design snapshot (tech_design or
+  // spec) and acts as the required design artifact in place of a copied draft.
+  let linkedDocumentFirst = false;
+  if (proposal.inputType === "document") {
+    if (proposal.documentWorkflowRunUuid || proposal.workflowType === "document_first") {
+      // Linked document-first validation: same-project inputs + approved run +
+      // normalized design snapshot.
+      const docs = await prisma.document.findMany({
+        where: { uuid: { in: inputUuids }, companyUuid },
+        select: { uuid: true, projectUuid: true, title: true, version: true },
+      });
+      for (const inputUuid of inputUuids) {
+        const doc = docs.find((d) => d.uuid === inputUuid);
+        if (!doc) {
+          issues.push({
+            id: "E-DOC-INPUT",
+            level: "error",
+            message: `Input document "${inputUuid}" was not found`,
+            field: inputUuid,
+          });
+        } else if (doc.projectUuid !== proposal.projectUuid) {
+          issues.push({
+            id: "E-DOC-PROJECT",
+            level: "error",
+            message: `Input document "${doc.title}" must belong to the same project as the proposal`,
+            field: doc.title,
+          });
+        }
+      }
+      const runUuid = proposal.documentWorkflowRunUuid;
+      const run = runUuid
+        ? await prisma.documentWorkflowRun.findFirst({
+            where: { uuid: runUuid, companyUuid },
+          })
+        : null;
+      if (!run) {
+        issues.push({
+          id: "E-DOC-RUN",
+          level: "error",
+          message: "Linked document workflow run was not found",
+        });
+      } else if (run.projectUuid !== proposal.projectUuid) {
+        issues.push({
+          id: "E-DOC-RUN",
+          level: "error",
+          message: "Linked document workflow run belongs to a different project",
+        });
+      } else {
+        if (!run.surveyReviewedAt || !["planning", "proposal_review", "implementing", "verifying", "done"].includes(run.status)) {
+          issues.push({
+            id: "E-DOC-SURVEY",
+            level: "error",
+            message: "Linked document workflow run must have an approved survey before a proposal can be submitted",
+          });
+        }
+        if (!inputUuids.includes(run.documentUuid)) {
+          issues.push({
+            id: "E-DOC-INPUT",
+            level: "error",
+            message: "Document-first proposal inputUuids must reference the run's normalized input document",
+            field: run.documentUuid,
+          });
+        }
+        const normalizedSnapshot = run.normalizedDocumentVersionUuid
+          ? await prisma.documentVersion.findFirst({
+              where: { uuid: run.normalizedDocumentVersionUuid, companyUuid },
+              select: { uuid: true, version: true, documentType: true },
+            })
+          : null;
+        if (
+          !normalizedSnapshot ||
+          (run.normalizedDocumentVersion != null && normalizedSnapshot.version !== run.normalizedDocumentVersion) ||
+          (normalizedSnapshot.documentType !== "tech_design" && normalizedSnapshot.documentType !== "spec")
+        ) {
+          issues.push({
+            id: "E-DOC-TYPE",
+            level: "error",
+            message: "Linked document workflow run does not have a valid normalized tech_design/spec snapshot",
+          });
+        } else {
+          linkedDocumentFirst = true;
+        }
+        const otherActive = await prisma.proposal.findFirst({
+          where: {
+            companyUuid,
+            documentWorkflowRunUuid: run.uuid,
+            status: { in: ["draft", "pending", "approved"] },
+            NOT: { uuid: proposal.uuid },
+          },
+          select: { uuid: true },
+        });
+        if (otherActive) {
+          issues.push({
+            id: "E-DOC-ACTIVE",
+            level: "error",
+            message: "Another active proposal already exists for this document workflow run",
+          });
+        }
+      }
+    }
+  }
+
+  // E1: Must have at least one document draft (any type). For a linked
+  // document-first run the normalized input Document snapshot is the required
+  // design artifact, so an empty documentDrafts array is valid.
+  if (documentDrafts.length === 0 && !linkedDocumentFirst) {
     issues.push({
       id: "E1",
       level: "error",
@@ -381,8 +497,13 @@ export async function validateProposal(
 
   // --- Warning Level ---
 
-  // W1: Should have at least one tech_design document draft
-  if (!documentDrafts.some((d) => d.type === "tech_design")) {
+  // W1: Should have at least one tech_design document draft. A linked
+  // document-first run's normalized input snapshot (tech_design/spec) satisfies
+  // the design-artifact requirement without duplicating it as a draft.
+  if (
+    !documentDrafts.some((d) => d.type === "tech_design") &&
+    !linkedDocumentFirst
+  ) {
     issues.push({
       id: "W1",
       level: "warning",
@@ -641,6 +762,8 @@ export async function getProposalsByIdeaUuid(
       description: true,
       inputType: true,
       inputUuids: true,
+      workflowType: true,
+      documentWorkflowRunUuid: true,
       documentDrafts: true,
       taskDrafts: true,
       status: true,
@@ -688,6 +811,8 @@ export async function listProposals({
         description: true,
         inputType: true,
         inputUuids: true,
+        workflowType: true,
+        documentWorkflowRunUuid: true,
         documentDrafts: true,
         taskDrafts: true,
         status: true,
@@ -818,6 +943,138 @@ export async function createProposal(
   const documentDraftsWithUuids = params.documentDrafts?.map(ensureDocumentDraftUuid);
   const taskDraftsWithUuids = params.taskDrafts?.map(ensureTaskDraftUuid);
 
+  const linkedRunUuid = params.documentWorkflowRunUuid ?? null;
+
+  // Document-first linked proposal creation (tech design §6.1): lock the run
+  // row to serialize the single-active-proposal rule, require an approved
+  // survey + valid normalized design snapshot, validate same-project document
+  // inputs, link the run, and snapshot workflowType=document_first.
+  if (params.inputType === "document" && linkedRunUuid) {
+    if (!linkedRunUuid) throw new ApiError("VALIDATION_ERROR", "documentWorkflowRunUuid is required", 400);
+    if (params.workflowType && params.workflowType !== "document_first") {
+      throw new ApiError("VALIDATION_ERROR", "Linked document workflow proposals must use workflowType=document_first", 400);
+    }
+    if (!Array.isArray(params.inputUuids) || params.inputUuids.length === 0) {
+      throw new ApiError("VALIDATION_ERROR", "inputUuids are required", 400);
+    }
+
+    const created = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "uuid" FROM "DocumentWorkflowRun" WHERE "uuid" = ${linkedRunUuid} AND "companyUuid" = ${params.companyUuid} FOR UPDATE`;
+      const run = await tx.documentWorkflowRun.findFirst({
+        where: { uuid: linkedRunUuid, companyUuid: params.companyUuid },
+      });
+      if (!run) throw new ApiError("NOT_FOUND", "Document workflow run not found", 404);
+      if (run.projectUuid !== params.projectUuid) {
+        throw new ApiError("VALIDATION_ERROR", "Document workflow run belongs to a different project", 400);
+      }
+      if (run.workflowType !== "document_first") {
+        throw new ApiError("VALIDATION_ERROR", "Run is not a document_first workflow run", 400);
+      }
+      if (!run.surveyReviewedAt || run.status !== "planning") {
+        throw new ApiError(
+          "VALIDATION_ERROR",
+          "Document workflow survey must be approved before creating a proposal (run must be in planning status)",
+          400,
+        );
+      }
+
+      const activeOther = await tx.proposal.findFirst({
+        where: {
+          companyUuid: params.companyUuid,
+          documentWorkflowRunUuid: run.uuid,
+          status: { in: ["draft", "pending", "approved"] },
+        },
+        select: { uuid: true },
+      });
+      if (activeOther) {
+        throw new ApiError("CONFLICT", "An active proposal already exists for this document workflow run", 409);
+      }
+
+      if (!params.inputUuids.includes(run.documentUuid)) {
+        throw new ApiError("VALIDATION_ERROR", "inputUuids must include the run's normalized input document", 400);
+      }
+      const docs = await tx.document.findMany({
+        where: { uuid: { in: params.inputUuids }, companyUuid: params.companyUuid },
+        select: { uuid: true, projectUuid: true, version: true, type: true },
+      });
+      const docByUuid = new Map(docs.map((d) => [d.uuid, d]));
+      for (const inputUuid of params.inputUuids) {
+        const doc = docByUuid.get(inputUuid);
+        if (!doc) throw new ApiError("VALIDATION_ERROR", `Input document "${inputUuid}" not found`, 400);
+        if (doc.projectUuid !== params.projectUuid) {
+          throw new ApiError("VALIDATION_ERROR", "All input documents must belong to the same project", 400);
+        }
+      }
+
+      const normalizedSnapshot = run.normalizedDocumentVersionUuid
+        ? await tx.documentVersion.findFirst({
+            where: { uuid: run.normalizedDocumentVersionUuid, companyUuid: params.companyUuid },
+            select: { uuid: true, version: true, documentType: true, documentUuid: true },
+          })
+        : null;
+      if (
+        !normalizedSnapshot ||
+        normalizedSnapshot.documentUuid !== run.documentUuid ||
+        (run.normalizedDocumentVersion != null && normalizedSnapshot.version !== run.normalizedDocumentVersion) ||
+        (normalizedSnapshot.documentType !== "tech_design" && normalizedSnapshot.documentType !== "spec")
+      ) {
+        throw new ApiError(
+          "VALIDATION_ERROR",
+          "Run does not have a valid normalized tech_design/spec snapshot",
+          400,
+        );
+      }
+
+      const createdProposal = await tx.proposal.create({
+        data: {
+          companyUuid: params.companyUuid,
+          projectUuid: params.projectUuid,
+          title: params.title,
+          description: params.description,
+          inputType: "document",
+          inputUuids: params.inputUuids as unknown as Prisma.InputJsonValue,
+          workflowType: "document_first",
+          documentWorkflowRunUuid: run.uuid,
+          ...(documentDraftsWithUuids && { documentDrafts: documentDraftsWithUuids as unknown as Prisma.InputJsonValue }),
+          ...(taskDraftsWithUuids && { taskDrafts: taskDraftsWithUuids as unknown as Prisma.InputJsonValue }),
+          status: "draft",
+          createdByUuid: params.createdByUuid,
+          createdByType: params.createdByType || "agent",
+        },
+        select: {
+          uuid: true,
+          title: true,
+          description: true,
+          inputType: true,
+          inputUuids: true,
+          workflowType: true,
+          documentWorkflowRunUuid: true,
+          documentDrafts: true,
+          taskDrafts: true,
+          status: true,
+          createdByUuid: true,
+          createdByType: true,
+          reviewedByUuid: true,
+          reviewNote: true,
+          reviewedAt: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+
+      await documentWorkflowService.linkProposalToRun(tx as never, {
+        companyUuid: params.companyUuid,
+        runUuid: run.uuid,
+        proposalUuid: createdProposal.uuid,
+      });
+
+      return createdProposal;
+    });
+
+    eventBus.emitChange({ companyUuid: params.companyUuid, projectUuid: params.projectUuid, entityType: "proposal", entityUuid: created.uuid, action: "created" });
+    return formatProposalResponse({ ...created, companyUuid: params.companyUuid });
+  }
+
   const proposal = await prisma.proposal.create({
     data: {
       companyUuid: params.companyUuid,
@@ -826,6 +1083,8 @@ export async function createProposal(
       description: params.description,
       inputType: params.inputType,
       inputUuids: params.inputUuids as unknown as Prisma.InputJsonValue,
+      workflowType: params.workflowType ?? "idea_first",
+      documentWorkflowRunUuid: params.documentWorkflowRunUuid ?? null,
       ...(documentDraftsWithUuids && { documentDrafts: documentDraftsWithUuids as unknown as Prisma.InputJsonValue }),
       ...(taskDraftsWithUuids && { taskDrafts: taskDraftsWithUuids as unknown as Prisma.InputJsonValue }),
       status: "draft",
@@ -838,6 +1097,8 @@ export async function createProposal(
       description: true,
       inputType: true,
       inputUuids: true,
+      workflowType: true,
+      documentWorkflowRunUuid: true,
       documentDrafts: true,
       taskDrafts: true,
       status: true,
@@ -924,8 +1185,29 @@ export async function approveProposal(
     throw new Error("Proposal not found");
   }
 
+  const linkedRunUuid =
+    (proposal as { workflowType?: string }).workflowType === "document_first" &&
+    (proposal as { documentWorkflowRunUuid?: string | null }).documentWorkflowRunUuid
+      ? (proposal as { documentWorkflowRunUuid: string }).documentWorkflowRunUuid
+      : null;
+
   // Start transaction
   const { updatedProposal, materializedTasks, materializedDocuments } = await prisma.$transaction(async (tx) => {
+    if (linkedRunUuid) {
+      await tx.$queryRaw`SELECT "uuid" FROM "DocumentWorkflowRun" WHERE "uuid" = ${linkedRunUuid} AND "companyUuid" = ${companyUuid} FOR UPDATE`;
+      const run = await tx.documentWorkflowRun.findFirst({
+        where: { uuid: linkedRunUuid, companyUuid },
+      });
+      if (!run) throw new ApiError("NOT_FOUND", "Document workflow run not found", 404);
+      if (run.status !== "proposal_review") {
+        throw new ApiError(
+          "INVALID_STATUS_TRANSITION",
+          `Cannot approve linked proposal from run status '${run.status}'; run must be proposal_review`,
+          400,
+        );
+      }
+    }
+
     // 1. Update Proposal status
     const updated = await tx.proposal.update({
       where: { uuid: proposalUuid },
@@ -946,23 +1228,68 @@ export async function approveProposal(
     const matTasks: Array<{ draftUuid: string; taskUuid: string; title: string }> = [];
     const matDocs: Array<{ draftUuid: string; documentUuid: string; title: string }> = [];
 
-    // 2. Batch create documents (1 SQL)
+    // 2. Materialize document drafts. For a linked document-first run each new
+    // Document is created through a DocumentVersion-writing path, and the
+    // normalized input Document is never recreated (only additional drafts are
+    // stored in documentDrafts).
     if (documentDrafts && documentDrafts.length > 0) {
-      const createdDocs = await tx.document.createManyAndReturn({
-        data: documentDrafts.map((draft) => ({
-          companyUuid: proposal.companyUuid,
-          projectUuid: proposal.projectUuid,
-          type: draft.type || "prd",
-          title: draft.title,
-          content: draft.content || null,
-          version: 1,
-          proposalUuid: proposal.uuid,
-          createdByUuid: proposal.createdByUuid,
-        })),
-        select: { uuid: true, title: true },
-      });
-      for (let i = 0; i < documentDrafts.length; i++) {
-        matDocs.push({ draftUuid: documentDrafts[i].uuid, documentUuid: createdDocs[i].uuid, title: createdDocs[i].title });
+      if (linkedRunUuid) {
+        for (let i = 0; i < documentDrafts.length; i++) {
+          const draft = documentDrafts[i];
+          const createdDoc = await tx.document.create({
+            data: {
+              companyUuid: proposal.companyUuid,
+              projectUuid: proposal.projectUuid,
+              type: draft.type || "prd",
+              title: draft.title,
+              content: draft.content || null,
+              version: 1,
+              proposalUuid: proposal.uuid,
+              createdByUuid: proposal.createdByUuid,
+            },
+            select: {
+              uuid: true,
+              title: true,
+              type: true,
+              content: true,
+              version: true,
+              createdByUuid: true,
+            },
+          });
+          await documentWorkflowService.snapshotDocument(
+            tx as never,
+            {
+              uuid: createdDoc.uuid,
+              companyUuid: proposal.companyUuid,
+              projectUuid: proposal.projectUuid,
+              version: createdDoc.version,
+              title: createdDoc.title,
+              type: createdDoc.type,
+              content: createdDoc.content ?? null,
+            },
+            "proposal_materialized",
+            proposal.createdByType || "agent",
+            proposal.createdByUuid,
+          );
+          matDocs.push({ draftUuid: draft.uuid, documentUuid: createdDoc.uuid, title: createdDoc.title });
+        }
+      } else {
+        const createdDocs = await tx.document.createManyAndReturn({
+          data: documentDrafts.map((draft) => ({
+            companyUuid: proposal.companyUuid,
+            projectUuid: proposal.projectUuid,
+            type: draft.type || "prd",
+            title: draft.title,
+            content: draft.content || null,
+            version: 1,
+            proposalUuid: proposal.uuid,
+            createdByUuid: proposal.createdByUuid,
+          })),
+          select: { uuid: true, title: true },
+        });
+        for (let i = 0; i < documentDrafts.length; i++) {
+          matDocs.push({ draftUuid: documentDrafts[i].uuid, documentUuid: createdDocs[i].uuid, title: createdDocs[i].title });
+        }
       }
     }
 
@@ -1034,10 +1361,36 @@ export async function approveProposal(
       }
     }
 
+    // 6. Linked document-first run: proposal approval is the implementation gate.
+    if (linkedRunUuid) {
+      await tx.documentWorkflowRun.update({
+        where: { uuid: linkedRunUuid },
+        data: { status: "implementing", proposalUuid: proposal.uuid },
+      });
+    }
+
     return { updatedProposal: updated, materializedTasks: matTasks, materializedDocuments: matDocs };
   }, { timeout: 15000 });
 
   eventBus.emitChange({ companyUuid: proposal.companyUuid, projectUuid: proposal.projectUuid, entityType: "proposal", entityUuid: proposalUuid, action: "updated" });
+
+  // Single document-first implementation wake to the run assignee (generic
+  // proposal_approved wake is suppressed by the listener for linked proposals).
+  if (linkedRunUuid) {
+    await documentWorkflowService.recordProposalWorkflowActivity({
+      companyUuid: proposal.companyUuid,
+      projectUuid: proposal.projectUuid,
+      runUuid: linkedRunUuid,
+      actorType: "user",
+      actorUuid: reviewedByUuid,
+      action: "document_workflow_implementation_started",
+      value: {
+        proposalUuid: proposal.uuid,
+        materializedTaskCount: materializedTasks.length,
+        materializedDocumentCount: materializedDocuments.length,
+      },
+    });
+  }
 
   // Note: We do NOT auto-complete input Ideas here.
   // The Idea's derived status is computed from its linked Tasks' progress:
@@ -1089,6 +1442,12 @@ export async function revokeProposal(
     throw new Error("Only approved proposals can be revoked");
   }
 
+  const linkedRunUuid =
+    (proposal as { workflowType?: string }).workflowType === "document_first" &&
+    (proposal as { documentWorkflowRunUuid?: string | null }).documentWorkflowRunUuid
+      ? (proposal as { documentWorkflowRunUuid: string }).documentWorkflowRunUuid
+      : null;
+
   // 2. Find all materialized Tasks and Documents before the transaction
   const [tasksToClose, docsToDelete] = await Promise.all([
     prisma.task.findMany({
@@ -1105,9 +1464,21 @@ export async function revokeProposal(
   const deletedDocuments = docsToDelete.map((d) => ({ uuid: d.uuid, title: d.title }));
 
   // 3. Execute all cleanup within a transaction
-  await prisma.$transaction(async (tx) => {
+  const txResult = await prisma.$transaction(async (tx) => {
     const taskUuids = closedTasks.map((t) => t.uuid);
     const docUuids = deletedDocuments.map((d) => d.uuid);
+
+    let runPreviousStatus: string | null = null;
+    if (linkedRunUuid) {
+      await tx.$queryRaw`SELECT "uuid" FROM "DocumentWorkflowRun" WHERE "uuid" = ${linkedRunUuid} AND "companyUuid" = ${companyUuid} FOR UPDATE`;
+      const run = await tx.documentWorkflowRun.findFirst({
+        where: { uuid: linkedRunUuid, companyUuid },
+      });
+      if (!run) {
+        throw new ApiError("NOT_FOUND", "Document workflow run not found", 404);
+      }
+      runPreviousStatus = run.status;
+    }
 
     if (taskUuids.length > 0) {
       await tx.sessionTaskCheckin.deleteMany({
@@ -1129,10 +1500,19 @@ export async function revokeProposal(
       });
     }
 
+    let cancelledRuns: Array<{ uuid: string; companyUuid: string; projectUuid: string; documentUuid: string }> = [];
     if (docUuids.length > 0) {
       await tx.comment.deleteMany({
         where: { targetType: "document", targetUuid: { in: docUuids } },
       });
+
+      // Shared document-workflow delete hook: cancel active runs whose document
+      // is being bulk-deleted before the Document rows disappear.
+      cancelledRuns = await documentWorkflowService.handleDocumentsDeleted(
+        tx as never,
+        docUuids,
+        { companyUuid, actorUuid: revokedByUuid, actorType: "user" },
+      );
 
       await tx.document.deleteMany({
         where: { proposalUuid: proposal.uuid },
@@ -1149,9 +1529,39 @@ export async function revokeProposal(
         reviewNote: reviewNote || null,
       },
     });
+
+    let runRevisionWake = false;
+    if (linkedRunUuid) {
+      if (runPreviousStatus === "implementing" || runPreviousStatus === "verifying") {
+        await tx.documentWorkflowRun.update({
+          where: { uuid: linkedRunUuid },
+          data: { status: "planning" },
+        });
+        runRevisionWake = true;
+      }
+    }
+
+    return { cancelledRuns, runRevisionWake };
   }, { timeout: 15000 });
 
   eventBus.emitChange({ companyUuid: proposal.companyUuid, projectUuid: proposal.projectUuid, entityType: "proposal", entityUuid: proposalUuid, action: "updated" });
+
+  await documentWorkflowService.publishDocumentDeletedCancellations(txResult.cancelledRuns, {
+    actorUuid: revokedByUuid,
+    actorType: "user",
+  });
+
+  if (linkedRunUuid && txResult.runRevisionWake) {
+    await documentWorkflowService.recordProposalWorkflowActivity({
+      companyUuid: proposal.companyUuid,
+      projectUuid: proposal.projectUuid,
+      runUuid: linkedRunUuid,
+      actorType: "user",
+      actorUuid: revokedByUuid,
+      action: "document_workflow_proposal_revoked",
+      value: { proposalUuid, ...(reviewNote ? { reviewNote } : {}) },
+    });
+  }
 
   return { proposalUuid, closedTasks, deletedDocuments };
 }
@@ -1163,6 +1573,60 @@ export async function rejectProposal(
   reviewedByUuid: string,
   reviewNote: string
 ): Promise<ProposalResponse> {
+  const existing = await prisma.proposal.findFirst({ where: { uuid: proposalUuid } });
+  const linkedRunUuid =
+    existing &&
+    (existing as { workflowType?: string }).workflowType === "document_first" &&
+    (existing as { documentWorkflowRunUuid?: string | null }).documentWorkflowRunUuid
+      ? (existing as { documentWorkflowRunUuid: string }).documentWorkflowRunUuid
+      : null;
+
+  if (linkedRunUuid && existing) {
+    const { updated, projectUuid } = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "uuid" FROM "DocumentWorkflowRun" WHERE "uuid" = ${linkedRunUuid} AND "companyUuid" = ${existing.companyUuid} FOR UPDATE`;
+      const run = await tx.documentWorkflowRun.findFirst({
+        where: { uuid: linkedRunUuid, companyUuid: existing.companyUuid },
+      });
+      if (!run) throw new ApiError("NOT_FOUND", "Document workflow run not found", 404);
+      if (run.status !== "proposal_review") {
+        throw new ApiError(
+          "INVALID_STATUS_TRANSITION",
+          `Cannot reject linked proposal from run status '${run.status}'; run must be proposal_review`,
+          400,
+        );
+      }
+      const updatedProposal = await tx.proposal.update({
+        where: { uuid: proposalUuid },
+        data: {
+          status: "draft",
+          reviewedByUuid,
+          reviewNote,
+          reviewedAt: new Date(),
+        },
+        include: {
+          project: { select: { uuid: true, name: true } },
+        },
+      });
+      await tx.documentWorkflowRun.update({
+        where: { uuid: linkedRunUuid },
+        data: { status: "planning" },
+      });
+      return { updated: updatedProposal, projectUuid: existing.projectUuid };
+    });
+
+    eventBus.emitChange({ companyUuid: existing.companyUuid, projectUuid, entityType: "proposal", entityUuid: proposalUuid, action: "updated" });
+    await documentWorkflowService.recordProposalWorkflowActivity({
+      companyUuid: existing.companyUuid,
+      projectUuid,
+      runUuid: linkedRunUuid,
+      actorType: "user",
+      actorUuid: reviewedByUuid,
+      action: "document_workflow_proposal_rejected",
+      value: { proposalUuid, reviewNote },
+    });
+    return formatProposalResponse(updated);
+  }
+
   const proposal = await prisma.proposal.update({
     where: { uuid: proposalUuid },
     data: {
@@ -1187,6 +1651,72 @@ export async function closeProposal(
   closedByUuid: string,
   reviewNote: string
 ): Promise<ProposalResponse> {
+  const existing = await prisma.proposal.findFirst({ where: { uuid: proposalUuid } });
+  const linkedRunUuid =
+    existing &&
+    (existing as { workflowType?: string }).workflowType === "document_first" &&
+    (existing as { documentWorkflowRunUuid?: string | null }).documentWorkflowRunUuid
+      ? (existing as { documentWorkflowRunUuid: string }).documentWorkflowRunUuid
+      : null;
+
+  if (linkedRunUuid && existing) {
+    const { updated, projectUuid, wake } = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "uuid" FROM "DocumentWorkflowRun" WHERE "uuid" = ${linkedRunUuid} AND "companyUuid" = ${existing.companyUuid} FOR UPDATE`;
+      const run = await tx.documentWorkflowRun.findFirst({
+        where: { uuid: linkedRunUuid, companyUuid: existing.companyUuid },
+      });
+      if (!run) throw new ApiError("NOT_FOUND", "Document workflow run not found", 404);
+      if (
+        existing.status === "approved" &&
+        (run.status === "implementing" || run.status === "verifying")
+      ) {
+        throw new ApiError(
+          "INVALID_STATUS_TRANSITION",
+          "Cannot close an approved linked proposal while it is implementing or verifying; revoke the proposal first",
+          400,
+        );
+      }
+      const updatedProposal = await tx.proposal.update({
+        where: { uuid: proposalUuid },
+        data: {
+          status: "closed",
+          reviewedByUuid: closedByUuid,
+          reviewNote,
+          reviewedAt: new Date(),
+        },
+        include: {
+          project: { select: { uuid: true, name: true } },
+        },
+      });
+      let shouldWake = false;
+      if (
+        (existing.status === "draft" || existing.status === "pending") &&
+        (run.status === "planning" || run.status === "proposal_review")
+      ) {
+        await tx.documentWorkflowRun.update({
+          where: { uuid: linkedRunUuid },
+          data: { status: "planning" },
+        });
+        shouldWake = true;
+      }
+      return { updated: updatedProposal, projectUuid: existing.projectUuid, wake: shouldWake };
+    });
+
+    eventBus.emitChange({ companyUuid: existing.companyUuid, projectUuid, entityType: "proposal", entityUuid: proposalUuid, action: "updated" });
+    if (wake) {
+      await documentWorkflowService.recordProposalWorkflowActivity({
+        companyUuid: existing.companyUuid,
+        projectUuid,
+        runUuid: linkedRunUuid,
+        actorType: "user",
+        actorUuid: closedByUuid,
+        action: "document_workflow_proposal_closed",
+        value: { proposalUuid, reviewNote },
+      });
+    }
+    return formatProposalResponse(updated);
+  }
+
   const proposal = await prisma.proposal.update({
     where: { uuid: proposalUuid },
     data: {
@@ -1250,6 +1780,68 @@ export async function submitProposal(
       (i) => `[${i.level}] ${i.message}`
     );
     throw new Error(`Proposal validation failed:\n${lines.join("\n")}`);
+  }
+
+  const linkedRunUuid =
+    (proposal as { workflowType?: string }).workflowType === "document_first" &&
+    (proposal as { documentWorkflowRunUuid?: string | null }).documentWorkflowRunUuid
+      ? (proposal as { documentWorkflowRunUuid: string }).documentWorkflowRunUuid
+      : null;
+
+  if (linkedRunUuid) {
+    const { updated, projectUuid } = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "uuid" FROM "DocumentWorkflowRun" WHERE "uuid" = ${linkedRunUuid} AND "companyUuid" = ${companyUuid} FOR UPDATE`;
+      const run = await tx.documentWorkflowRun.findFirst({
+        where: { uuid: linkedRunUuid, companyUuid },
+      });
+      if (!run) throw new ApiError("NOT_FOUND", "Document workflow run not found", 404);
+      if (run.status !== "planning") {
+        throw new ApiError(
+          "INVALID_STATUS_TRANSITION",
+          `Cannot submit linked proposal from run status '${run.status}'; run must be planning`,
+          400,
+        );
+      }
+      const activeOther = await tx.proposal.findFirst({
+        where: {
+          companyUuid,
+          documentWorkflowRunUuid: linkedRunUuid,
+          status: { in: ["draft", "pending", "approved"] },
+          NOT: { uuid: proposalUuid },
+        },
+        select: { uuid: true },
+      });
+      if (activeOther) {
+        throw new ApiError("CONFLICT", "Another active proposal already exists for this document workflow run", 409);
+      }
+      const updatedProposal = await tx.proposal.update({
+        where: { uuid: proposalUuid },
+        data: {
+          status: "pending",
+        },
+        include: {
+          project: { select: { uuid: true, name: true } },
+        },
+      });
+      await tx.documentWorkflowRun.update({
+        where: { uuid: linkedRunUuid },
+        data: { status: "proposal_review" },
+      });
+      return { updated: updatedProposal, projectUuid: updatedProposal.projectUuid };
+    });
+
+    eventBus.emitChange({ companyUuid: updated.companyUuid, projectUuid, entityType: "proposal", entityUuid: updated.uuid, action: "updated" });
+    // Always emit the document-workflow review notification (even projects without Teams).
+    await documentWorkflowService.recordProposalWorkflowActivity({
+      companyUuid: updated.companyUuid,
+      projectUuid,
+      runUuid: linkedRunUuid,
+      actorType: actorContext?.actorType ?? proposal.createdByType ?? "agent",
+      actorUuid: actorContext?.actorUuid ?? proposal.createdByUuid,
+      action: "document_workflow_proposal_submitted",
+      value: { proposalUuid: updated.uuid },
+    });
+    return formatProposalResponse(updated);
   }
 
   const updated = await prisma.proposal.update({

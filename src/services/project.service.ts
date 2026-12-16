@@ -123,9 +123,72 @@ export async function logProjectCreated(
   return publish;
 }
 
+export const WORKFLOW_TYPES = ["idea_first", "document_first"] as const;
+export type WorkflowType = (typeof WORKFLOW_TYPES)[number];
+
 export interface ProjectUpdateParams {
   name?: string;
   description?: string | null;
+  documentFirstEnabled?: boolean;
+  defaultWorkflowType?: WorkflowType | string;
+}
+
+/**
+ * Enforce the project workflow-settings invariant (tech design §D2):
+ * - a project may never be `documentFirstEnabled=false` with
+ *   `defaultWorkflowType=document_first`;
+ * - disabling the capability atomically resets defaultWorkflowType to idea_first
+ *   in the same transaction unless the caller explicitly asked for document_first
+ *   (which is rejected while disabled);
+ * - setting defaultWorkflowType=document_first while the capability is disabled
+ *   is rejected clearly.
+ */
+export function resolveWorkflowSettingsUpdate(
+  current: { documentFirstEnabled: boolean; defaultWorkflowType: string },
+  update: { documentFirstEnabled?: boolean; defaultWorkflowType?: string },
+): { documentFirstEnabled?: boolean; defaultWorkflowType?: string } {
+  let nextEnabled = update.documentFirstEnabled ?? current.documentFirstEnabled;
+  let nextDefault = update.defaultWorkflowType ?? current.defaultWorkflowType;
+
+  if (update.defaultWorkflowType !== undefined) {
+    if (!(WORKFLOW_TYPES as readonly string[]).includes(update.defaultWorkflowType)) {
+      throw new ApiError(
+        "VALIDATION_ERROR",
+        `Invalid defaultWorkflowType '${update.defaultWorkflowType}'; expected idea_first or document_first`,
+        400,
+      );
+    }
+  }
+
+  if (update.documentFirstEnabled === false) {
+    nextEnabled = false;
+    if (update.defaultWorkflowType === "document_first") {
+      throw new ApiError(
+        "VALIDATION_ERROR",
+        "Cannot set defaultWorkflowType=document_first while documentFirstEnabled is false",
+        400,
+      );
+    }
+    // Disabling the capability always resets default to idea_first atomically.
+    nextDefault = "idea_first";
+  } else if (!nextEnabled && nextDefault === "document_first") {
+    if (update.defaultWorkflowType === "document_first") {
+      throw new ApiError(
+        "VALIDATION_ERROR",
+        "Cannot set defaultWorkflowType=document_first while documentFirstEnabled is false",
+        400,
+      );
+    }
+    // Invariant repair for any pre-existing inconsistent row.
+    nextDefault = "idea_first";
+  }
+
+  const data: { documentFirstEnabled?: boolean; defaultWorkflowType?: string } = {};
+  if (update.documentFirstEnabled !== undefined) data.documentFirstEnabled = nextEnabled;
+  if (update.defaultWorkflowType !== undefined || nextDefault !== current.defaultWorkflowType) {
+    data.defaultWorkflowType = nextDefault;
+  }
+  return data;
 }
 
 // List projects query
@@ -172,6 +235,8 @@ export async function getProject(companyUuid: string, uuid: string) {
       name: true,
       description: true,
       groupUuid: true,
+      documentFirstEnabled: true,
+      defaultWorkflowType: true,
       createdAt: true,
       updatedAt: true,
       _count: {
@@ -240,6 +305,8 @@ export async function createProject({
         description: true,
         groupUuid: true,
         visibility: true,
+        documentFirstEnabled: true,
+        defaultWorkflowType: true,
         createdAt: true,
         updatedAt: true,
       },
@@ -276,15 +343,35 @@ export async function updateProject(companyUuid: string, uuid: string, data: Pro
   });
   if (!project) return null;
 
+  const { documentFirstEnabled, defaultWorkflowType, ...rest } = data;
+  const hasWorkflowSettings =
+    documentFirstEnabled !== undefined || defaultWorkflowType !== undefined;
+
   return prisma.$transaction(async (tx) => {
     await lockProjectManagement(tx, companyUuid, uuid, auth);
+    let workflowSettings: { documentFirstEnabled?: boolean; defaultWorkflowType?: string } = {};
+    if (hasWorkflowSettings) {
+      const current = await tx.project.findFirst({
+        where: { uuid: project.uuid, companyUuid },
+        select: { documentFirstEnabled: true, defaultWorkflowType: true },
+      });
+      workflowSettings = resolveWorkflowSettingsUpdate(
+        {
+          documentFirstEnabled: current?.documentFirstEnabled ?? false,
+          defaultWorkflowType: current?.defaultWorkflowType ?? "idea_first",
+        },
+        { documentFirstEnabled, defaultWorkflowType },
+      );
+    }
     return tx.project.update({
       where: { uuid: project.uuid },
-      data,
+      data: { ...rest, ...workflowSettings },
       select: {
         uuid: true,
         name: true,
         description: true,
+        documentFirstEnabled: true,
+        defaultWorkflowType: true,
         createdAt: true,
         updatedAt: true,
       },

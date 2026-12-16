@@ -59,11 +59,13 @@ const ENTITY_FIELDS = {
   proposalUuid: "proposal",
   documentUuid: "document",
   commentUuid: "comment",
+  runUuid: "document_workflow_run",
+  documentWorkflowRunUuid: "document_workflow_run",
 } as const;
 
 function isEntityType(value: unknown): value is AccessEntityType {
   return typeof value === "string" &&
-    ["project", "idea", "task", "proposal", "document", "comment"].includes(value);
+    ["project", "idea", "task", "proposal", "document", "comment", "document_workflow_run"].includes(value);
 }
 
 function strings(value: unknown): string[] {
