@@ -181,6 +181,9 @@ describe("startElaboration", () => {
         data: expect.objectContaining({
           companyUuid: COMPANY_UUID,
           ideaUuid: IDEA_UUID,
+          // idea-first path mirrors the polymorphic target fields (D3 backward compat)
+          targetType: "idea",
+          targetUuid: IDEA_UUID,
           roundNumber: 1,
           status: "pending_answers",
           questions: expect.objectContaining({

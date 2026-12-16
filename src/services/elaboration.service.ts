@@ -94,11 +94,15 @@ export async function startElaboration({
     throw new Error("Maximum 10 elaboration rounds per Idea");
   }
 
-  // Create round + questions
+  // Create round + questions. The idea-first path still writes `ideaUuid` AND
+  // mirrors the polymorphic target fields (targetType/targetUuid) for backward
+  // compatibility (document-first workflow tech design §D3).
   const created = await prisma.elaborationRound.create({
     data: {
       companyUuid,
       ideaUuid,
+      targetType: "idea",
+      targetUuid: ideaUuid,
       roundNumber,
       status: "pending_answers",
       isAppended,
