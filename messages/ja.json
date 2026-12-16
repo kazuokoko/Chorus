@@ -432,6 +432,19 @@
         "offline": "ホストはオフライン",
         "invalid": "ディレクトリを利用できません"
       }
+    },
+    "workflow": {
+      "title": "Document-first workflow",
+      "description": "Control whether projects can start document-first workflow runs, and which workflow type is preselected for new sessions.",
+      "enableLabel": "Enable document-first workflow",
+      "enableDescription": "Allowlist for the Implement document action and document-first run APIs. Disabling hides new entrypoints but does not corrupt in-flight runs.",
+      "defaultLabel": "Default workflow type",
+      "defaultDescription": "Preselect only. It never enables document-first by itself, and changing it does not change existing runs or proposals.",
+      "defaultIdeaFirst": "Idea-first",
+      "defaultDocumentFirst": "Document-first",
+      "disabledResetNote": "Document-first is disabled, so the default is atomically reset to Idea-first. Enable the capability first to choose Document-first as the default.",
+      "invariantError": "Document-first must be enabled before it can be the default workflow type.",
+      "saveFailed": "Failed to save workflow settings"
     }
   },
   "fixedCwdAnchor": {
@@ -781,7 +794,14 @@
     "viewMode": "表示",
     "taskDraftSaved": "課題ドラフトを保存しました",
     "deleteProposal": "提案を削除",
-    "deleteProposalDesc": "この提案を削除してもよろしいですか？この操作は取り消せません。"
+    "deleteProposalDesc": "この提案を削除してもよろしいですか？この操作は取り消せません。",
+    "sourceDocuments": "Source documents",
+    "viewWorkflowRun": "View workflow run",
+    "workflowTypeLabel": "Workflow type",
+    "workflowType": {
+      "ideaFirst": "Idea-first",
+      "documentFirst": "Document-first"
+    }
   },
   "proposalValidation": {
     "title": "提出チェックリスト",
@@ -850,7 +870,44 @@
     "deleteDocumentDescription": "「{title}」を完全に削除します。この操作は取り消せません。",
     "deleteSuccess": "文書を削除しました。",
     "deleteFailed": "文書の削除に失敗しました。",
-    "deleteFailedNotFound": "この文書はすでに存在しません。"
+    "deleteFailedNotFound": "この文書はすでに存在しません。",
+    "importExternal": "Import external document",
+    "sourceMetadata": "Source metadata",
+    "sourceType": "Source",
+    "importDialog": {
+      "title": "Import external document",
+      "description": "Paste Markdown/text or upload a .md/.txt file. The original content and source metadata are stored as an immutable DocumentVersion snapshot.",
+      "titleLabel": "Title",
+      "titlePlaceholder": "e.g. Payment service design",
+      "docTypeLabel": "Document type",
+      "sourceNameLabel": "Source name",
+      "sourceNamePlaceholder": "e.g. Internal architecture wiki",
+      "sourceUrlLabel": "Source URL",
+      "sourceUrlPlaceholder": "https://example.com/design (optional)",
+      "importNoteLabel": "Import note",
+      "importNotePlaceholder": "Optional context about this document",
+      "pasteTab": "Paste text",
+      "uploadTab": "Upload file",
+      "pasteLabel": "Document content",
+      "pastePlaceholder": "Paste Markdown or plain text here…",
+      "uploadLabel": "Markdown or text file",
+      "uploadHint": "Accepted formats: .md, .txt (max 1 MB). The file is stored verbatim.",
+      "bytes": "bytes",
+      "characters": "Characters",
+      "hashUnavailable": "Unavailable",
+      "submit": "Import document",
+      "submitting": "Importing…",
+      "submitFailed": "Failed to import document",
+      "titleRequired": "Title is required",
+      "contentRequired": "Document content is required",
+      "fileTypeError": "Only .md and .txt files are supported",
+      "fileTooBig": "Document exceeds the maximum import size of 1 MB",
+      "fileReadError": "Unable to read the selected file",
+      "urlInvalid": "Source URL must be a valid http(s) URL",
+      "sourceUpload": "External upload",
+      "sourcePaste": "External paste",
+      "fileNameLabel": "Original file"
+    }
   },
   "references": {
     "citationLoading": "エビデンスを読み込み中…",
@@ -948,10 +1005,22 @@
         "invalid": "チームを保存できませんでした。名前、説明、メンバーの権限を確認して、もう一度お試しください。入力内容は保持されています。"
       },
       "roles": {
-        "product": { "name": "プロダクト", "description": "アイデアを具体化し、提案や文書を作成します。管理者による確定はリードが担当します。" },
-        "development": { "name": "開発", "description": "タスクを実行し、検証に提出します。" },
-        "review": { "name": "レビュー", "description": "独立したレビュー結果をコメントします。実際にコメントするには、プロジェクトの編集者権限が必要です。" },
-        "lead": { "name": "リード", "description": "アイデアの割り当てと確定、タスクの委任、提案とタスクの承認判断、完了レポートの作成を担当します。" }
+        "product": {
+          "name": "プロダクト",
+          "description": "アイデアを具体化し、提案や文書を作成します。管理者による確定はリードが担当します。"
+        },
+        "development": {
+          "name": "開発",
+          "description": "タスクを実行し、検証に提出します。"
+        },
+        "review": {
+          "name": "レビュー",
+          "description": "独立したレビュー結果をコメントします。実際にコメントするには、プロジェクトの編集者権限が必要です。"
+        },
+        "lead": {
+          "name": "リード",
+          "description": "アイデアの割り当てと確定、タスクの委任、提案とタスクの承認判断、完了レポートの作成を担当します。"
+        }
       }
     },
     "displayName": {
@@ -1188,7 +1257,20 @@
       "elaboration_answered": "要件詳細化に回答がありました",
       "mentioned": "あなたがメンションされました",
       "agent_checkin": "エージェントが正常に接続しました",
-      "report_created": "新しいレポート"
+      "report_created": "新しいレポート",
+      "document_workflow_survey_requested": "Document workflow survey requested",
+      "document_workflow_elaboration_requested": "Conflict elaboration requested",
+      "document_workflow_elaboration_answered": "Conflict elaboration answered",
+      "document_workflow_survey_submitted": "Survey submitted for review",
+      "document_workflow_survey_approved": "Survey approved",
+      "document_workflow_changes_requested": "Survey changes requested",
+      "document_workflow_proposal_submitted": "Document workflow proposal submitted",
+      "document_workflow_proposal_rejected": "Document workflow proposal rejected",
+      "document_workflow_proposal_revoked": "Document workflow proposal revoked",
+      "document_workflow_proposal_closed": "Document workflow proposal closed",
+      "document_workflow_implementation_started": "Document workflow implementation started",
+      "document_workflow_cancelled": "Document workflow cancelled",
+      "document_workflow_done": "Document workflow done"
     },
     "preferences": {
       "title": "通知設定",
@@ -2505,6 +2587,192 @@
       "operationFailed": "操作を完了できませんでした。接続を確認し、ユーザー一覧を更新して、もう一度お試しください。",
       "loadFailed": "ユーザーを読み込めませんでした。接続を確認して、もう一度お試しください。",
       "accessFailed": "ユーザー管理のアクセス権を確認できませんでした。接続を確認して、もう一度お試しください。"
+    }
+  },
+  "documentWorkflow": {
+    "implementDocument": "Implement document",
+    "page": {
+      "title": "Document workflow run"
+    },
+    "workflowType": {
+      "document_first": "Document-first workflow",
+      "idea_first": "Idea-first workflow"
+    },
+    "status": {
+      "surveying": "Surveying",
+      "clarifying": "Clarifying",
+      "survey_review": "Survey review",
+      "planning": "Planning",
+      "proposal_review": "Proposal review",
+      "implementing": "Implementing",
+      "verifying": "Verifying",
+      "done": "Done",
+      "cancelled": "Cancelled"
+    },
+    "panel": {
+      "title": "Document workflow",
+      "revisionCount": "{count} revision(s)",
+      "assignee": "Orchestrator",
+      "assigneeOnline": "Online",
+      "assigneeWaiting": "Waiting — agent offline",
+      "assigneeOffline": "Offline",
+      "offlineQueueNote": "The selected agent is offline. A document_only run waits here and the wake will be delivered when the agent reconnects.",
+      "offlineDocumentAndCodeNote": "The execution target is offline. Repo scan requires an online host with a resolved cwd.",
+      "cancelRun": "Cancel run",
+      "cancelledTitle": "Run cancelled",
+      "cancelReasonLabel": "Reason",
+      "cancelDialogTitle": "Cancel workflow run?",
+      "cancelImplementingWarning": "Tasks already materialized are not closed and remain open. Revoke the proposal first if you intend to roll back the plan. Confirm only if you want to stop the workflow run itself.",
+      "cancelDialogDescription": "Cancelling stops future workflow wakes and transitions. Materialized tasks are not deleted or closed.",
+      "cancelReasonPlaceholder": "Optional cancellation reason",
+      "keepRun": "Keep run",
+      "cancelling": "Cancelling…",
+      "confirmCancel": "Cancel run"
+    },
+    "implementDialog": {
+      "title": "Implement document",
+      "description": "Start a document-first workflow run for \"{title}\".",
+      "activeRunExists": "An active workflow run already exists for this document. Cancel or finish it before starting another.",
+      "loadAgentsFailed": "Failed to load agents",
+      "loadTargetFailed": "Failed to load agent instances",
+      "startFailed": "Failed to start workflow run",
+      "agentLabel": "Orchestrator agent",
+      "agentDescription": "The agent surveys the document (and code when enabled), normalizes the design, and coordinates implementation.",
+      "loadingAgents": "Loading agents…",
+      "agentPlaceholder": "Select an agent",
+      "noAgents": "No agents available",
+      "capabilityOk": "This agent has the required permissions and project access.",
+      "missingPermissions": "Missing required permissions: {permissions}",
+      "noProjectAccess": "This agent does not have editor access to this project.",
+      "surveyScopeLabel": "Survey scope",
+      "scopeDocumentOnly": "Document only",
+      "scopeDocumentOnlyDesc": "Survey the document only; no repository scan is performed. Offline queueing is allowed.",
+      "scopeDocumentAndCode": "Document and code",
+      "scopeDocumentAndCodeDesc": "Also attest the repository at an online, resolved host and cwd.",
+      "executionTargetLabel": "Execution target",
+      "agentTargetLabel": "Agent with project-fixed cwd",
+      "agentTargetDesc": "Run as the bare agent. For document_and_code, the project must have a fixed cwd target online.",
+      "instanceTargetLabel": "Specific agent instance",
+      "instanceTargetDesc": "Pin the run to one online agent instance (host + cwd).",
+      "loadingTarget": "Loading execution target…",
+      "projectFixedReady": "Fixed target: {host} · {cwd}",
+      "projectFixedMissing": "No online project-fixed cwd target is resolved for this agent.",
+      "noOnlineInstances": "This agent has no online instances with a resolved host and cwd.",
+      "repoScanTitle": "Repository scan configuration",
+      "repoScanDescription": "Optional scope hints for the agent-attested scan. The server does not clone or scan the repository.",
+      "includeLabel": "Include paths",
+      "includePlaceholder": "src, docs (comma separated)",
+      "excludeLabel": "Exclude paths",
+      "excludePlaceholder": "node_modules, dist",
+      "depthLabel": "Max depth",
+      "depthPlaceholder": "e.g. 4",
+      "cwdHintLabel": "CWD hint",
+      "cwdHintPlaceholder": "Optional path hint",
+      "offlineQueueNotice": "This agent is offline. Because the survey scope is document_only, the run will wait here and wake the agent when it reconnects.",
+      "cwdRequirementError": "Document and code survey requires an online execution target with a resolved host and cwd. Choose a specific online instance, configure a project-fixed cwd, or switch to document only.",
+      "selectInstance": "Select an online agent instance for document and code survey.",
+      "start": "Start workflow",
+      "starting": "Starting…"
+    },
+    "survey": {
+      "title": "Survey configuration",
+      "scopeDocumentOnly": "Document only",
+      "scopeDocumentAndCode": "Document and code",
+      "repoScanConfig": "Repo scan configuration"
+    },
+    "repoAttestation": {
+      "title": "Repo scan attestation",
+      "agentAttested": "Agent-attested",
+      "noCodeScan": "Code scan was not requested for this document_only run.",
+      "noAttestation": "No repo scan attestation has been recorded yet.",
+      "host": "Host",
+      "cwd": "Working directory",
+      "remote": "Repository",
+      "branch": "Branch",
+      "commit": "Commit",
+      "scannedAt": "Scanned at",
+      "fileCount": "Files scanned",
+      "manifestHash": "Manifest hash",
+      "evidencePaths": "Evidence paths",
+      "exclusions": "Exclusions"
+    },
+    "snapshots": {
+      "title": "Bound document snapshots",
+      "currentVersion": "Current document: v{version}",
+      "diverged": "The current document is v{current}, but the approved normalized snapshot is v{normalized}.",
+      "bindingNote": "The approved plan still binds to the normalized snapshot; later edits do not silently rewrite it.",
+      "documentDeleted": "The source document no longer exists. The audit snapshots remain readable below.",
+      "input": "Input snapshot",
+      "normalized": "Normalized snapshot",
+      "missing": "Input snapshot is unavailable.",
+      "noNormalized": "No normalized snapshot has been captured yet.",
+      "reason": "Reason",
+      "created": "Captured",
+      "hash": "Content hash",
+      "viewSnapshot": "View snapshot",
+      "dialogDescription": "Type: {type} · Reason: {reason}"
+    },
+    "findings": {
+      "title": "Survey findings",
+      "empty": "No survey findings recorded yet.",
+      "scopeUnderstood": "Scope understood",
+      "existingImplementation": "Existing implementation",
+      "missingPieces": "Missing pieces",
+      "contradictions": "Contradictions",
+      "ambiguities": "Ambiguities",
+      "assumptions": "Assumptions",
+      "risks": "Risks",
+      "recommendedChanges": "Recommended normalized changes",
+      "repoScanAttestation": "Repo scan attestation"
+    },
+    "report": {
+      "title": "Survey report",
+      "empty": "No survey report submitted yet."
+    },
+    "elaboration": {
+      "noElaboration": "No conflict elaboration round has been opened for this run.",
+      "title": "Conflict elaboration",
+      "answeredCounter": "{answered} / {total} answered",
+      "roundLabel": "Round {number}",
+      "pending": "Awaiting answers",
+      "answered": "Answered",
+      "unanswered": "Unanswered",
+      "customOption": "Custom answer",
+      "customPlaceholder": "Type your answer…",
+      "customAnswerRequired": "A custom answer is required for this question",
+      "answerAtLeastOne": "Answer at least one question before submitting",
+      "submit": "Submit answers",
+      "submitting": "Submitting…",
+      "answerFailed": "Failed to submit answers",
+      "readOnly": "Only project editors can answer this elaboration round."
+    },
+    "gates": {
+      "title": "Survey review gate",
+      "reviewedAt": "Reviewed at",
+      "reviewPrompt": "Review the normalized snapshot, findings, and survey report, then approve or request changes.",
+      "approveSurvey": "Approve survey",
+      "requestChanges": "Request changes",
+      "onlyReviewers": "Only human editors or admins can approve or request changes on the survey.",
+      "statusHint": "Gate actions are available when the run is in survey review. Current status: {status}.",
+      "approveDialogTitle": "Approve survey",
+      "approveDialogDescription": "Approving moves the run to planning and wakes the orchestrator to write the implementation proposal.",
+      "approveNoteLabel": "Review note (optional)",
+      "approveNotePlaceholder": "Optional note for the agent",
+      "approving": "Approving…",
+      "confirmApprove": "Approve survey",
+      "requestChangesDialogTitle": "Request changes",
+      "requestChangesDialogDescription": "The run returns to surveying, the revision count increases, and the orchestrator is woken to address the feedback.",
+      "requestChangesNoteLabel": "What needs to change?",
+      "requestChangesNotePlaceholder": "Describe the changes required in the survey or normalized document",
+      "submitting": "Submitting…",
+      "confirmRequestChanges": "Request changes",
+      "noteRequired": "A note is required when requesting changes"
+    },
+    "links": {
+      "title": "Traceability",
+      "viewProposal": "View proposal",
+      "viewTasks": "View tasks",
+      "viewDocument": "View document"
     }
   }
 }

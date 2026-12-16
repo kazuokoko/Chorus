@@ -13,6 +13,8 @@ import {
   Bot,
   User,
   Link as LinkIcon,
+  Workflow,
+  FileText,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -23,11 +25,13 @@ import { MarkdownContent } from "@/components/markdown-content";
 import { FormattedDateTime } from "@/components/formatted-date-time";
 import { getProposal, type DocumentDraft, type TaskDraft, getMaterializedEntities } from "@/services/proposal.service";
 import { getIdea } from "@/services/idea.service";
+import { getDocument } from "@/services/document.service";
 import { filterRowsByProjectAccess } from "@/services/project-access.service";
 import { requireProjectPageAccess, requireEntityInProject } from "../../access-guard";
 import { ProposalActions } from "./proposal-actions";
 import { ProposalEditor } from "./proposal-editor";
 import { SourceIdeasCard } from "./source-ideas-card";
+import { SourceDocumentsCard } from "./source-documents-card";
 import { ProposalValidationChecklist } from "./proposal-validation-checklist";
 import { DiscussionDrawer } from "./discussion-drawer";
 import { ReferencesSection } from "@/components/references-section";
@@ -111,6 +115,18 @@ export default async function ProposalDetailPage({ params }: PageProps) {
       )
     : [];
 
+  // Fetch source Documents for document-input proposals, filtered to projects
+  // the caller can still read (hidden projects are omitted like source ideas).
+  const sourceDocuments = proposal.inputType === "document" && proposal.inputUuids?.length
+    ? await filterRowsByProjectAccess(
+        auth,
+        (await Promise.all(
+          proposal.inputUuids.map((uuid: string) => getDocument(auth.companyUuid, uuid))
+        )).filter(Boolean) as NonNullable<Awaited<ReturnType<typeof getDocument>>>[],
+        (doc) => doc.project?.uuid,
+      )
+    : [];
+
   // Fetch materialized entities for revoke dialog (approved only)
   const materializedEntities = proposal.status === "approved"
     ? await getMaterializedEntities(auth.companyUuid, proposalUuid)
@@ -149,7 +165,29 @@ export default async function ProposalDetailPage({ params }: PageProps) {
               <Badge className={`text-[11px] font-semibold border-0 ${statusColors[proposal.status] || ""}`}>
                 {t(`status.${statusI18nKeys[proposal.status] || proposal.status}`)}
               </Badge>
-              {sourceIdeas.length > 0 ? (
+              {proposal.workflowType === "document_first" && (
+                <Badge className="border-0 bg-[#EDE7F6] text-[11px] font-medium text-[#6A4FB6] dark:bg-[#221833] dark:text-[#A99FF0]">
+                  <Workflow className="mr-1 h-3 w-3" />
+                  {t("proposals.workflowType.documentFirst")}
+                </Badge>
+              )}
+              {sourceDocuments.length > 0 ? (
+                <>
+                  <span className="text-xs text-muted-foreground">
+                    {t("proposals.basedOn")}
+                  </span>
+                  {sourceDocuments.map((doc) => (
+                    <Link
+                      key={doc.uuid}
+                      href={`/projects/${projectUuid}/documents/${doc.uuid}`}
+                      className="inline-flex items-center gap-1 rounded-md bg-primary/[0.08] px-2 py-0.5 text-[11px] font-medium text-primary hover:underline"
+                    >
+                      <FileText className="h-3 w-3" />
+                      {doc.title}
+                    </Link>
+                  ))}
+                </>
+              ) : sourceIdeas.length > 0 ? (
                 <>
                   <span className="text-xs text-muted-foreground">
                     {t("proposals.basedOn")}
@@ -269,6 +307,14 @@ export default async function ProposalDetailPage({ params }: PageProps) {
                 </span>
               </div>
               <div className="flex items-center justify-between">
+                <span className="text-xs text-muted-foreground">{t("proposals.workflowTypeLabel")}</span>
+                <span className="text-xs font-medium text-foreground">
+                  {proposal.workflowType === "document_first"
+                    ? t("proposals.workflowType.documentFirst")
+                    : t("proposals.workflowType.ideaFirst")}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
                 <span className="text-xs text-muted-foreground">{t("proposals.creatorType")}</span>
                 <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                   {proposal.createdByType === "agent" ? (
@@ -293,6 +339,17 @@ export default async function ProposalDetailPage({ params }: PageProps) {
               </div>
             </CardContent>
           </Card>
+
+          {/* Source Documents Card (document-first proposals) */}
+          <SourceDocumentsCard
+            documents={sourceDocuments.map((doc) => ({
+              uuid: doc!.uuid,
+              title: doc!.title,
+              type: doc!.type,
+            }))}
+            projectUuid={projectUuid}
+            workflowRunUuid={proposal.documentWorkflowRunUuid}
+          />
 
           {/* Source Ideas Card */}
           {sourceIdeas.length > 0 && (

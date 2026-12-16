@@ -40,7 +40,13 @@ export async function DashboardContent({ projectUuid, initialSelectedIdeaUuid }:
           )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-3">
-          <ProjectSettingsModal projectUuid={projectUuid} projectName={project.name} projectDescription={project.description ?? null} />
+          <ProjectSettingsModal
+            projectUuid={projectUuid}
+            projectName={project.name}
+            projectDescription={project.description ?? null}
+            documentFirstEnabled={project.documentFirstEnabled}
+            defaultWorkflowType={project.defaultWorkflowType}
+          />
         </div>
       </div>
       <div className="min-h-0 flex-1">

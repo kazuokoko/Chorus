@@ -24,6 +24,7 @@ import {
   ProjectNotFoundError,
 } from "@/services/project-access.service";
 import { resolveProjectAgentCwdTarget } from "@/services/project-agent-cwd.service";
+import { listConnectionsForAgent } from "@/services/daemon-connection.service";
 
 // A client shaped like the extended `prisma` (and like the transaction client
 // Prisma passes to a `$transaction` callback) — see research-eligibility.service.
@@ -311,6 +312,138 @@ export async function isRunAssignedToAgent(
 ): Promise<boolean> {
   const owner = await resolveRunOwnerAgentUuid(companyUuid, run);
   return owner !== null && owner === actorUuid;
+}
+
+/**
+ * Agent candidate for the document-first "Implement document" dialog.
+ *
+ * UI-only read model: exposes each selectable agent's effective permissions,
+ * the missing orchestrator permission bits, and whether it can edit the
+ * project. This lets the dialog explain why an agent is ineligible instead of
+ * only hiding it behind a server-side 403 after submission.
+ */
+export interface WorkflowOrchestratorCandidate {
+  uuid: string;
+  name: string;
+  roles: string[];
+  effectivePermissions: string[];
+  missingPermissions: string[];
+  hasProjectAccess: boolean;
+  eligible: boolean;
+}
+
+/**
+ * List agents that can be chosen as a document workflow orchestrator.
+ *
+ * Scoped to the caller's own agents when `ownerUuid` is supplied (mirrors the
+ * existing assignment modals). Every candidate is evaluated against the same
+ * capability + project-access contract `validateStartPolicy` enforces.
+ */
+export async function listWorkflowOrchestratorCandidates(params: {
+  companyUuid: string;
+  projectUuid: string;
+  ownerUuid?: string | null;
+}): Promise<WorkflowOrchestratorCandidate[]> {
+  const agents = await prisma.agent.findMany({
+    where: {
+      companyUuid: params.companyUuid,
+      ...(params.ownerUuid ? { ownerUuid: params.ownerUuid } : {}),
+    },
+    select: { uuid: true, name: true, roles: true, permissions: true },
+    orderBy: { name: "asc" },
+  });
+  return Promise.all(
+    agents.map(async (agent) => {
+      const effective = computeEffectivePermissions(agent.roles, agent.permissions);
+      const effectivePermissions = Array.from(effective).sort();
+      const missingPermissions = REQUIRED_ORCHESTRATOR_PERMISSIONS.filter(
+        (permission) => !effective.has(permission as never),
+      );
+      const hasProjectAccess = await canActorAccessProject(
+        params.companyUuid,
+        { type: "agent", uuid: agent.uuid },
+        params.projectUuid,
+        "editor",
+      );
+      return {
+        uuid: agent.uuid,
+        name: agent.name,
+        roles: agent.roles,
+        effectivePermissions,
+        missingPermissions,
+        hasProjectAccess,
+        eligible: missingPermissions.length === 0 && hasProjectAccess,
+      };
+    }),
+  );
+}
+
+/** Resolved assignee display + presence metadata for the workflow panel. */
+export interface DocumentWorkflowAssigneeView {
+  assigneeType: string;
+  assigneeUuid: string;
+  agentUuid: string | null;
+  agentName: string | null;
+  displayName: string;
+  host: string | null;
+  cwd: string | null;
+  online: boolean;
+}
+
+/**
+ * Resolve the run's assignee to a displayable agent/instance with live presence.
+ * `agent_instance` resolves to its owning agent (never presented as a bare UUID);
+ * presence is derived from the daemon connection registry's effective status.
+ */
+export async function resolveDocumentWorkflowAssigneeView(
+  companyUuid: string,
+  run: { assigneeType: string; assigneeUuid: string },
+): Promise<DocumentWorkflowAssigneeView> {
+  const agentUuid = await resolveRunOwnerAgentUuid(companyUuid, run);
+  let host: string | null = null;
+  let cwd: string | null = null;
+  let instanceUuid: string | null = null;
+  if (run.assigneeType === "agent_instance") {
+    const instance = await prisma.agentInstance.findFirst({
+      where: { uuid: run.assigneeUuid, companyUuid },
+      select: { uuid: true, host: true, cwd: true },
+    });
+    instanceUuid = instance?.uuid ?? null;
+    host = instance?.host ?? null;
+    cwd = instance?.cwd ?? null;
+  }
+  const agent = agentUuid
+    ? await prisma.agent.findFirst({
+        where: { uuid: agentUuid, companyUuid },
+        select: { name: true },
+      })
+    : null;
+  const connections = agentUuid
+    ? await listConnectionsForAgent(companyUuid, agentUuid)
+    : [];
+  const onlineConnections = connections.filter((c) => c.effectiveStatus === "online");
+  const online =
+    run.assigneeType === "agent_instance"
+      ? onlineConnections.some(
+          (c) =>
+            (instanceUuid !== null && c.agentInstanceUuid === instanceUuid) ||
+            (!instanceUuid && host !== null && c.host === host && c.cwd === cwd),
+        )
+      : onlineConnections.length > 0;
+  const agentName = agent?.name ?? null;
+  return {
+    assigneeType: run.assigneeType,
+    assigneeUuid: run.assigneeUuid,
+    agentUuid,
+    agentName,
+    displayName:
+      run.assigneeType === "agent_instance"
+        ? `${agentName ?? "Agent"}${host ? ` · ${host}` : ""}${cwd ? ` · ${cwd}` : ""}`
+        : agentName ?? "Agent",
+    host,
+    cwd,
+    online,
+  };
 }
 
 /**

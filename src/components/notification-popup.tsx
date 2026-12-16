@@ -15,6 +15,7 @@ import {
   Flag,
   Lightbulb,
   Search,
+  Workflow,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { staggerItem } from "@/lib/animation";
@@ -67,6 +68,9 @@ function hashProjectColor(projectUuid: string) {
 // ===== Utility: type icon with semantic color =====
 
 function getTypeIcon(action: string) {
+  if (action.startsWith("document_workflow_")) {
+    return { Icon: Workflow, color: "text-primary" };
+  }
   switch (action) {
     case "idea_creation_requested":
       return { Icon: Lightbulb, color: "text-primary" };
@@ -139,6 +143,8 @@ function getEntityPath(notification: Notification): string {
       return `${base}/proposals/${entityUuid}`;
     case "document":
       return `${base}/documents/${entityUuid}`;
+    case "document_workflow_run":
+      return `${base}/workflow-runs/${entityUuid}`;
     default:
       return base;
   }

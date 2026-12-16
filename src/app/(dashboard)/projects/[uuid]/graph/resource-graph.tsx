@@ -565,6 +565,7 @@ export function ResourceGraph({ projectUuid, currentUserUuid }: ResourceGraphPro
         // node-status.ts module. The SSE reconcile re-fetch carries the new
         // status onto surviving nodes automatically (Tech Design D4).
         status: n.status,
+        workflowType: n.workflowType,
         childCount,
         expanded,
         hasAffordance: shouldShowExpandAffordance(n.type, childCount),
@@ -885,14 +886,15 @@ export function ResourceGraph({ projectUuid, currentUserUuid }: ResourceGraphPro
           // idea-tracker's Proposal tab keyed by its source Idea. The
           // aggregation already filters sourceIdeaUuids to project-local
           // ideas, so the first entry is the right project-local source.
-          const ideaUuid = (
-            graph?.nodes.find((n) => n.uuid === id)?.sourceIdeaUuids ?? []
-          )[0];
+          const proposalNode = graph?.nodes.find((n) => n.uuid === id);
+          const ideaUuid = (proposalNode?.sourceIdeaUuids ?? [])[0];
           if (!ideaUuid) {
-            clientLogger.warn(
-              "[resource-graph] proposal node has no project-local source idea; cannot open panel",
-              { proposalUuid: id },
-            );
+            // Document-input proposals have no source Idea — open their
+            // dedicated proposal detail page (workflow type + Document → run →
+            // Proposal traceability live there).
+            if (typeof window !== "undefined") {
+              window.location.assign(`/projects/${projectUuid}/proposals/${id}`);
+            }
             return;
           }
           openPanel(ideaUuid, "proposal");
@@ -913,7 +915,7 @@ export function ResourceGraph({ projectUuid, currentUserUuid }: ResourceGraphPro
         }
       }
     },
-    [graph, openPanel, openTask, toggleHubExpand],
+    [graph, openPanel, openTask, projectUuid, toggleHubExpand],
   );
 
   // Which node keeps a selection ring while a panel is open.

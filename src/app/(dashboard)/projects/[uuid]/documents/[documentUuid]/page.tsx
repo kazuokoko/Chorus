@@ -5,22 +5,18 @@ import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { ClipboardList, FileEdit, Palette, BookOpen, FileText, ChevronRight, type LucideIcon } from "lucide-react";
+import { FileText, ChevronRight } from "lucide-react";
 import { FormattedDateTime } from "@/components/formatted-date-time";
-import { getDocument } from "@/services/document.service";
+import { getDocument, listDocumentVersions } from "@/services/document.service";
+import { getCurrentDocumentWorkflowRun, isActiveRunStatus } from "@/services/document-workflow.service";
 import { requireProjectPageAccess, requireEntityInProject } from "../../access-guard";
 import { DocumentActions } from "./document-actions";
 import { DocumentContent } from "./document-content";
 import { DocumentComments } from "./document-comments";
-
-const docTypeConfig: Record<string, { labelKey: string; color: string; icon: LucideIcon }> = {
-  prd: { labelKey: "documents.typePrd", color: "bg-[#E3F2FD] dark:bg-[#13253a] text-[#1976D2] dark:text-[#5AA9F0]", icon: ClipboardList },
-  spec: { labelKey: "documents.typeSpec", color: "bg-[#E8F5E9] dark:bg-[#14281a] text-[#5A9E6F] dark:text-[#6FD19A]", icon: FileEdit },
-  design: { labelKey: "documents.typeDesign", color: "bg-[#F3E5F5] dark:bg-[#281630] text-[#7B1FA2] dark:text-[#C98FE0]", icon: Palette },
-  note: { labelKey: "documents.typeNote", color: "bg-[#FFF3E0] dark:bg-[#3a2a12] text-[#E65100] dark:text-[#F0A050]", icon: BookOpen },
-  report: { labelKey: "documents.typeReport", color: "bg-[#FFF8E1] dark:bg-[#33270f] text-[#9A6B00] dark:text-[#E0A050]", icon: FileText },
-  other: { labelKey: "documents.typeOther", color: "bg-[#F5F5F5] dark:bg-[#1e1e20] text-muted-foreground", icon: FileText },
-};
+import { loadDocumentWorkflowPanelData } from "../document-workflow-view";
+import { DocumentWorkflowPanel } from "@/components/documents/document-workflow-panel";
+import { ImplementDocumentDialog } from "./implement-document-dialog";
+import { docTypeConfig } from "../doc-type-config";
 
 interface PageProps {
   params: Promise<{ uuid: string; documentUuid: string }>;
@@ -31,7 +27,7 @@ export default async function DocumentDetailPage({ params }: PageProps) {
   const t = await getTranslations();
 
   // Access gate: unauthenticated → /login, no project access → 404
-  const { auth, accessLevel } = await requireProjectPageAccess(projectUuid);
+  const { auth, accessLevel, project } = await requireProjectPageAccess(projectUuid);
   const canEdit = accessLevel !== "viewer";
   // The document must belong to this project and be visible to the caller
   await requireEntityInProject(auth, "document", documentUuid, projectUuid);
@@ -49,6 +45,18 @@ export default async function DocumentDetailPage({ params }: PageProps) {
     );
   }
 
+  // Load the active/latest workflow run only on the detail page (snapshot
+  // content is never fetched for the documents list).
+  const currentRun = await getCurrentDocumentWorkflowRun({
+    companyUuid: auth.companyUuid,
+    projectUuid,
+    documentUuid,
+  });
+  const workflowPanel = currentRun
+    ? await loadDocumentWorkflowPanelData({ companyUuid: auth.companyUuid, run: currentRun })
+    : null;
+  const hasActiveRun = !!currentRun && isActiveRunStatus(currentRun.status);
+  const documentVersions = await listDocumentVersions(auth.companyUuid, documentUuid);
   return (
     <div className="flex h-full flex-col p-4 md:p-8">
       {/* Breadcrumb */}
@@ -86,6 +94,18 @@ export default async function DocumentDetailPage({ params }: PageProps) {
           projectUuid={projectUuid}
           documentTitle={document.title}
           canDelete={canEdit && (auth.type === "user" || auth.type === "super_admin")}
+          canImplement={canEdit && project.documentFirstEnabled}
+          hasActiveRun={hasActiveRun}
+          implementControl={
+            canEdit && project.documentFirstEnabled ? (
+              <ImplementDocumentDialog
+                projectUuid={projectUuid}
+                documentUuid={documentUuid}
+                documentTitle={document.title}
+                hasActiveRun={hasActiveRun}
+              />
+            ) : null
+          }
           exportDoc={{
             title: document.title,
             content: document.content ?? "",
@@ -98,6 +118,19 @@ export default async function DocumentDetailPage({ params }: PageProps) {
           }}
         />
       </div>
+
+      {/* Document-first workflow panel (active/latest run) */}
+      {workflowPanel && (
+        <div className="mb-6">
+          <DocumentWorkflowPanel
+            projectUuid={projectUuid}
+            run={workflowPanel.run}
+            elaboration={workflowPanel.elaboration}
+            assignee={workflowPanel.assignee}
+            canEdit={canEdit}
+          />
+        </div>
+      )}
 
       {/* Content */}
       <div className="flex flex-1 flex-col gap-6 overflow-hidden lg:flex-row">
@@ -164,6 +197,62 @@ export default async function DocumentDetailPage({ params }: PageProps) {
             </dl>
           </Card>
 
+          {/* Source metadata for imported documents (immutable) */}
+          {document.sourceType && document.sourceType !== "internal" && (
+            <Card className="border-border p-4">
+              <h3 className="mb-3 text-sm font-medium text-muted-foreground">
+                {t("documents.sourceMetadata")}
+              </h3>
+              <dl className="space-y-1.5 text-xs">
+                <div className="flex justify-between gap-2">
+                  <dt className="text-muted-foreground">{t("documents.sourceType")}</dt>
+                  <dd className="font-medium text-foreground">
+                    {document.sourceType === "external_upload"
+                      ? t("documents.importDialog.sourceUpload")
+                      : t("documents.importDialog.sourcePaste")}
+                  </dd>
+                </div>
+                {(() => {
+                  const meta = (document.sourceMetadata || {}) as Record<string, unknown>;
+                  return (
+                    <>
+                      {typeof meta.name === "string" && meta.name && (
+                        <div className="flex justify-between gap-2">
+                          <dt className="text-muted-foreground">{t("documents.importDialog.sourceNameLabel")}</dt>
+                          <dd className="break-all text-right font-medium text-foreground">{meta.name}</dd>
+                        </div>
+                      )}
+                      {typeof meta.url === "string" && meta.url && (
+                        <div className="flex justify-between gap-2">
+                          <dt className="text-muted-foreground">{t("documents.importDialog.sourceUrlLabel")}</dt>
+                          <dd className="break-all text-right font-medium text-foreground">{meta.url}</dd>
+                        </div>
+                      )}
+                      {typeof meta.originalFileName === "string" && meta.originalFileName && (
+                        <div className="flex justify-between gap-2">
+                          <dt className="text-muted-foreground">{t("documents.importDialog.fileNameLabel")}</dt>
+                          <dd className="break-all text-right font-medium text-foreground">{meta.originalFileName}</dd>
+                        </div>
+                      )}
+                      {typeof meta.importNote === "string" && meta.importNote && (
+                        <div className="flex justify-between gap-2">
+                          <dt className="text-muted-foreground">{t("documents.importDialog.importNoteLabel")}</dt>
+                          <dd className="break-all text-right font-medium text-foreground">{meta.importNote}</dd>
+                        </div>
+                      )}
+                      {typeof meta.contentHash === "string" && meta.contentHash && (
+                        <div className="pt-1">
+                          <dt className="text-muted-foreground">SHA-256</dt>
+                          <dd className="mt-0.5 break-all font-mono text-[10px] text-foreground">{meta.contentHash}</dd>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </dl>
+            </Card>
+          )}
+
           {/* Version History */}
           <Card className="border-border p-4">
             <h3 className="mb-3 text-sm font-medium text-muted-foreground">{t("documents.versionHistory")}</h3>
@@ -176,6 +265,18 @@ export default async function DocumentDetailPage({ params }: PageProps) {
                 <p className="text-xs text-[#9A9A9A]">
                   {document.version - 1} {t("documents.previousVersions")}
                 </p>
+              )}
+              {documentVersions.length > 0 && (
+                <div className="space-y-1 border-t border-secondary pt-2">
+                  {documentVersions.slice(0, 5).map((version) => (
+                    <div key={version.uuid} className="flex justify-between gap-2 text-[11px]">
+                      <span className="font-medium text-foreground">v{version.version}</span>
+                      <span className="truncate text-muted-foreground" title={version.snapshotReason}>
+                        {version.snapshotReason}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           </Card>
