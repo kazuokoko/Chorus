@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // ===== Prisma mock =====
+const calls = vi.hoisted(() => [] as string[]);
+const runState = vi.hoisted(() => ({ active: false }));
+
 const mockTx = vi.hoisted(() => ({
   document: { findFirst: vi.fn() },
   $queryRaw: vi.fn(),
@@ -52,32 +55,61 @@ const startParams = {
   createdByUuid,
 };
 
+let txChain: Promise<unknown>;
+
 beforeEach(() => {
   vi.clearAllMocks();
-  mockPrisma.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(mockTx));
-  mockTx.document.findFirst.mockResolvedValue(makeDocument());
-  mockTx.$queryRaw.mockResolvedValue([{ uuid: documentUuid }]);
-  mockTx.documentWorkflowRun.findFirst.mockResolvedValue(null); // no active run
-  mockTx.documentVersion.create.mockResolvedValue({
-    uuid: "ver-0000-0000-0000-000000000001",
-    version: 3,
-    contentHash: "deadbeef".repeat(8),
+  calls.length = 0;
+  runState.active = false;
+  txChain = Promise.resolve();
+
+  // Serialize mock transactions like a row lock would: the next callback starts
+  // only after the previous transaction finishes.
+  mockPrisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) => {
+    const run = txChain.then(() => fn(mockTx));
+    txChain = run.catch(() => undefined);
+    return run;
   });
-  mockTx.documentWorkflowRun.create.mockResolvedValue({
-    uuid: "run-0000-0000-0000-000000000001",
-    companyUuid,
-    projectUuid,
-    documentUuid,
-    workflowType: "document_first",
-    status: "surveying",
-    surveyScope: "document_only",
-    assigneeType: "agent",
-    assigneeUuid: createdByUuid,
-    inputDocumentVersion: 3,
-    inputDocumentVersionUuid: "ver-0000-0000-0000-000000000001",
-    inputContentHash: "deadbeef".repeat(8),
-    createdAt: new Date("2026-12-16T00:00:00Z"),
-    updatedAt: new Date("2026-12-16T00:00:00Z"),
+
+  mockTx.$queryRaw.mockImplementation(async () => {
+    calls.push("lock");
+    return [{ uuid: documentUuid }];
+  });
+  mockTx.document.findFirst.mockImplementation(async () => {
+    calls.push("readDocument");
+    return makeDocument();
+  });
+  mockTx.documentWorkflowRun.findFirst.mockImplementation(async () => {
+    calls.push("checkActiveRun");
+    return runState.active ? { uuid: "run-existing" } : null;
+  });
+  mockTx.documentVersion.create.mockImplementation(async () => {
+    calls.push("snapshot");
+    return {
+      uuid: "ver-0000-0000-0000-000000000001",
+      version: 3,
+      contentHash: "deadbeef".repeat(8),
+    };
+  });
+  mockTx.documentWorkflowRun.create.mockImplementation(async () => {
+    calls.push("createRun");
+    runState.active = true;
+    return {
+      uuid: "run-0000-0000-0000-000000000001",
+      companyUuid,
+      projectUuid,
+      documentUuid,
+      workflowType: "document_first",
+      status: "surveying",
+      surveyScope: "document_only",
+      assigneeType: "agent",
+      assigneeUuid: createdByUuid,
+      inputDocumentVersion: 3,
+      inputDocumentVersionUuid: "ver-0000-0000-0000-000000000001",
+      inputContentHash: "deadbeef".repeat(8),
+      createdAt: new Date("2026-12-16T00:00:00Z"),
+      updatedAt: new Date("2026-12-16T00:00:00Z"),
+    };
   });
 });
 
@@ -99,18 +131,27 @@ describe("document-workflow.service status helpers", () => {
 });
 
 describe("hasActiveRun", () => {
-  it("returns true when a non-terminal run exists and only checks active statuses", async () => {
+  it("returns true when a non-terminal run exists and scopes the query by companyUuid", async () => {
     mockTx.documentWorkflowRun.findFirst.mockResolvedValue({ uuid: "run-active" });
-    await expect(hasActiveRun(mockTx as never, projectUuid, documentUuid)).resolves.toBe(true);
+    await expect(
+      hasActiveRun(mockTx as never, companyUuid, projectUuid, documentUuid),
+    ).resolves.toBe(true);
     expect(mockTx.documentWorkflowRun.findFirst).toHaveBeenCalledWith({
-      where: { projectUuid, documentUuid, status: { in: [...ACTIVE_RUN_STATUSES] } },
+      where: {
+        companyUuid,
+        projectUuid,
+        documentUuid,
+        status: { in: [...ACTIVE_RUN_STATUSES] },
+      },
       select: { uuid: true },
     });
   });
 
   it("returns false when no active run exists", async () => {
     mockTx.documentWorkflowRun.findFirst.mockResolvedValue(null);
-    await expect(hasActiveRun(mockTx as never, projectUuid, documentUuid)).resolves.toBe(false);
+    await expect(
+      hasActiveRun(mockTx as never, companyUuid, projectUuid, documentUuid),
+    ).resolves.toBe(false);
   });
 });
 
@@ -139,13 +180,30 @@ describe("snapshotDocument", () => {
 });
 
 describe("startDocumentWorkflowRun", () => {
-  it("locks the document, snapshots survey_input, and creates a run referencing it", async () => {
+  it("locks the Document row BEFORE reading it, snapshotting it, and inserting a run", async () => {
     const run = await startDocumentWorkflowRun(startParams);
 
-    expect(mockTx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([
+      "lock",
+      "readDocument",
+      "checkActiveRun",
+      "snapshot",
+      "createRun",
+    ]);
     // The tagged-template lock call serializes concurrent starts for the doc.
+    expect(mockTx.$queryRaw).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(mockTx.$queryRaw.mock.calls[0])).toContain("FOR UPDATE");
     expect(JSON.stringify(mockTx.$queryRaw.mock.calls[0])).toContain(documentUuid);
+    expect(mockTx.$queryRaw.mock.calls[0]).toContain(companyUuid);
+    // Reads and active-run check are tenant-scoped.
+    expect(mockTx.document.findFirst).toHaveBeenCalledWith({
+      where: { uuid: documentUuid, companyUuid },
+    });
+    expect(mockTx.documentWorkflowRun.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ companyUuid, projectUuid, documentUuid }),
+      }),
+    );
     expect(mockTx.documentVersion.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ snapshotReason: "survey_input" }),
@@ -164,18 +222,44 @@ describe("startDocumentWorkflowRun", () => {
     expect(run.uuid).toBe("run-0000-0000-0000-000000000001");
   });
 
-  it("rejects when the document is not found", async () => {
-    mockTx.document.findFirst.mockResolvedValue(null);
+  it("rejects when the document is not found (post-lock read returns null)", async () => {
+    mockTx.document.findFirst.mockImplementation(async () => {
+      calls.push("readDocument");
+      return null;
+    });
     await expect(startDocumentWorkflowRun(startParams)).rejects.toThrow("Document not found");
     expect(mockTx.documentWorkflowRun.create).not.toHaveBeenCalled();
+    // Lock still acquired before existence read.
+    expect(calls).toEqual(["lock", "readDocument"]);
   });
 
   it("rejects when an active (non-terminal) run already exists", async () => {
-    mockTx.documentWorkflowRun.findFirst.mockResolvedValue({ uuid: "run-existing" });
+    runState.active = true;
     await expect(startDocumentWorkflowRun(startParams)).rejects.toThrow(
       /active document workflow run already exists/i,
     );
     expect(mockTx.documentWorkflowRun.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects all but one of two concurrent start attempts for the same document", async () => {
+    const results = await Promise.allSettled([
+      startDocumentWorkflowRun(startParams),
+      startDocumentWorkflowRun(startParams),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const rejected = results.filter((r) => r.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+      message: expect.stringMatching(/active document workflow run already exists/i),
+    });
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
+    // Serialized by the Document lock: the second transaction locks before its
+    // own read/check and never inserts a second run.
+    expect(calls.filter((c) => c === "lock")).toHaveLength(2);
+    expect(calls.filter((c) => c === "createRun")).toHaveLength(1);
+    expect(calls.indexOf("lock")).toBeLessThan(calls.indexOf("readDocument"));
   });
 
   it("passes through cwd pin metadata and repoScanConfig", async () => {

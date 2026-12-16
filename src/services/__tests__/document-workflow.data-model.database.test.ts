@@ -65,9 +65,13 @@ describe("document-first workflow data model against isolated in-memory PostgreS
     );
 
     directory = await mkdtemp(join(tmpdir(), "chorus-dwf-test-"));
-    server = new PGLiteSocketServer({ db: database, path: join(directory, ".s.PGSQL.5432") });
+    server = new PGLiteSocketServer({
+      db: database,
+      path: join(directory, ".s.PGSQL.5432"),
+      maxConnections: 4,
+    });
     await server.start();
-    pool = new pg.Pool({ host: directory, port: 5432, database: "postgres", user: "postgres", max: 1 });
+    pool = new pg.Pool({ host: directory, port: 5432, database: "postgres", user: "postgres", max: 4 });
     db = new PrismaClient({ adapter: new PrismaPg(pool) });
     state.db = db;
     documentWorkflow = await import("../document-workflow.service");
@@ -138,7 +142,7 @@ describe("document-first workflow data model against isolated in-memory PostgreS
 
   // ===== Active-run uniqueness: service guard + partial unique index =====
 
-  it("starts a run with a survey_input snapshot, rejects a second active run via the service guard, and the partial unique index backstops raw concurrent inserts", async () => {
+  it("starts a run with a survey_input snapshot and rejects a second active run via the service guard", async () => {
     const doc = await createDocument("Guard Doc");
     const first = await documentWorkflow.startDocumentWorkflowRun(startParams(doc.uuid));
 
@@ -164,17 +168,66 @@ describe("document-first workflow data model against isolated in-memory PostgreS
     await expect(
       documentWorkflow.startDocumentWorkflowRun(startParams(doc.uuid)),
     ).rejects.toThrow(/active document workflow run already exists/i);
+  });
 
-    // Layer 2 — partial unique index rejects a raw second non-terminal insert
-    // that bypasses the service guard (the concurrent-race backstop).
-    await expect(
-      database.exec(`
+  it("rejects a concurrent startDocumentWorkflowRun so exactly one non-terminal run is created", async () => {
+    const doc = await createDocument("Concurrent Guard Doc");
+    const results = await Promise.allSettled([
+      documentWorkflow.startDocumentWorkflowRun(startParams(doc.uuid)),
+      documentWorkflow.startDocumentWorkflowRun(startParams(doc.uuid)),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const rejected = results.filter((r) => r.status === "rejected");
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+      message: expect.stringMatching(/active document workflow run already exists/i),
+    });
+
+    const activeRuns = await db.documentWorkflowRun.findMany({
+      where: {
+        companyUuid,
+        projectUuid,
+        documentUuid: doc.uuid,
+        status: { in: [...documentWorkflow.ACTIVE_RUN_STATUSES] },
+      },
+    });
+    expect(activeRuns).toHaveLength(1);
+    const snapshots = await db.documentVersion.findMany({
+      where: { documentUuid: doc.uuid, snapshotReason: "survey_input" },
+    });
+    expect(snapshots).toHaveLength(1);
+  });
+
+  it("partial unique index document_workflow_run_one_active rejects a duplicate for every non-terminal status", async () => {
+    for (const status of documentWorkflow.ACTIVE_RUN_STATUSES) {
+      const doc = await createDocument(`Index ${status} Doc`);
+      const insert = (uuid: string) => database.exec(`
         INSERT INTO "DocumentWorkflowRun"
-          ("uuid", "companyUuid", "projectUuid", "documentUuid", "surveyScope", "assigneeType", "assigneeUuid", "inputDocumentVersion", "inputDocumentVersionUuid", "inputContentHash", "createdByType", "createdByUuid", "updatedAt")
+          ("uuid", "companyUuid", "projectUuid", "documentUuid", "status", "surveyScope", "assigneeType", "assigneeUuid", "inputDocumentVersion", "inputDocumentVersionUuid", "inputContentHash", "createdByType", "createdByUuid", "updatedAt")
         VALUES
-          ('run-race', '${companyUuid}', '${projectUuid}', '${doc.uuid}', 'document_only', 'agent', 'agent-legacy', 1, 'snap-race', 'hash', 'agent', 'agent-legacy', now())
-      `),
-    ).rejects.toThrow(/document_workflow_run_one_active/);
+          ('${uuid}', '${companyUuid}', '${projectUuid}', '${doc.uuid}', '${status}', 'document_only', 'agent', 'agent-legacy', 1, 'snap-${status}', 'hash', 'agent', 'agent-legacy', now())
+      `);
+      await insert(`run-${status}-1`);
+      await expect(insert(`run-${status}-2`)).rejects.toThrow(/document_workflow_run_one_active/);
+    }
+  });
+
+  it("partial unique index allows duplicate terminal (done/cancelled) runs for the same document", async () => {
+    const doc = await createDocument("Terminal Index Doc");
+    const insert = (uuid: string, status: string) => database.exec(`
+      INSERT INTO "DocumentWorkflowRun"
+        ("uuid", "companyUuid", "projectUuid", "documentUuid", "status", "surveyScope", "assigneeType", "assigneeUuid", "inputDocumentVersion", "inputDocumentVersionUuid", "inputContentHash", "createdByType", "createdByUuid", "updatedAt")
+      VALUES
+        ('${uuid}', '${companyUuid}', '${projectUuid}', '${doc.uuid}', '${status}', 'document_only', 'agent', 'agent-legacy', 1, 'snap-${uuid}', 'hash', 'agent', 'agent-legacy', now())
+    `);
+    await insert("run-done-1", "done");
+    await insert("run-done-2", "done");
+    await insert("run-cancelled-1", "cancelled");
+    await insert("run-cancelled-2", "cancelled");
+    const rows = await db.documentWorkflowRun.count({ where: { documentUuid: doc.uuid } });
+    expect(rows).toBe(4);
   });
 
   it("does not block a new run after the previous run is done or cancelled", async () => {

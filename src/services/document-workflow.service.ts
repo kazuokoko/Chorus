@@ -99,8 +99,12 @@ export async function snapshotDocument(
 
 /**
  * Lock the Document row so concurrent start attempts for the same document are
- * serialized. No rows are locked when the document does not exist — callers
- * verify existence first.
+ * serialized. Must be called BEFORE reading the document inside the
+ * transaction: under PostgreSQL READ COMMITTED the post-lock read then sees the
+ * latest committed version (or no row if a concurrent delete won the lock), and
+ * no concurrent delete/update can slip between the existence read and the lock.
+ * No rows are locked when the document does not exist — callers verify
+ * existence with the post-lock read and reject with "Document not found".
  */
 export async function lockDocumentForUpdate(
   tx: DocumentWorkflowDb,
@@ -110,14 +114,20 @@ export async function lockDocumentForUpdate(
   await tx.$queryRaw`SELECT "uuid" FROM "Document" WHERE "uuid" = ${documentUuid} AND "companyUuid" = ${companyUuid} FOR UPDATE`;
 }
 
-/** True when a non-terminal run already exists for (project, document). */
+/**
+ * True when a non-terminal run already exists for (company, project, document).
+ * Always scoped by `companyUuid` for multi-tenancy and to use the leading
+ * column of the `(companyUuid, documentUuid, status)` index.
+ */
 export async function hasActiveRun(
   tx: DocumentWorkflowDb,
+  companyUuid: string,
   projectUuid: string,
   documentUuid: string,
 ): Promise<boolean> {
   const active = await tx.documentWorkflowRun.findFirst({
     where: {
+      companyUuid,
       projectUuid,
       documentUuid,
       status: { in: [...ACTIVE_RUN_STATUSES] },
@@ -170,6 +180,10 @@ export async function startDocumentWorkflowRun(
   params: StartDocumentWorkflowRunParams,
 ): Promise<DocumentWorkflowRunResult> {
   return prisma.$transaction(async (tx) => {
+    // Serialize concurrent starts for the same document BEFORE reading it, so
+    // the existence/content read and the active-run check happen under the lock.
+    await lockDocumentForUpdate(tx, params.companyUuid, params.documentUuid);
+
     const document = await tx.document.findFirst({
       where: { uuid: params.documentUuid, companyUuid: params.companyUuid },
     });
@@ -177,10 +191,14 @@ export async function startDocumentWorkflowRun(
       throw new Error("Document not found");
     }
 
-    // Serialize concurrent starts for the same document.
-    await lockDocumentForUpdate(tx, params.companyUuid, params.documentUuid);
-
-    if (await hasActiveRun(tx, document.projectUuid, params.documentUuid)) {
+    if (
+      await hasActiveRun(
+        tx,
+        params.companyUuid,
+        document.projectUuid,
+        params.documentUuid,
+      )
+    ) {
       throw new Error(
         "An active document workflow run already exists for this document",
       );

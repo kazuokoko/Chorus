@@ -31,7 +31,7 @@ model Company {
   agents                     Agent[]
   agentTeams                 AgentTeam[]
   projectAgentTeams          ProjectAgentTeam[]
-  projectAssignedAgentTeams ProjectAssignedAgentTeam[]
+  projectAssignedAgentTeams  ProjectAssignedAgentTeam[]
   apiKeys                    ApiKey[]
   projects                   Project[]
   ideas                      Idea[]
@@ -150,17 +150,17 @@ model Agent {
 }
 
 model AgentTeam {
-  uuid        String            @id @default(uuid())
-  companyUuid String
-  company     Company           @relation(fields: [companyUuid], references: [uuid], onDelete: Cascade)
-  ownerUuid   String
-  owner       User              @relation(fields: [ownerUuid], references: [uuid], onDelete: Cascade)
-  name        String
-  description String            @default("")
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
-  members     AgentTeamMember[]
-  projectTeams ProjectAgentTeam[]
+  uuid               String                     @id @default(uuid())
+  companyUuid        String
+  company            Company                    @relation(fields: [companyUuid], references: [uuid], onDelete: Cascade)
+  ownerUuid          String
+  owner              User                       @relation(fields: [ownerUuid], references: [uuid], onDelete: Cascade)
+  name               String
+  description        String                     @default("")
+  createdAt          DateTime                   @default(now())
+  updatedAt          DateTime                   @updatedAt
+  members            AgentTeamMember[]
+  projectTeams       ProjectAgentTeam[]
   projectAssignments ProjectAssignedAgentTeam[]
 
   @@index([companyUuid, ownerUuid])
@@ -168,22 +168,22 @@ model AgentTeam {
 }
 
 model ProjectAgentTeam {
-  uuid              String   @id @default(uuid())
+  uuid              String     @id @default(uuid())
   companyUuid       String
-  company           Company  @relation(fields: [companyUuid], references: [uuid], onDelete: Cascade)
+  company           Company    @relation(fields: [companyUuid], references: [uuid], onDelete: Cascade)
   projectUuid       String
-  project           Project  @relation(fields: [projectUuid], references: [uuid], onDelete: Cascade)
+  project           Project    @relation(fields: [projectUuid], references: [uuid], onDelete: Cascade)
   ownerUuid         String
-  owner             User     @relation(fields: [ownerUuid], references: [uuid], onDelete: Cascade)
+  owner             User       @relation(fields: [ownerUuid], references: [uuid], onDelete: Cascade)
   templateUuid      String?
   template          AgentTeam? @relation(fields: [templateUuid], references: [uuid], onDelete: SetNull)
   templateName      String
-  overrides         Json     @default("{}")
-  snapshot          Json     @default("{}")
-  revision          Int      @default(1)
-  lastLeadAgentUuid  String?
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  overrides         Json       @default("{}")
+  snapshot          Json       @default("{}")
+  revision          Int        @default(1)
+  lastLeadAgentUuid String?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
 
   @@unique([projectUuid, ownerUuid])
   @@index([companyUuid, ownerUuid])
@@ -279,49 +279,49 @@ model ApiKey {
 
 // Project Group (single-level grouping of projects)
 model ProjectGroup {
-  id          Int      @id @default(autoincrement())
-  uuid        String   @unique @default(uuid())
-  companyUuid String
-  name        String
-  description String?  @default("")
-  visibility  String   @default("public")
+  id            Int                  @id @default(autoincrement())
+  uuid          String               @unique @default(uuid())
+  companyUuid   String
+  name          String
+  description   String?              @default("")
+  visibility    String               @default("public")
   createdByUuid String?
-  accessVersion Int    @default(0)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  members     ProjectGroupMember[]
-  projects    Project[]
+  accessVersion Int                  @default(0)
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  members       ProjectGroupMember[]
+  projects      Project[]
 
   @@index([companyUuid])
 }
 
 // Project
 model Project {
-  id          Int      @id @default(autoincrement())
-  uuid        String   @unique @default(uuid())
-  companyUuid String
-  company     Company  @relation(fields: [companyUuid], references: [uuid])
-  name        String
-  description String?
-  groupUuid   String? // nullable FK → ProjectGroup.uuid
-  group       ProjectGroup? @relation(fields: [groupUuid], references: [uuid], onDelete: Restrict)
+  id            Int           @id @default(autoincrement())
+  uuid          String        @unique @default(uuid())
+  companyUuid   String
+  company       Company       @relation(fields: [companyUuid], references: [uuid])
+  name          String
+  description   String?
+  groupUuid     String? // nullable FK → ProjectGroup.uuid
+  group         ProjectGroup? @relation(fields: [groupUuid], references: [uuid], onDelete: Restrict)
   // Access control: "public" (every company member) | "private" (ProjectMember rows only)
-  visibility    String   @default("public")
+  visibility    String        @default("public")
   // Creator User UUID (agent-created → agent's owner). Legacy rows backfilled to the company's first user.
   createdByUuid String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
 
-  ideas               Idea[]
-  documents           Document[]
-  tasks               Task[]
-  proposals           Proposal[]
-  activities          Activity[]
-  agentCwdPreferences ProjectAgentCwdPreference[]
-  agentTeams          ProjectAgentTeam[]
-  assignedAgentTeams  ProjectAssignedAgentTeam[]
-  members             ProjectMember[]
-  documentVersions    DocumentVersion[]
+  ideas                Idea[]
+  documents            Document[]
+  tasks                Task[]
+  proposals            Proposal[]
+  activities           Activity[]
+  agentCwdPreferences  ProjectAgentCwdPreference[]
+  agentTeams           ProjectAgentTeam[]
+  assignedAgentTeams   ProjectAssignedAgentTeam[]
+  members              ProjectMember[]
+  documentVersions     DocumentVersion[]
   documentWorkflowRuns DocumentWorkflowRun[]
 
   // Document-first workflow defaults (tech design §D2): `defaultWorkflowType` is a
@@ -353,16 +353,16 @@ model ProjectMember {
 
 // Explicit group grants are referenced live by child projects.
 model ProjectGroupMember {
-  id          Int      @id @default(autoincrement())
-  uuid        String   @unique @default(uuid())
+  id          Int          @id @default(autoincrement())
+  uuid        String       @unique @default(uuid())
   companyUuid String
   groupUuid   String
   group       ProjectGroup @relation(fields: [groupUuid], references: [uuid], onDelete: Cascade)
   userUuid    String
   role        String
   addedByUuid String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
 
   @@unique([groupUuid, userUuid])
   @@index([companyUuid, userUuid])
@@ -410,24 +410,24 @@ model Idea {
 
 // Document (PRD, tech design, etc. — Proposal output)
 model Document {
-  id            Int      @id @default(autoincrement())
-  uuid          String   @unique @default(uuid())
-  companyUuid   String
-  company       Company  @relation(fields: [companyUuid], references: [uuid])
-  projectUuid   String
-  project       Project  @relation(fields: [projectUuid], references: [uuid], onDelete: Cascade)
-  type          String // prd | tech_design | adr | ...
-  title         String
-  content       String? // Markdown content
-  version       Int      @default(1)
-  proposalUuid  String? // Source Proposal UUID (traceable)
-  createdByUuid String // User or Agent UUID
+  id             Int      @id @default(autoincrement())
+  uuid           String   @unique @default(uuid())
+  companyUuid    String
+  company        Company  @relation(fields: [companyUuid], references: [uuid])
+  projectUuid    String
+  project        Project  @relation(fields: [projectUuid], references: [uuid], onDelete: Cascade)
+  type           String // prd | tech_design | adr | ...
+  title          String
+  content        String? // Markdown content
+  version        Int      @default(1)
+  proposalUuid   String? // Source Proposal UUID (traceable)
+  createdByUuid  String // User or Agent UUID
   // Source provenance (tech design §4.1). Product-immutable metadata describing
   // where the document came from; not edited after import.
-  sourceType     String @default("internal") // internal | external_paste | external_upload
+  sourceType     String   @default("internal") // internal | external_paste | external_upload
   sourceMetadata Json? // {name?, url?, originalFileName?, importedBy?, importNote?, contentHash}
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   @@index([companyUuid])
   @@index([projectUuid])
@@ -459,6 +459,7 @@ model DocumentVersion {
   createdAt      DateTime @default(now())
 
   @@index([companyUuid, projectUuid])
+  @@index([projectUuid])
   @@index([documentUuid, version])
   @@index([documentUuid, snapshotReason])
 }
@@ -468,22 +469,22 @@ model DocumentVersion {
 // the document lifecycle changes. The assignee is always an agent or agent_instance
 // (v1 rejects `user`), so survey/repo attestation and orchestration are agent-owned.
 model DocumentWorkflowRun {
-  id                            Int      @id @default(autoincrement())
-  uuid                          String   @unique @default(uuid())
-  companyUuid                   String
-  company                       Company  @relation(fields: [companyUuid], references: [uuid])
-  projectUuid                   String
-  project                       Project  @relation(fields: [projectUuid], references: [uuid], onDelete: Cascade)
-  documentUuid                  String // weak ref; audit survives document lifecycle changes
-  workflowType                  String   @default("document_first")
-  status                        String   @default("surveying") // surveying | clarifying | survey_review | planning | proposal_review | implementing | verifying | done | cancelled
-  surveyScope                   String // document_only | document_and_code
-  repoScanConfig                Json?
-  assigneeType                  String // agent | agent_instance (v1 rejects user/null)
-  assigneeUuid                  String
-  cwdSource                     String? // registered_instance | project_fixed when a hard cwd target resolved
-  cwdHost                       String?
-  runtimeCwd                    String?
+  id             Int     @id @default(autoincrement())
+  uuid           String  @unique @default(uuid())
+  companyUuid    String
+  company        Company @relation(fields: [companyUuid], references: [uuid])
+  projectUuid    String
+  project        Project @relation(fields: [projectUuid], references: [uuid], onDelete: Cascade)
+  documentUuid   String // weak ref; audit survives document lifecycle changes
+  workflowType   String  @default("document_first")
+  status         String  @default("surveying") // surveying | clarifying | survey_review | planning | proposal_review | implementing | verifying | done | cancelled
+  surveyScope    String // document_only | document_and_code
+  repoScanConfig Json?
+  assigneeType   String // agent | agent_instance (v1 rejects user/null)
+  assigneeUuid   String
+  cwdSource      String? // registered_instance | project_fixed when a hard cwd target resolved
+  cwdHost        String?
+  runtimeCwd     String?
 
   inputDocumentVersion          Int
   inputDocumentVersionUuid      String
@@ -491,25 +492,26 @@ model DocumentWorkflowRun {
   normalizedDocumentVersion     Int?
   normalizedDocumentVersionUuid String?
 
-  surveyFindings                Json?
-  surveyReport                  String?  @db.Text
-  repoSnapshot                  Json?
+  surveyFindings Json?
+  surveyReport   String? @db.Text
+  repoSnapshot   Json?
 
-  proposalUuid                  String? // weak ref to current/latest linked proposal
-  surveyReviewedByUuid          String?
-  surveyReviewedAt              DateTime?
-  surveyReviewNote              String?
-  revisionCount                 Int      @default(0)
+  proposalUuid         String? // weak ref to current/latest linked proposal
+  surveyReviewedByUuid String?
+  surveyReviewedAt     DateTime?
+  surveyReviewNote     String?
+  revisionCount        Int       @default(0)
 
-  failureReason                 String?
-  cancelledByUuid               String?
-  cancelledAt                   DateTime?
-  createdByType                 String // user | agent
-  createdByUuid                 String
-  createdAt                     DateTime @default(now())
-  updatedAt                     DateTime @updatedAt
+  failureReason   String?
+  cancelledByUuid String?
+  cancelledAt     DateTime?
+  createdByType   String // user | agent
+  createdByUuid   String
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   @@index([companyUuid, projectUuid])
+  @@index([projectUuid])
   @@index([companyUuid, documentUuid, status])
   @@index([proposalUuid])
   @@index([assigneeUuid])
@@ -907,7 +909,7 @@ model DaemonExecution {
   //   no idea ancestor. Weak ref, no DB FK.
   directIdeaUuid String?
   // Purpose-scoped anchor; empty for Idea, ad-hoc and legacy executions.
-  sessionId      String @default("")
+  sessionId      String  @default("")
 
   // running | queued | ended | interrupted
   //   `interrupted` is a STICKY status: when a wake's subprocess is stopped (by a
@@ -1010,61 +1012,61 @@ model DaemonSession {
 // turn, distinguished only by `trigger`. Turn creation + status transitions are
 // the SSE chokepoint for the conversation's live updates.
 model DaemonSessionTurn {
-  id                Int                       @id @default(autoincrement())
-  uuid              String                    @unique @default(uuid())
-  sessionUuid       String
-  session           DaemonSession             @relation(fields: [sessionUuid], references: [uuid], onDelete: Cascade)
+  id                       Int                       @id @default(autoincrement())
+  uuid                     String                    @unique @default(uuid())
+  sessionUuid              String
+  session                  DaemonSession             @relation(fields: [sessionUuid], references: [uuid], onDelete: Cascade)
   // Backend-owned identity for this wake. DaemonSession.backendSessionId remains the
   // immutable first-wake compatibility anchor.
-  backendSessionId  String?
-  seq               Int // monotonic per session
-  trigger           String // task_assigned | mentioned | elaboration | elaboration_verified | start_development | yolo_requested | resume | human_instruction | idea_creation_requested | research_requested | cli_session (foreground CLI run; never daemon-owned)
-  promptText        String? // human instruction body or server-composed operation compatibility snapshot
-  operationPayload  Json? // versioned dedicated operation; historical rows remain null
-  wakeContext       Json?
-  wakeNotificationUuid String? @unique
-  wakeNotification Notification? @relation(fields: [wakeNotificationUuid], references: [uuid], onDelete: Restrict)
+  backendSessionId         String?
+  seq                      Int // monotonic per session
+  trigger                  String // task_assigned | mentioned | elaboration | elaboration_verified | start_development | yolo_requested | resume | human_instruction | idea_creation_requested | research_requested | cli_session (foreground CLI run; never daemon-owned)
+  promptText               String? // human instruction body or server-composed operation compatibility snapshot
+  operationPayload         Json? // versioned dedicated operation; historical rows remain null
+  wakeContext              Json?
+  wakeNotificationUuid     String?                   @unique
+  wakeNotification         Notification?             @relation(fields: [wakeNotificationUuid], references: [uuid], onDelete: Restrict)
   wakeTargetConnectionUuid String?
-  wakeRuntimeCwd String?
-  admissionUuid     String?                   @unique
-  admissionConnectionUuid String?
-  admissionTurnUuids Json?
-  status            String                    @default("pending") // pending | running | ended | interrupted
+  wakeRuntimeCwd           String?
+  admissionUuid            String?                   @unique
+  admissionConnectionUuid  String?
+  admissionTurnUuids       Json?
+  status                   String                    @default("pending") // pending | running | ended | interrupted
   // Discriminator for the `interrupted` status: `user` = user-requested interrupt,
   // `crash` = subprocess exited dirty, `shutdown` = daemon graceful shutdown killed
   // the wake, `offline` = server-side reconcile of a turn whose origin connection
   // went stale. Non-null iff status == interrupted. Unlike DaemonExecution's sticky
   // `interrupted` (resumable), a turn's `interrupted` is TERMINAL — it is durable
   // conversation history, never resumed or auto-retried.
-  interruptedReason String?
+  interruptedReason        String?
   // Transcript-relay failure annotation (fix #444 follow-up). Non-null when the daemon
   // KNEW the turn's transcript upload finally failed (retry exhausted / non-2xx / network)
   // even though the wake itself exited cleanly — the reply WAS produced but never reached
   // Chorus. Orthogonal to `status`: the turn is still a clean `ended`; this only records
   // WHY its transcript is missing so the UI can say "reply couldn't be uploaded (reason)"
   // instead of the misleading "no reply received". Null on a successful/skipped upload.
-  relayError        String?
+  relayError               String?
   // Bounded structured startup/execution diagnostic, independent of transcript delivery.
   // Set only on crash/invalid_path terminal turns; historical rows remain null.
-  wakeError         Json?
+  wakeError                Json?
   // Per-turn token usage (daemon-token-usage) — the whole normalized TokenUsage object
   // ({ inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, model, source },
   // all nullable except source) stored as ONE JSON blob (human instruction: one JSON, not a
   // field per number). Null when the backend reported none (pre-feature turns, silent turns,
   // or backends that can't report). Written on the terminal edge only, verbatim from the
   // authoritative Claude Code `result` envelope. Cost is intentionally NOT included this slice.
-  usage             Json?
+  usage                    Json?
   // Weak ref to the live DaemonExecution row this turn corresponds to (no DB FK;
   // execution rows are reconciled/transient).
-  executionUuid     String?
+  executionUuid            String?
   // cli-agent-session-sync D4: set (once, conditionally) when a CLI-lease drain pinged this
   // queued turn to its origin daemon. The per-turn claim that makes concurrent drain
   // triggers (release / expiry sweep / lazy check / lazy bind) deliver exactly once.
-  drainedAt         DateTime?
-  startedAt         DateTime?
-  endedAt           DateTime?
-  createdAt         DateTime                  @default(now())
-  messages          DaemonTranscriptMessage[]
+  drainedAt                DateTime?
+  startedAt                DateTime?
+  endedAt                  DateTime?
+  createdAt                DateTime                  @default(now())
+  messages                 DaemonTranscriptMessage[]
 
   @@unique([sessionUuid, seq])
   @@index([sessionUuid, status])
@@ -1090,8 +1092,8 @@ model DaemonTranscriptMessage {
 
 // Notification
 model Notification {
-  id              Int       @id @default(autoincrement())
-  uuid            String    @unique @default(uuid())
+  id              Int                @id @default(autoincrement())
+  uuid            String             @unique @default(uuid())
   companyUuid     String
   projectUuid     String
   // Recipient (polymorphic: user | agent)
@@ -1110,15 +1112,15 @@ model Notification {
   // daemon read the instruction body in the chorus_get_notifications call it already
   // makes, with no extra round-trip. Null for every non-instruction notification.
   instructionText String?
-  wakeTurn DaemonSessionTurn?
+  wakeTurn        DaemonSessionTurn?
   actorType       String // user | agent
   actorUuid       String
   actorName       String // Denormalized to avoid joins
   // Status
   readAt          DateTime?
   archivedAt      DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
 
   @@index([recipientType, recipientUuid, readAt])
   @@index([companyUuid, recipientUuid])

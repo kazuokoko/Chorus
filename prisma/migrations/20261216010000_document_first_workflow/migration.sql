@@ -93,12 +93,14 @@ CREATE TABLE "DocumentWorkflowRun" (
 -- CreateIndex
 CREATE UNIQUE INDEX "DocumentVersion_uuid_key" ON "DocumentVersion"("uuid");
 CREATE INDEX "DocumentVersion_companyUuid_projectUuid_idx" ON "DocumentVersion"("companyUuid", "projectUuid");
+CREATE INDEX "DocumentVersion_projectUuid_idx" ON "DocumentVersion"("projectUuid");
 CREATE INDEX "DocumentVersion_documentUuid_version_idx" ON "DocumentVersion"("documentUuid", "version");
 CREATE INDEX "DocumentVersion_documentUuid_snapshotReason_idx" ON "DocumentVersion"("documentUuid", "snapshotReason");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "DocumentWorkflowRun_uuid_key" ON "DocumentWorkflowRun"("uuid");
 CREATE INDEX "DocumentWorkflowRun_companyUuid_projectUuid_idx" ON "DocumentWorkflowRun"("companyUuid", "projectUuid");
+CREATE INDEX "DocumentWorkflowRun_projectUuid_idx" ON "DocumentWorkflowRun"("projectUuid");
 CREATE INDEX "DocumentWorkflowRun_companyUuid_documentUuid_status_idx" ON "DocumentWorkflowRun"("companyUuid", "documentUuid", "status");
 CREATE INDEX "DocumentWorkflowRun_proposalUuid_idx" ON "DocumentWorkflowRun"("proposalUuid");
 CREATE INDEX "DocumentWorkflowRun_assigneeUuid_idx" ON "DocumentWorkflowRun"("assigneeUuid");
