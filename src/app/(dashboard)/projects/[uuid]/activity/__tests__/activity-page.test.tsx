@@ -155,6 +155,25 @@ describe("ActivityPage filters and pagination", () => {
     expect(screen.queryByText("activity.actionUpdated")).toBeNull();
   });
 
+  it("surfaces an invalid date range instead of silently showing unfiltered results", async () => {
+    mocks.activities.mockResolvedValue({ activities: [], total: 0 });
+
+    render(await renderPage({ from: "2026-12-18", to: "2026-12-17" }));
+
+    expect(screen.getByRole("alert").textContent).toBe(
+      "activity.filters.invalidDateRange",
+    );
+  });
+
+  it("renders fallback empty filter options when the options loader fails", async () => {
+    mocks.options.mockRejectedValueOnce(new Error("db down"));
+    mocks.activities.mockResolvedValue({ activities: [], total: 0 });
+
+    render(await renderPage());
+
+    expect(screen.getByRole("combobox", { name: "activity.filters.actor" })).toBeTruthy();
+  });
+
   it("renders pagination controls based on the total", async () => {
     mocks.activities.mockResolvedValue({
       activities: [

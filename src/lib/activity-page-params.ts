@@ -52,6 +52,8 @@ export interface ParsedActivityPageParams {
   fromDate?: Date;
   /** Exclusive upper bound parsed from normalized `to`. */
   toDateExclusive?: Date;
+  /** True when `from`/`to` are present but malformed or reversed (`from > to`). */
+  dateInvalid: boolean;
 }
 
 /**
@@ -93,7 +95,8 @@ export function parseActivityPageNumber(
  * `targetType`, and parse the date range from trimmed values (whitespace-only = empty).
  *
  * @param searchParams Raw Next.js page search params object.
- * @returns Normalized page/filter state + parsed half-open date range.
+ * @returns Normalized page/filter state, invalid-date flag, and parsed half-open date range.
+ *          Trạng thái page/filter đã chuẩn hoá, cờ ngày không hợp lệ và khoảng thời gian đã parse.
  */
 export function parseActivityPageParams(
   searchParams: ActivitySearchParams = {},
@@ -106,18 +109,28 @@ export function parseActivityPageParams(
     targetTypeRaw && isActivityTargetType(targetTypeRaw)
       ? targetTypeRaw
       : undefined;
-  const targetUuid = normalizeActivityParam(searchParams.targetUuid);
+  // A specific entity is only meaningful together with a valid entity type;
+  // drop orphaned targetUuid params so they cannot silently filter while the UI
+  // shows the entity picker disabled.
+  const targetUuid = targetType
+    ? normalizeActivityParam(searchParams.targetUuid)
+    : undefined;
   const action = normalizeActivityParam(searchParams.action);
   const from = normalizeActivityParam(searchParams.from);
   const to = normalizeActivityParam(searchParams.to);
 
   let fromDate: Date | undefined;
   let toDateExclusive: Date | undefined;
+  let dateInvalid = false;
   if (from || to) {
     const range = parseActivityDateRange(from, to);
     if (range.ok) {
       fromDate = range.fromDate;
       toDateExclusive = range.toDateExclusive;
+    } else {
+      // Surface malformed / reversed ranges to the UI instead of silently
+      // falling back to an unfiltered timeline.
+      dateInvalid = true;
     }
   }
 
@@ -134,6 +147,7 @@ export function parseActivityPageParams(
   return {
     page,
     filters,
+    dateInvalid,
     ...(fromDate ? { fromDate } : {}),
     ...(toDateExclusive ? { toDateExclusive } : {}),
   };

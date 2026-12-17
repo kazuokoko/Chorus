@@ -10,6 +10,7 @@ import * as activityService from "@/services/activity.service";
 import type { ActivityFilterOptions } from "@/services/activity.service";
 import { requireProjectPageAccess } from "../access-guard";
 import { prisma } from "@/lib/prisma";
+import logger from "@/lib/logger";
 import { batchResolveActorIdentities } from "@/lib/uuid-resolver";
 import { AnimatedEmptyState } from "@/components/animated-empty-state";
 import {
@@ -141,10 +142,20 @@ export default async function ActivityPage({ params, searchParams }: PageProps) 
         projectUuid,
         targetType: parsedParams.filters.targetType,
         entityLimit: 100,
-      }).catch(() => EMPTY_FILTER_OPTIONS);
+      }).catch((error) => {
+        logger.error(
+          { err: error, projectUuid, targetType: parsedParams.filters.targetType },
+          "Failed to load activity filter options",
+        );
+        return EMPTY_FILTER_OPTIONS;
+      });
     }
-  } catch {
+  } catch (error) {
     // Test doubles or partial mocks may not expose the filter-options loader.
+    logger.error(
+      { err: error, projectUuid },
+      "Failed to initialize activity filter options loader",
+    );
   }
 
   const [filterOptions, initialResult] = await Promise.all([
@@ -245,6 +256,8 @@ export default async function ActivityPage({ params, searchParams }: PageProps) 
     toDate: t("activity.filters.toDate"),
     reset: t("activity.filters.reset"),
     noOptions: t("activity.filters.noOptions"),
+    entitySearchError: t("activity.filters.entitySearchError"),
+    invalidDateRange: t("activity.filters.invalidDateRange"),
   };
 
   const entityTypeLabels: Record<string, string> = Object.fromEntries(
@@ -286,6 +299,7 @@ export default async function ActivityPage({ params, searchParams }: PageProps) 
         basePath={basePath}
         searchParamsString={searchParamsString}
         filters={parsedParams.filters}
+        dateInvalidRange={parsedParams.dateInvalid}
         initialOptions={filterOptions}
         labels={filterLabels}
         entityTypeLabels={entityTypeLabels}

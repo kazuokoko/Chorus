@@ -72,7 +72,7 @@ describe("activity page param normalization", () => {
     expect(parsed.filters).toEqual({ action: "created" });
   });
 
-  it("ignores invalid date ranges instead of throwing", () => {
+  it("flags reversed date ranges instead of throwing or failing silently", () => {
     const parsed = parseActivityPageParams({
       from: "2026-12-18",
       to: "2026-12-17",
@@ -80,6 +80,29 @@ describe("activity page param normalization", () => {
 
     expect(parsed.fromDate).toBeUndefined();
     expect(parsed.toDateExclusive).toBeUndefined();
+    expect(parsed.dateInvalid).toBe(true);
+  });
+
+  it("flags malformed date bounds as invalid", () => {
+    const parsed = parseActivityPageParams({ from: "not-a-date" });
+
+    expect(parsed.fromDate).toBeUndefined();
+    expect(parsed.dateInvalid).toBe(true);
+  });
+
+  it("marks valid or absent date bounds as valid", () => {
+    expect(parseActivityPageParams({ from: "2026-12-01" }).dateInvalid).toBe(false);
+    expect(parseActivityPageParams({}).dateInvalid).toBe(false);
+  });
+
+  it("drops targetUuid when targetType is absent or invalid", () => {
+    expect(
+      parseActivityPageParams({ targetUuid: "task-1" }).filters.targetUuid,
+    ).toBeUndefined();
+    expect(
+      parseActivityPageParams({ targetType: "comment", targetUuid: "task-1" })
+        .filters.targetUuid,
+    ).toBeUndefined();
   });
 
   it("serializes raw search params while preserving unrelated params", () => {

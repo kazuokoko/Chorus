@@ -35,6 +35,8 @@ const labels: ActivityFilterLabels = {
   toDate: "To date",
   reset: "Reset filters",
   noOptions: "No options",
+  entitySearchError: "Could not load entity options",
+  invalidDateRange: "Invalid date range: from date must be before to date.",
 };
 
 const baseOptions = {
@@ -135,6 +137,53 @@ describe("ActivityFilters client behavior", () => {
     // Actor options loaded from the initial response must survive the entity search.
     await user.click(screen.getByRole("combobox", { name: "Actor" }));
     expect(await screen.findByText("Alice")).toBeTruthy();
+  });
+
+  it("shows a localized error when entity search returns failure", async () => {
+    mocks.getOptions.mockResolvedValue({
+      success: false,
+      error: "Failed to get activity filter options",
+    });
+
+    renderFilters({
+      searchParamsString: "",
+      filters: { targetType: "task" },
+      initialOptions: baseOptions,
+    });
+
+    fireEvent.change(screen.getByLabelText("Search entities..."), {
+      target: { value: "second" },
+    });
+
+    expect(await screen.findByText("Could not load entity options", {}, { timeout: 1500 })).toBeTruthy();
+  });
+
+  it("shows a localized error when entity search throws", async () => {
+    mocks.getOptions.mockRejectedValue(new Error("network"));
+
+    renderFilters({
+      searchParamsString: "",
+      filters: { targetType: "task" },
+      initialOptions: baseOptions,
+    });
+
+    fireEvent.change(screen.getByLabelText("Search entities..."), {
+      target: { value: "second" },
+    });
+
+    expect(await screen.findByText("Could not load entity options", {}, { timeout: 1500 })).toBeTruthy();
+  });
+
+  it("shows validation feedback for an invalid or reversed date range", () => {
+    renderFilters({
+      searchParamsString: "",
+      filters: { from: "2026-12-18", to: "2026-12-17" },
+      dateInvalidRange: true,
+    });
+
+    expect(
+      screen.getAllByText("Invalid date range: from date must be before to date.").length,
+    ).toBeGreaterThan(0);
   });
 
   it("sets actorType + actorUuid together and resets page", async () => {

@@ -42,6 +42,8 @@ export interface ActivityFilterLabels {
   toDate: string;
   reset: string;
   noOptions: string;
+  entitySearchError: string;
+  invalidDateRange: string;
 }
 
 interface ActivityFiltersProps {
@@ -49,6 +51,7 @@ interface ActivityFiltersProps {
   basePath: string;
   searchParamsString: string;
   filters: ActivityPageFilters;
+  dateInvalidRange?: boolean;
   initialOptions: ActivityFilterOptions;
   labels: ActivityFilterLabels;
   entityTypeLabels: Record<string, string>;
@@ -57,9 +60,30 @@ interface ActivityFiltersProps {
 
 const ALL_VALUE = "all";
 const ENTITY_SEARCH_DEBOUNCE_MS = 250;
+const DATE_ONLY_VALUE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 function actorOptionValue(actor: Pick<ActivityActorOption, "actorType" | "actorUuid">): string {
   return `${actor.actorType}:${actor.actorUuid}`;
+}
+
+/**
+ * Client-side quick check for a reversed date-only range (`from > to`).
+ * Kiểm tra nhanh phía client khoảng ngày bị đảo (`from > to`).
+ *
+ * @param from Normalized `from` filter value. / Giá trị filter `from` đã chuẩn hoá.
+ * @param to Normalized `to` filter value. / Giá trị filter `to` đã chuẩn hoá.
+ * @returns True when both are YYYY-MM-DD and `from` is after `to`.
+ *          True khi cả hai đều là YYYY-MM-DD và `from` sau `to`.
+ */
+function isReversedDateOnlyRange(
+  from?: string,
+  to?: string,
+): boolean {
+  if (!from || !to) return false;
+  if (!DATE_ONLY_VALUE_PATTERN.test(from) || !DATE_ONLY_VALUE_PATTERN.test(to)) {
+    return false;
+  }
+  return from > to;
 }
 
 export function ActivityFilters({
@@ -67,6 +91,7 @@ export function ActivityFilters({
   basePath,
   searchParamsString,
   filters,
+  dateInvalidRange = false,
   initialOptions,
   labels,
   entityTypeLabels,
@@ -79,6 +104,7 @@ export function ActivityFilters({
   const [actions, setActions] = useState<string[]>(initialOptions.actions);
   const [entities, setEntities] = useState<ActivityEntityOption[]>(initialOptions.entities);
   const [entitySearch, setEntitySearch] = useState("");
+  const [entitySearchFailed, setEntitySearchFailed] = useState(false);
 
   const entitySearchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const entityRequestSeq = useRef(0);
@@ -96,6 +122,7 @@ export function ActivityFilters({
   useEffect(() => {
     setEntities(initialOptions.entities);
     setEntitySearch("");
+    setEntitySearchFailed(false);
   }, [initialOptions.entities]);
 
   useEffect(() => {
@@ -132,6 +159,7 @@ export function ActivityFilters({
     ) => {
       if (!targetType) {
         setEntities([]);
+        setEntitySearchFailed(false);
         return;
       }
       const requestId = ++entityRequestSeq.current;
@@ -146,9 +174,15 @@ export function ActivityFilters({
           // getActivityFilterOptions applies the shared search to actors/actions too;
           // only consume the entities slice so loaded actor/action options stay intact.
           setEntities(result.data.entities);
+          setEntitySearchFailed(false);
+        } else {
+          // Keep the previous entity options but surface a localized inline error.
+          setEntitySearchFailed(true);
         }
       } catch {
-        // Keep the previous entity options when the options request fails.
+        if (requestId !== entityRequestSeq.current) return;
+        // Keep the previous entity options and surface a localized inline error.
+        setEntitySearchFailed(true);
       }
     },
     [projectUuid],
@@ -219,6 +253,7 @@ export function ActivityFilters({
     });
     setEntities([]);
     setEntitySearch("");
+    setEntitySearchFailed(false);
     if (entitySearchTimer.current) {
       clearTimeout(entitySearchTimer.current);
       entitySearchTimer.current = null;
@@ -264,6 +299,7 @@ export function ActivityFilters({
     }
     entityRequestSeq.current += 1;
     setEntitySearch("");
+    setEntitySearchFailed(false);
     setEntities([]);
     navigate((params) => {
       for (const key of ACTIVITY_RESET_PARAM_KEYS) params.delete(key);
@@ -380,6 +416,11 @@ export function ActivityFilters({
               )}
             </SelectContent>
           </Select>
+          {entitySearchFailed ? (
+            <p role="alert" className="text-xs text-destructive">
+              {labels.entitySearchError}
+            </p>
+          ) : null}
         </div>
 
         <div className="space-y-1.5">
@@ -412,6 +453,7 @@ export function ActivityFilters({
             id={`${id}-from`}
             type="date"
             value={filters.from ?? ""}
+            max={filters.to || undefined}
             onChange={(event) => handleDateChange("from", event.target.value)}
             aria-label={labels.fromDate}
             className="border-border"
@@ -424,12 +466,18 @@ export function ActivityFilters({
             id={`${id}-to`}
             type="date"
             value={filters.to ?? ""}
+            min={filters.from || undefined}
             onChange={(event) => handleDateChange("to", event.target.value)}
             aria-label={labels.toDate}
             className="border-border"
           />
         </div>
       </div>
+      {dateInvalidRange || isReversedDateOnlyRange(filters.from, filters.to) ? (
+        <p role="alert" className="mt-3 text-xs text-destructive">
+          {labels.invalidDateRange}
+        </p>
+      ) : null}
     </Card>
   );
 }
