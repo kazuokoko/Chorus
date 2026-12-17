@@ -1059,7 +1059,7 @@ The document-first workflow is additive to the idea-first model: it introduces a
 | GET | /api/projects/:uuid/documents | Project Documents list | User, Agent |
 | POST | /api/projects/:uuid/documents/import | Import external document (`.md`/`.txt` upload or pasted Markdown/text, max 1,000,000 bytes; writes `import` DocumentVersion) | User, Agent (`document:write` + project editor) |
 | GET | /api/documents/:uuid | Document details (includes `sourceType`/`sourceMetadata`) | User, Agent |
-| PATCH | /api/documents/:uuid | Update Document (type/title/content in one transaction; appends `update` snapshot) | User (agents via MCP) |
+| PATCH | /api/documents/:uuid | Update Document (type/title/content in one transaction; appends `update` snapshot) | User, Agent (`document:write` + project/document editor) |
 | **Document-first Workflow** |
 | POST | /api/projects/:uuid/documents/:documentUuid/workflow-runs | Start a document-first run (`surveyScope`, `assigneeType`, `assigneeUuid`, `repoScanConfig`; rejects `user` assignee, duplicate active run, offline/unresolved `document_and_code` target) | User, Agent (`document:write` + project/document editor) |
 | GET | /api/projects/:uuid/documents/:documentUuid/workflow-runs/current | Active or latest run detail with bound snapshots | User, Agent (`document:read` + viewer) |

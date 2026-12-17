@@ -420,7 +420,7 @@ it as `sessionId`; it is not the Agent Session `sessionUuid` used by check-in to
 | Whole-Idea code review | `review:idea:<ideaUuid>` |
 | Quick task without an Idea / ad-hoc conversation | Existing entity/session UUID, unchanged |
 
-**Document-first workflow wakes.** Document-first orchestration runs under the `document:<documentUuid>` anchor with no Idea session memory. The run's assignee (agent or owning agent of an `agent_instance`) is pinned as the wake recipient; task implementation wakes use `task:<taskUuid>` for the logical task assignee. The canonical turn trigger is `document_workflow` (in `TURN_TRIGGERS`, `cli/event-router.mjs` and `cli/prompts.mjs` `WAKE_ACTIONS`) and belongs to `RESIDUAL_CWD_UPGRADE_TRIGGERS`. The eight agent-actionable wake actions are:
+**Document-first workflow wakes.** Document-first orchestration runs under the `document:<documentUuid>` anchor with no Idea session memory. The run's assignee (agent or owning agent of an `agent_instance`) is pinned as the wake recipient; task implementation wakes use `task:<taskUuid>` for the logical task assignee. The canonical turn trigger is `document_workflow` (in `TURN_TRIGGERS` and `cli/event-router.mjs`) and belongs to `RESIDUAL_CWD_UPGRADE_TRIGGERS`; `cli/prompts.mjs` `WAKE_ACTIONS` lists the eight agent-actionable `document_workflow_*` action literals (`document_workflow_survey_requested`, `document_workflow_elaboration_answered`, `document_workflow_survey_approved`, `document_workflow_changes_requested`, `document_workflow_proposal_rejected`, `document_workflow_proposal_revoked`, `document_workflow_proposal_closed`, `document_workflow_implementation_started`). The eight agent-actionable wake actions are:
 
 | Notification action | Run transition / purpose |
 | --- | --- |

@@ -552,10 +552,13 @@ or
       "uuid": "<round-uuid>",
       "roundNumber": 1,
       "status": "pending_answers",
-      "targetType": "document_workflow_run",
-      "targetUuid": "<run-uuid>",
+      "isAppended": false,
+      "createdBy": { "type": "agent", "uuid": "<agent-uuid>" },
+      "validatedAt": null,
+      "createdAt": "2026-01-01T00:00:00.000Z",
       "questions": [
         {
+          "uuid": "<question-uuid>",
           "questionId": "q1",
           "text": "Which payment provider is authoritative?",
           "category": "business_context",
@@ -564,10 +567,12 @@ or
             { "id": "b", "label": "Provider B" }
           ],
           "required": true,
-          "selectedOptionId": null,
-          "customText": null
+          "answer": null,
+          "issue": null
         }
-      ]
+      ],
+      "targetType": "document_workflow_run",
+      "targetUuid": "<run-uuid>"
     }
   ],
   "summary": {
@@ -578,6 +583,8 @@ or
   }
 }
 ```
+
+Each round is the shared elaboration round shape (`uuid`, `roundNumber`, `status`, `isAppended`, `createdBy`, `validatedAt`, `createdAt`, `questions`) plus the run target fields `targetType` and `targetUuid`. Each question has `uuid`, `questionId`, `text`, `category`, `options`, `required`, `answer`, and `issue`: `answer` is `null` until answered, then `{ "selectedOptionId", "customText", "answeredAt", "answeredBy": { "type", "uuid" } }`; `issue` is `null` or `{ "type", "description" }`.
 
 ### chorus_get_proposals
 
@@ -1420,7 +1427,7 @@ logical agent without emitting a duplicate `assigned` Activity.
 }
 ```
 
-**Output**: Created Proposal JSON (including `workflowType: "document_first"` and `documentWorkflowRunUuid` when linked)
+**Output**: Created Proposal summary JSON: `{ "uuid", "title", "status" }` plus optional `referenceErrors` when any inline `references[]` entry fails to attach. The persisted `workflowType` (`"document_first"` when linked) and `documentWorkflowRunUuid` are not included in this create response; read them via `chorus_get_proposal`.
 
 ### chorus_pm_validate_proposal
 
@@ -1714,8 +1721,6 @@ Opening a round emits `document_workflow_elaboration_requested` (human notificat
 | Completion gate | `chorus_pm_validate_elaboration({ ideaUuid })` (requires `idea:admin`; Idea moves to `elaborated`/`resolved`) or `chorus_pm_skip_elaboration` | No validate/verify/skip step. Final required answer atomically sets round `answered`, run `clarifying → surveying`, logs `document_workflow_elaboration_answered`, and emits the auto-resume wake |
 | Target | `ElaborationRound.targetType="idea"`, `ideaUuid` set | `ElaborationRound.targetType="document_workflow_run"`, `targetUuid=run.uuid`, `ideaUuid=null` |
 | Gate ownership | Human/admin, or an Admin Agent holding `idea:admin` (`chorus_pm_validate_elaboration`) / `proposal:admin` | Survey approve and request-changes require a **human** editor/admin via UI or REST (the service rejects agent actors for survey gates). Survey content/submit is agent-only via MCP. Proposal approval/reject/revoke/close follow the normal proposal lifecycle paths (human UI/REST or Admin Agent proposal tools where permitted) and update the linked run via the hooks above. |
-
-### chorus_add_reference
 
 ### chorus_add_reference
 
@@ -2247,7 +2252,7 @@ Therefore, after approval there is **no need** to manually call `chorus_create_t
 
 **Description**: Close a Proposal (pending → closed). Permanently closes the proposal; cannot be edited after.
 
-**Document-first linked proposal**: Closing a `draft`/`pending` linked proposal frees the run `planning`/`proposal_review → planning` and emits `document_workflow_proposal_closed` (agent-actionable wake) so the agent can create a replacement proposal; closing an approved linked proposal while the run is `implementing`/`verifying` is rejected (revoke first). Closing a linked proposal on a `done`/`cancelled` run leaves the run terminal and emits no resume wake.
+**Document-first linked proposal**: This MCP tool closes only `pending` proposals (the handler rejects any other status; the REST close route and UI action also require `pending`, though the underlying service hook also accepts `draft`). When a `pending` linked proposal is closed, the hook frees the run `planning`/`proposal_review → planning` and emits `document_workflow_proposal_closed` (agent-actionable wake) so the agent can create a replacement proposal; closing an approved linked proposal while the run is `implementing`/`verifying` is rejected (revoke first). Closing a linked proposal on a `done`/`cancelled` run leaves the run terminal and emits no resume wake.
 
 **Required Permission**: `proposal:admin`
 
