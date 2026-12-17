@@ -14,7 +14,7 @@ Every Agent carries a **permission set** — a subset of 15 permission bits draw
 |---|---|---|---|
 | **`idea`** | view ideas | create / claim / release / update ideas; run elaboration rounds | close / delete ideas |
 | **`proposal`** | view proposals and drafts | create / submit / reject / revoke proposals; manage drafts; batch-create tasks; manage task DAG; assign tasks | approve / close proposals |
-| **`document`** | view documents | create / update documents | delete documents |
+| **`document`** | view documents, document-first runs and snapshots | create / update documents (including editable `type`); start/survey/elaborate/submit document-first workflow runs | delete documents |
 | **`task`** | view tasks | claim / release / submit / report tasks; self-check acceptance criteria | verify / reopen / close / delete tasks; mark acceptance criteria |
 | **`project`** | view projects and project groups | create / update / delete projects and project groups; move projects between groups | granted by the `admin_agent` preset but currently not gated by any tool or route (reserved — treat as forward-compatibility) |
 
