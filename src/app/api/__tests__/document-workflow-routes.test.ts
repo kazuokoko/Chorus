@@ -182,6 +182,8 @@ const AGENTS = {
     agent("ag-write-out", ["document:read", "document:write"], "u-out"),
   noRead: () => agent("ag-no-read", ["document:write"], "u-editor"),
   noWrite: () => agent("ag-no-write", ["document:read"], "u-editor"),
+  writeViewer: () =>
+    agent("ag-write-viewer", ["document:read", "document:write"], "u-viewer"),
   otherCompany: () =>
     agent("ag-other", ["document:read", "document:write"], "u-editor", "company-2"),
 } as const;
@@ -232,6 +234,26 @@ function resetMocks() {
   svc.approveDocumentSurvey.mockResolvedValue({ uuid: RUN_PRIV, status: "planning" });
   svc.requestDocumentSurveyChanges.mockResolvedValue({ uuid: RUN_PRIV, status: "surveying" });
 }
+
+// Shared request batches for the 9 new document-first REST endpoints.
+const readCalls = (actor: ActorName) => [
+  call(actor, getRunRoute, `/api/document-workflow-runs/${RUN_PRIV}`, { runUuid: RUN_PRIV }),
+  call(actor, getElaborationRoute, `/api/document-workflow-runs/${RUN_PRIV}/elaboration`, { runUuid: RUN_PRIV }),
+  call(actor, currentRunRoute, `/api/projects/${PRIV}/documents/${DOC_PRIV}/workflow-runs/current`, { uuid: PRIV, documentUuid: DOC_PRIV }),
+];
+const writeCalls = (actor: ActorName) => [
+  call(actor, importDocumentRoute, `/api/projects/${PRIV}/documents/import`, { uuid: PRIV }, "POST", { title: "Spec", content: "# spec" }),
+  call(actor, startRunRoute, `/api/projects/${PRIV}/documents/${DOC_PRIV}/workflow-runs`, { uuid: PRIV, documentUuid: DOC_PRIV }, "POST", { surveyScope: "document_only", assigneeType: "agent", assigneeUuid: "ag-write-editor" }),
+  call(actor, cancelRunRoute, `/api/document-workflow-runs/${RUN_PRIV}/cancel`, { runUuid: RUN_PRIV }, "POST", { confirm: true, reason: "stop" }),
+  call(actor, answerElaborationRoute, `/api/document-workflow-runs/${RUN_PRIV}/elaboration/answers`, { runUuid: RUN_PRIV }, "POST", { answers: [{ questionId: "q1", selectedOptionId: "a", customText: null }] }),
+];
+const gateCalls = (actor: ActorName) => [
+  call(actor, approveSurveyRoute, `/api/document-workflow-runs/${RUN_PRIV}/survey/approve`, { runUuid: RUN_PRIV }, "POST", { note: "ok" }),
+  call(actor, requestChangesRoute, `/api/document-workflow-runs/${RUN_PRIV}/survey/request-changes`, { runUuid: RUN_PRIV }, "POST", { note: "fix" }),
+];
+const expectNoDownstreamCalls = () => {
+  for (const fn of Object.values(svc)) expect(fn).not.toHaveBeenCalled();
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -327,22 +349,6 @@ describe("document-first REST endpoints — private-project non-enumeration", ()
 });
 
 describe("document-first REST endpoints — viewer/editor/admin matrix (users)", () => {
-  const readCalls = (actor: ActorName) => [
-    call(actor, getRunRoute, `/api/document-workflow-runs/${RUN_PRIV}`, { runUuid: RUN_PRIV }),
-    call(actor, getElaborationRoute, `/api/document-workflow-runs/${RUN_PRIV}/elaboration`, { runUuid: RUN_PRIV }),
-    call(actor, currentRunRoute, `/api/projects/${PRIV}/documents/${DOC_PRIV}/workflow-runs/current`, { uuid: PRIV, documentUuid: DOC_PRIV }),
-  ];
-  const writeCalls = (actor: ActorName) => [
-    call(actor, importDocumentRoute, `/api/projects/${PRIV}/documents/import`, { uuid: PRIV }, "POST", { title: "Spec", content: "# spec" }),
-    call(actor, startRunRoute, `/api/projects/${PRIV}/documents/${DOC_PRIV}/workflow-runs`, { uuid: PRIV, documentUuid: DOC_PRIV }, "POST", { surveyScope: "document_only", assigneeType: "agent", assigneeUuid: "ag-write-editor" }),
-    call(actor, cancelRunRoute, `/api/document-workflow-runs/${RUN_PRIV}/cancel`, { runUuid: RUN_PRIV }, "POST", { confirm: true, reason: "stop" }),
-    call(actor, answerElaborationRoute, `/api/document-workflow-runs/${RUN_PRIV}/elaboration/answers`, { runUuid: RUN_PRIV }, "POST", { answers: [{ questionId: "q1", selectedOptionId: "a", customText: null }] }),
-  ];
-  const gateCalls = (actor: ActorName) => [
-    call(actor, approveSurveyRoute, `/api/document-workflow-runs/${RUN_PRIV}/survey/approve`, { runUuid: RUN_PRIV }, "POST", { note: "ok" }),
-    call(actor, requestChangesRoute, `/api/document-workflow-runs/${RUN_PRIV}/survey/request-changes`, { runUuid: RUN_PRIV }, "POST", { note: "fix" }),
-  ];
-
   it("viewer can read runs/elaboration but gets 403 on every write and gate", async () => {
     for (const r of await Promise.all(readCalls("viewer"))) expect(r.status).toBe(200);
     for (const r of await Promise.all(writeCalls("viewer"))) expect(r.status).toBe(403);
@@ -371,43 +377,43 @@ describe("document-first REST endpoints — viewer/editor/admin matrix (users)",
 });
 
 describe("document-first REST endpoints — agent capability matrix", () => {
-  it("requires document:read for reads and document:write for writes before any access check", async () => {
-    for (const actor of ["noRead", "noWrite"] as const) {
-      const read = await call(actor, getRunRoute, `/api/document-workflow-runs/${RUN_PUB}`, {
-        runUuid: RUN_PUB,
-      });
-      if (actor === "noRead") {
-        expect(read.status).toBe(403);
-        expect(JSON.stringify(read.json)).toMatch(/document:read/);
-        expect(svc.getDocumentWorkflowRun).not.toHaveBeenCalled();
-      } else {
-        expect(read.status).toBe(200);
-      }
+  it("denies agents without document:read on every workflow read endpoint before calling services", async () => {
+    for (const r of await Promise.all(readCalls("noRead"))) {
+      expect(r.status).toBe(403);
+      expect(JSON.stringify(r.json)).toMatch(/document:read/);
     }
-
-    const writeDenied = await call(
-      "noWrite",
-      startRunRoute,
-      `/api/projects/${PUB}/documents/${DOC_PUB}/workflow-runs`,
-      { uuid: PUB, documentUuid: DOC_PUB },
-      "POST",
-      { surveyScope: "document_only", assigneeType: "agent", assigneeUuid: "ag-write-editor" },
-    );
-    expect(writeDenied.status).toBe(403);
-    expect(JSON.stringify(writeDenied.json)).toMatch(/document:write/);
-    expect(svc.startDocumentWorkflow).not.toHaveBeenCalled();
+    expectNoDownstreamCalls();
   });
 
-  it("allows a document:write agent owned by a project editor to use workflow writes", async () => {
-    const started = await call(
-      "writeEditor",
-      startRunRoute,
-      `/api/projects/${PRIV}/documents/${DOC_PRIV}/workflow-runs`,
-      { uuid: PRIV, documentUuid: DOC_PRIV },
-      "POST",
-      { surveyScope: "document_only", assigneeType: "agent", assigneeUuid: "ag-write-editor" },
+  it("allows document:read agents owned by project editors to read every workflow endpoint", async () => {
+    for (const actor of ["readEditor", "noWrite"] as const) {
+      for (const r of await Promise.all(readCalls(actor))) expect(r.status).toBe(200);
+    }
+    expect(svc.getDocumentWorkflowRun).toHaveBeenCalledTimes(2);
+    expect(svc.getDocumentWorkflowElaboration).toHaveBeenCalledTimes(2);
+    expect(svc.getCurrentDocumentWorkflowRun).toHaveBeenCalledTimes(2);
+  });
+
+  it("denies agents without document:write on every workflow write endpoint before calling services", async () => {
+    for (const r of await Promise.all(writeCalls("noWrite"))) {
+      expect(r.status).toBe(403);
+      expect(JSON.stringify(r.json)).toMatch(/document:write/);
+    }
+    expectNoDownstreamCalls();
+  });
+
+  it("allows a document:read+write agent owned by a project editor to read and write", async () => {
+    for (const r of await Promise.all(readCalls("writeEditor"))) expect(r.status).toBe(200);
+    for (const r of await Promise.all(writeCalls("writeEditor"))) expect(r.status).toBe(200);
+
+    expect(svc.importExternalDocument).toHaveBeenCalledWith(
+      expect.objectContaining({
+        companyUuid: C,
+        projectUuid: PRIV,
+        importedBy: "ag-write-editor",
+        importedByType: "agent",
+      }),
     );
-    expect(started.status).toBe(200);
     expect(svc.startDocumentWorkflow).toHaveBeenCalledWith(
       expect.objectContaining({
         companyUuid: C,
@@ -420,49 +426,48 @@ describe("document-first REST endpoints — agent capability matrix", () => {
         createdByUuid: "ag-write-editor",
       }),
     );
-
-    const imported = await call(
-      "writeEditor",
-      importDocumentRoute,
-      `/api/projects/${PRIV}/documents/import`,
-      { uuid: PRIV },
-      "POST",
-      { title: "Spec", content: "# spec", type: "spec" },
-    );
-    expect(imported.status).toBe(200);
-    expect(svc.importExternalDocument).toHaveBeenCalledWith(
+    expect(svc.cancelDocumentWorkflowRun).toHaveBeenCalledWith(
       expect.objectContaining({
         companyUuid: C,
-        projectUuid: PRIV,
-        importedBy: "ag-write-editor",
-        importedByType: "agent",
+        actorUuid: "ag-write-editor",
+        actorType: "agent",
+        confirm: true,
+        reason: "stop",
+      }),
+    );
+    expect(svc.answerDocumentWorkflowElaboration).toHaveBeenCalledWith(
+      expect.objectContaining({
+        companyUuid: C,
+        actorUuid: "ag-write-editor",
+        actorType: "agent",
       }),
     );
   });
 
-  it("rejects agents on human-only survey gates even with document:write", async () => {
-    const approve = await call(
-      "writeEditor",
-      approveSurveyRoute,
-      `/api/document-workflow-runs/${RUN_PRIV}/survey/approve`,
-      { runUuid: RUN_PRIV },
-      "POST",
-      { note: "agent tries" },
-    );
-    expect(approve.status).toBe(403);
-    expect(JSON.stringify(approve.json)).toMatch(/Only a human/i);
-    expect(svc.approveDocumentSurvey).not.toHaveBeenCalled();
+  it("rejects document:write agents whose owner only has viewer access on write endpoints", async () => {
+    for (const r of await Promise.all(readCalls("writeViewer"))) expect(r.status).toBe(200);
+    for (const fn of Object.values(svc)) fn.mockClear();
+    for (const r of await Promise.all(writeCalls("writeViewer"))) expect(r.status).toBe(403);
+    expectNoDownstreamCalls();
+  });
 
-    const changes = await call(
-      "writeEditor",
-      requestChangesRoute,
-      `/api/document-workflow-runs/${RUN_PRIV}/survey/request-changes`,
-      { runUuid: RUN_PRIV },
-      "POST",
-      { note: "agent tries" },
-    );
-    expect(changes.status).toBe(403);
-    expect(svc.requestDocumentSurveyChanges).not.toHaveBeenCalled();
+  it("hides private-project runs/documents from an agent whose owner is not a project member", async () => {
+    for (const r of await Promise.all(readCalls("writeOutsider"))) expect(r.status).toBe(404);
+    expectNoDownstreamCalls();
+    for (const r of await Promise.all(writeCalls("writeOutsider"))) expect(r.status).toBe(404);
+    expectNoDownstreamCalls();
+    for (const r of await Promise.all(gateCalls("writeOutsider"))) expect(r.status).toBe(403);
+    expectNoDownstreamCalls();
+  });
+
+  it("rejects every agent on human-only survey gates even with document:write", async () => {
+    for (const actor of ["writeEditor", "writeViewer", "writeOutsider", "noWrite"] as const) {
+      for (const r of await Promise.all(gateCalls(actor))) {
+        expect(r.status).toBe(403);
+        expect(JSON.stringify(r.json)).toMatch(/Only a human/i);
+      }
+    }
+    expectNoDownstreamCalls();
   });
 });
 
