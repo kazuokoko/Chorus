@@ -291,4 +291,41 @@ describe("DocumentWorkflowPanel", () => {
     expect(screen.getByText("elaboration.readOnly")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "elaboration.submit" })).toBeNull();
   });
+
+  it("shows waiting/offline copy and explicit no-code-scan attestation for an offline document_only run", () => {
+    renderPanel({
+      run: makeRun({
+        status: "surveying",
+        surveyScope: "document_only",
+        repoScanConfig: null,
+        repoSnapshot: null,
+      }),
+      assignee: { ...assignee, online: false },
+    });
+    expect(screen.getByText("panel.assigneeWaiting")).toBeInTheDocument();
+    expect(screen.getByText("panel.offlineQueueNote")).toBeInTheDocument();
+    expect(screen.getByText("repoAttestation.noCodeScan")).toBeInTheDocument();
+    expect(screen.getByText("repoAttestation.agentAttested")).toBeInTheDocument();
+  });
+
+  it("shows the offline execution-target warning for document_and_code runs", () => {
+    renderPanel({
+      run: makeRun({
+        status: "surveying",
+        surveyScope: "document_and_code",
+        repoSnapshot: null,
+      }),
+      assignee: { ...assignee, online: false },
+    });
+    expect(screen.getByText("panel.assigneeOffline")).toBeInTheDocument();
+    expect(screen.getByText("panel.offlineDocumentAndCodeNote")).toBeInTheDocument();
+  });
+
+  it("states the normalized snapshot binding note when the source document diverges after the gate", () => {
+    renderPanel();
+    expect(screen.getByTestId("snapshot-divergence-alert")).toHaveTextContent(
+      /snapshots\.bindingNote/,
+    );
+    expect(screen.getByText("snapshots.currentVersion")).toBeInTheDocument();
+  });
 });
