@@ -28,12 +28,14 @@ export type NodeType = ResourceGraphNodeType;
 export interface NodeTooltipProps {
   /** The hovered node's full (untruncated) title — already known from the node payload. */
   title: string;
+  /** Optional secondary line (e.g. proposal workflow type). */
+  subtitle?: string;
   /** Absolute screen position of the tooltip's top-left, in container pixels. */
   x: number;
   y: number;
 }
 
-export function NodeTooltip({ title, x, y }: NodeTooltipProps) {
+export function NodeTooltip({ title, subtitle, x, y }: NodeTooltipProps) {
   return (
     <div
       data-testid="node-tooltip"
@@ -44,6 +46,9 @@ export function NodeTooltip({ title, x, y }: NodeTooltipProps) {
       style={{ left: x, top: y }}
     >
       <p className="text-sm font-medium leading-snug text-foreground">{title}</p>
+      {subtitle && (
+        <p className="mt-1 text-xs text-muted-foreground">{subtitle}</p>
+      )}
     </div>
   );
 }

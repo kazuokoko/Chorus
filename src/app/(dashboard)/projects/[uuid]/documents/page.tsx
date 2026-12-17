@@ -5,7 +5,6 @@ import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { FilePlus } from "lucide-react";
 import { listDocuments } from "@/services/document.service";
 import { requireProjectPageAccess } from "../access-guard";
@@ -13,6 +12,7 @@ import { CreateDocumentDialog } from "./create-document-dialog";
 import { AnimatedEmptyState } from "@/components/animated-empty-state";
 import { DocumentGrid } from "./document-grid";
 import { docTypeConfig } from "./doc-type-config";
+import { ImportExternalDocumentDialog } from "./import-external-document-dialog";
 
 interface PageProps {
   params: Promise<{ uuid: string }>;
@@ -54,7 +54,10 @@ export default async function DocumentsPage({ params, searchParams }: PageProps)
           <h1 className="text-2xl font-semibold text-foreground">{t("documents.title")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t("documents.subtitle")}</p>
         </div>
-        <CreateDocumentDialog projectUuid={projectUuid} />
+        <div className="flex flex-wrap items-center gap-2">
+          <ImportExternalDocumentDialog projectUuid={projectUuid} />
+          <CreateDocumentDialog projectUuid={projectUuid} />
+        </div>
       </div>
 
       {/* Filter Tabs */}

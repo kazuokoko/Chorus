@@ -19,6 +19,14 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { ProjectTeamTab } from "@/components/agent-team/project-team-tab";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Switch } from "@/components/ui/switch";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -51,12 +59,16 @@ interface ProjectSettingsModalProps {
   projectUuid: string;
   projectName: string;
   projectDescription: string | null;
+  documentFirstEnabled?: boolean;
+  defaultWorkflowType?: string;
 }
 
 export function ProjectSettingsModal({
   projectUuid,
   projectName,
   projectDescription,
+  documentFirstEnabled: initialDocumentFirstEnabled = false,
+  defaultWorkflowType: initialDefaultWorkflowType = "idea_first",
 }: ProjectSettingsModalProps) {
   const t = useTranslations();
   const searchParams = useSearchParams();
@@ -81,6 +93,24 @@ export function ProjectSettingsModal({
   const [description, setDescription] = useState(projectDescription || "");
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [docFirstEnabled, setDocFirstEnabled] = useState(Boolean(initialDocumentFirstEnabled));
+  const [defaultWorkflowType, setDefaultWorkflowType] = useState(
+    initialDocumentFirstEnabled && initialDefaultWorkflowType === "document_first"
+      ? "document_first"
+      : "idea_first",
+  );
+  // Discard unsaved workflow toggles whenever the dialog closes (cancel/save)
+  // or the server props refresh, keeping the controls in sync with persisted state.
+  useEffect(() => {
+    if (open) return;
+    setDocFirstEnabled(Boolean(initialDocumentFirstEnabled));
+    setDefaultWorkflowType(
+      initialDocumentFirstEnabled && initialDefaultWorkflowType === "document_first"
+        ? "document_first"
+        : "idea_first",
+    );
+  }, [open, initialDocumentFirstEnabled, initialDefaultWorkflowType]);
+  const [generalError, setGeneralError] = useState<string | null>(null);
   const cwdSettingsRef = useRef<ProjectAgentCwdSettingsHandle>(null);
   const [cwdError, setCwdError] = useState<{ agentUuid: string; message: string } | null>(null);
   const [access, setAccess] = useState<ProjectAccessInfo | null>(null);
@@ -139,6 +169,7 @@ export function ProjectSettingsModal({
   const handleSave = async () => {
     setSaving(true);
     setCwdError(null);
+    setGeneralError(null);
     const cwdMutations = await cwdSettingsRef.current?.validate();
     if (!cwdMutations) {
       setSaving(false);
@@ -147,6 +178,8 @@ export function ProjectSettingsModal({
     const result = await updateProjectAction(projectUuid, {
       name,
       description: description || null,
+      documentFirstEnabled: docFirstEnabled,
+      defaultWorkflowType: docFirstEnabled ? defaultWorkflowType : "idea_first",
       agentCwds: {
         upserts: cwdMutations.upserts.map(({ agentUuid, validationRequestUuid }) => ({
           agentUuid,
@@ -164,6 +197,8 @@ export function ProjectSettingsModal({
       router.refresh();
     } else if (result.error.agentUuid) {
       setCwdError({ agentUuid: result.error.agentUuid, message: result.error.message });
+    } else {
+      setGeneralError(result.error.message || t("projectSettings.workflow.saveFailed"));
     }
   };
 
@@ -259,12 +294,107 @@ export function ProjectSettingsModal({
 
           <Separator className="bg-[#E5E2DC] dark:bg-[#26241f]" />
 
+          {/* Document-first workflow capability + default workflow type */}
+          <div className="flex flex-col gap-4">
+            <div>
+              <h3 className="text-[14px] font-semibold text-foreground">
+                {t("projectSettings.workflow.title")}
+              </h3>
+              <p className="mt-1 text-[12px] text-muted-foreground">
+                {t("projectSettings.workflow.description")}
+              </p>
+            </div>
+
+            <div className="flex items-start justify-between gap-4 rounded-xl border border-border p-4">
+              <div className="min-w-0">
+                <Label htmlFor="document-first-enabled" className="text-[13px] font-medium text-foreground">
+                  {t("projectSettings.workflow.enableLabel")}
+                </Label>
+                <p className="mt-1 text-[12px] text-muted-foreground">
+                  {t("projectSettings.workflow.enableDescription")}
+                </p>
+              </div>
+              <Switch
+                id="document-first-enabled"
+                checked={docFirstEnabled}
+                disabled={settingsLocked}
+                onCheckedChange={(checked) => {
+                  setDocFirstEnabled(checked);
+                  if (!checked) setDefaultWorkflowType("idea_first");
+                  setGeneralError(null);
+                }}
+                aria-label={t("projectSettings.workflow.enableLabel")}
+              />
+            </div>
+
+            <div className="rounded-xl border border-border p-4">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+                <div className="min-w-0">
+                  <Label htmlFor="default-workflow-type" className="text-[13px] font-medium text-foreground">
+                    {t("projectSettings.workflow.defaultLabel")}
+                  </Label>
+                  <p className="mt-1 text-[12px] text-muted-foreground">
+                    {t("projectSettings.workflow.defaultDescription")}
+                  </p>
+                </div>
+                <Select
+                  value={docFirstEnabled ? defaultWorkflowType : "idea_first"}
+                  onValueChange={(value) => {
+                    if (!docFirstEnabled && value === "document_first") {
+                      setGeneralError(t("projectSettings.workflow.invariantError"));
+                      return;
+                    }
+                    setDefaultWorkflowType(value);
+                    setGeneralError(null);
+                  }}
+                  disabled={settingsLocked || !docFirstEnabled}
+                >
+                  <SelectTrigger
+                    id="default-workflow-type"
+                    className="w-full shrink-0 border-border sm:w-48"
+                    aria-label={t("projectSettings.workflow.defaultLabel")}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="idea_first">
+                      {t("projectSettings.workflow.defaultIdeaFirst")}
+                    </SelectItem>
+                    <SelectItem value="document_first">
+                      {t("projectSettings.workflow.defaultDocumentFirst")}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {!docFirstEnabled && (
+                <p
+                  data-testid="workflow-disabled-reset-note"
+                  className="mt-3 rounded-lg border border-border bg-secondary px-3 py-2 text-[12px] text-muted-foreground"
+                >
+                  {t("projectSettings.workflow.disabledResetNote")}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <Separator className="bg-[#E5E2DC] dark:bg-[#26241f]" />
+
           <ProjectAgentCwdSettings
             disabled={settingsLocked}
             ref={cwdSettingsRef}
             projectUuid={projectUuid}
             agentError={cwdError}
           />
+
+          {generalError && (
+            <p
+              role="alert"
+              data-testid="settings-general-error"
+              className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-[12px] text-destructive"
+            >
+              {generalError}
+            </p>
+          )}
 
           <Button
             onClick={handleSave}

@@ -432,6 +432,19 @@
         "offline": "主机离线",
         "invalid": "目录不可用"
       }
+    },
+    "workflow": {
+      "title": "文档优先工作流",
+      "description": "控制项目是否可以启动文档优先工作流运行，以及新会话默认预选的工作流类型。",
+      "enableLabel": "启用文档优先工作流",
+      "enableDescription": "“实现文档”操作和文档优先运行 API 的白名单。关闭会隐藏新入口，但不会破坏进行中的运行。",
+      "defaultLabel": "默认工作流类型",
+      "defaultDescription": "仅用于预选，本身不会启用文档优先；更改它不会修改已有运行或提案。",
+      "defaultIdeaFirst": "想法优先",
+      "defaultDocumentFirst": "文档优先",
+      "disabledResetNote": "文档优先已关闭，因此默认值会在同一事务中重置为想法优先。请先启用该能力，再选择文档优先作为默认值。",
+      "invariantError": "必须启用文档优先，才能将其设为默认工作流类型。",
+      "saveFailed": "保存工作流设置失败"
     }
   },
   "fixedCwdAnchor": {
@@ -781,7 +794,14 @@
     "viewMode": "查看",
     "taskDraftSaved": "任务草稿已保存",
     "deleteProposal": "删除提案",
-    "deleteProposalDesc": "确定要删除此提案吗？此操作无法撤销。"
+    "deleteProposalDesc": "确定要删除此提案吗？此操作无法撤销。",
+    "sourceDocuments": "来源文档",
+    "viewWorkflowRun": "查看工作流运行",
+    "workflowTypeLabel": "工作流类型",
+    "workflowType": {
+      "ideaFirst": "想法优先",
+      "documentFirst": "文档优先"
+    }
   },
   "proposalValidation": {
     "title": "提交检查清单",
@@ -850,7 +870,44 @@
     "deleteDocumentDescription": "此操作将永久删除文档「{title}」，无法恢复。",
     "deleteSuccess": "文档已删除。",
     "deleteFailed": "删除文档失败。",
-    "deleteFailedNotFound": "该文档已不存在。"
+    "deleteFailedNotFound": "该文档已不存在。",
+    "importExternal": "导入外部文档",
+    "sourceMetadata": "来源元数据",
+    "sourceType": "来源",
+    "importDialog": {
+      "title": "导入外部文档",
+      "description": "粘贴 Markdown/文本或上传 .md/.txt 文件。原始内容与来源元数据将保存为不可变的文档版本快照。",
+      "titleLabel": "标题",
+      "titlePlaceholder": "例如：支付服务设计",
+      "docTypeLabel": "文档类型",
+      "sourceNameLabel": "来源名称",
+      "sourceNamePlaceholder": "例如：内部架构 Wiki",
+      "sourceUrlLabel": "来源 URL",
+      "sourceUrlPlaceholder": "https://example.com/design（可选）",
+      "importNoteLabel": "导入备注",
+      "importNotePlaceholder": "关于此文档的可选说明",
+      "pasteTab": "粘贴文本",
+      "uploadTab": "上传文件",
+      "pasteLabel": "文档内容",
+      "pastePlaceholder": "在此粘贴 Markdown 或纯文本…",
+      "uploadLabel": "Markdown 或文本文件",
+      "uploadHint": "支持格式：.md、.txt（最大 1 MB）。文件将按原样保存。",
+      "bytes": "字节",
+      "characters": "字符数",
+      "hashUnavailable": "不可用",
+      "submit": "导入文档",
+      "submitting": "正在导入…",
+      "submitFailed": "导入文档失败",
+      "titleRequired": "标题为必填项",
+      "contentRequired": "文档内容为必填项",
+      "fileTypeError": "仅支持 .md 和 .txt 文件",
+      "fileTooBig": "文档超过 1 MB 的最大导入大小",
+      "fileReadError": "无法读取所选文件",
+      "urlInvalid": "来源 URL 必须是有效的 http(s) 链接",
+      "sourceUpload": "外部上传",
+      "sourcePaste": "外部粘贴",
+      "fileNameLabel": "原始文件"
+    }
   },
   "references": {
     "citationLoading": "正在加载证据…",
@@ -948,10 +1005,22 @@
         "invalid": "无法保存团队。请检查名称、描述和成员权限后重试，已保留你的输入。"
       },
       "roles": {
-        "product": { "name": "产品", "description": "细化 Idea，撰写提案和文档；管理员确认由负责人处理。" },
-        "development": { "name": "开发", "description": "执行任务并提交验收。" },
-        "review": { "name": "评审", "description": "提供独立的评审结论评论；实际评论仍需项目编辑者权限。" },
-        "lead": { "name": "负责人", "description": "分配和确认 Idea，委派任务，审核提案和任务，并撰写完成报告。" }
+        "product": {
+          "name": "产品",
+          "description": "细化 Idea，撰写提案和文档；管理员确认由负责人处理。"
+        },
+        "development": {
+          "name": "开发",
+          "description": "执行任务并提交验收。"
+        },
+        "review": {
+          "name": "评审",
+          "description": "提供独立的评审结论评论；实际评论仍需项目编辑者权限。"
+        },
+        "lead": {
+          "name": "负责人",
+          "description": "分配和确认 Idea，委派任务，审核提案和任务，并撰写完成报告。"
+        }
       }
     },
     "displayName": {
@@ -1188,7 +1257,20 @@
       "elaboration_answered": "需求澄清已回答",
       "mentioned": "你被提及了",
       "agent_checkin": "Agent 已成功连接",
-      "report_created": "新报告"
+      "report_created": "新报告",
+      "document_workflow_survey_requested": "文档工作流调研已请求",
+      "document_workflow_elaboration_requested": "冲突澄清已请求",
+      "document_workflow_elaboration_answered": "冲突澄清已回答",
+      "document_workflow_survey_submitted": "调研已提交评审",
+      "document_workflow_survey_approved": "调研已批准",
+      "document_workflow_changes_requested": "已请求修改调研",
+      "document_workflow_proposal_submitted": "文档工作流提案已提交",
+      "document_workflow_proposal_rejected": "文档工作流提案已拒绝",
+      "document_workflow_proposal_revoked": "文档工作流提案已撤销",
+      "document_workflow_proposal_closed": "文档工作流提案已关闭",
+      "document_workflow_implementation_started": "文档工作流实现已开始",
+      "document_workflow_cancelled": "文档工作流已取消",
+      "document_workflow_done": "文档工作流已完成"
     },
     "preferences": {
       "title": "通知偏好",
@@ -2507,6 +2589,192 @@
       "operationFailed": "操作未能完成。请检查网络、刷新用户列表后重试。",
       "loadFailed": "无法加载用户。请检查网络后重试。",
       "accessFailed": "无法检查用户管理权限。请检查网络后重试。"
+    }
+  },
+  "documentWorkflow": {
+    "implementDocument": "实现文档",
+    "page": {
+      "title": "文档工作流运行"
+    },
+    "workflowType": {
+      "document_first": "文档优先工作流",
+      "idea_first": "想法优先工作流"
+    },
+    "status": {
+      "surveying": "调研中",
+      "clarifying": "澄清中",
+      "survey_review": "调研评审",
+      "planning": "规划中",
+      "proposal_review": "提案评审",
+      "implementing": "实现中",
+      "verifying": "验证中",
+      "done": "已完成",
+      "cancelled": "已取消"
+    },
+    "panel": {
+      "title": "文档工作流",
+      "revisionCount": "{count} 次修订",
+      "assignee": "编排 Agent",
+      "assigneeOnline": "在线",
+      "assigneeWaiting": "等待中 — Agent 离线",
+      "assigneeOffline": "离线",
+      "offlineQueueNote": "所选 Agent 当前离线。document_only 运行会在此等待，并在 Agent 重新连接后投递唤醒。",
+      "offlineDocumentAndCodeNote": "执行目标离线。代码扫描需要在线且已解析 cwd 的 host。",
+      "cancelRun": "取消运行",
+      "cancelledTitle": "运行已取消",
+      "cancelReasonLabel": "原因",
+      "cancelDialogTitle": "取消工作流运行？",
+      "cancelImplementingWarning": "已物化的任务不会被关闭，仍保持打开。如需回滚计划，请先撤销提案。仅在需要停止工作流运行时确认。",
+      "cancelDialogDescription": "取消将停止后续工作流唤醒与状态转换。已物化的任务不会被删除或关闭。",
+      "cancelReasonPlaceholder": "可选的取消原因",
+      "keepRun": "保留运行",
+      "cancelling": "正在取消…",
+      "confirmCancel": "取消运行"
+    },
+    "implementDialog": {
+      "title": "实现文档",
+      "description": "为“{title}”启动文档优先工作流运行。",
+      "activeRunExists": "此文档已存在进行中的工作流运行。请先取消或完成后再启动新的运行。",
+      "loadAgentsFailed": "加载 Agent 失败",
+      "loadTargetFailed": "加载 Agent 实例失败",
+      "startFailed": "启动工作流运行失败",
+      "agentLabel": "编排 Agent",
+      "agentDescription": "该 Agent 负责调研文档（启用时含代码）、标准化设计并协调实现。",
+      "loadingAgents": "正在加载 Agent…",
+      "agentPlaceholder": "选择 Agent",
+      "noAgents": "没有可用 Agent",
+      "capabilityOk": "此 Agent 具备所需权限和项目访问权。",
+      "missingPermissions": "缺少所需权限：{permissions}",
+      "noProjectAccess": "此 Agent 没有该项目的编辑访问权。",
+      "surveyScopeLabel": "调研范围",
+      "scopeDocumentOnly": "仅文档",
+      "scopeDocumentOnlyDesc": "仅调研文档，不扫描代码库。允许离线排队。",
+      "scopeDocumentAndCode": "文档与代码",
+      "scopeDocumentAndCodeDesc": "在在线且已解析的 host 和 cwd 上同时校验代码库。",
+      "executionTargetLabel": "执行目标",
+      "agentTargetLabel": "Agent（项目固定 cwd）",
+      "agentTargetDesc": "以普通 Agent 运行。document_and_code 需要项目已配置在线的固定 cwd 目标。",
+      "instanceTargetLabel": "指定 Agent 实例",
+      "instanceTargetDesc": "将运行固定到一个在线 Agent 实例（host + cwd）。",
+      "loadingTarget": "正在加载执行目标…",
+      "projectFixedReady": "固定目标：{host} · {cwd}",
+      "projectFixedMissing": "未为此 Agent 解析到在线的项目固定 cwd 目标。",
+      "noOnlineInstances": "此 Agent 没有在线且已解析 host 与 cwd 的实例。",
+      "repoScanTitle": "代码库扫描配置",
+      "repoScanDescription": "Agent 校验扫描的可选范围提示。服务端不会克隆或扫描代码库。",
+      "includeLabel": "包含路径",
+      "includePlaceholder": "src, docs（逗号分隔）",
+      "excludeLabel": "排除路径",
+      "excludePlaceholder": "node_modules, dist",
+      "depthLabel": "最大深度",
+      "depthPlaceholder": "例如 4",
+      "cwdHintLabel": "CWD 提示",
+      "cwdHintPlaceholder": "可选路径提示",
+      "offlineQueueNotice": "此 Agent 当前离线。由于调研范围为 document_only，运行将在此等待，并在 Agent 重连后唤醒。",
+      "cwdRequirementError": "文档与代码调研需要在线且已解析 host 与 cwd 的执行目标。请选择具体在线实例、配置项目固定 cwd，或切换到仅文档。",
+      "selectInstance": "请为文档与代码调研选择一个在线 Agent 实例。",
+      "start": "启动工作流",
+      "starting": "正在启动…"
+    },
+    "survey": {
+      "title": "调研配置",
+      "scopeDocumentOnly": "仅文档",
+      "scopeDocumentAndCode": "文档与代码",
+      "repoScanConfig": "代码库扫描配置"
+    },
+    "repoAttestation": {
+      "title": "代码库扫描校验",
+      "agentAttested": "Agent 校验",
+      "noCodeScan": "此 document_only 运行未请求代码扫描。",
+      "noAttestation": "尚未记录代码库扫描校验。",
+      "host": "主机",
+      "cwd": "工作目录",
+      "remote": "代码库",
+      "branch": "分支",
+      "commit": "提交",
+      "scannedAt": "扫描时间",
+      "fileCount": "扫描文件数",
+      "manifestHash": "清单哈希",
+      "evidencePaths": "证据路径",
+      "exclusions": "排除项"
+    },
+    "snapshots": {
+      "title": "绑定的文档快照",
+      "currentVersion": "当前文档：v{version}",
+      "diverged": "当前文档为 v{current}，但已批准的标准化快照为 v{normalized}。",
+      "bindingNote": "已批准的计划仍绑定到标准化快照；之后的编辑不会悄然改写它。",
+      "documentDeleted": "源文档已不存在。以下审计快照仍可读取。",
+      "input": "输入快照",
+      "normalized": "标准化快照",
+      "missing": "输入快照不可用。",
+      "noNormalized": "尚未捕获标准化快照。",
+      "reason": "原因",
+      "created": "捕获时间",
+      "hash": "内容哈希",
+      "viewSnapshot": "查看快照",
+      "dialogDescription": "类型：{type} · 原因：{reason}"
+    },
+    "findings": {
+      "title": "调研发现",
+      "empty": "尚未记录调研发现。",
+      "scopeUnderstood": "已理解范围",
+      "existingImplementation": "现有实现",
+      "missingPieces": "缺失部分",
+      "contradictions": "矛盾点",
+      "ambiguities": "模糊点",
+      "assumptions": "假设",
+      "risks": "风险",
+      "recommendedChanges": "建议的标准化修改",
+      "repoScanAttestation": "代码库扫描校验"
+    },
+    "report": {
+      "title": "调研报告",
+      "empty": "尚未提交调研报告。"
+    },
+    "elaboration": {
+      "noElaboration": "此运行尚未开启冲突澄清轮次。",
+      "title": "冲突澄清",
+      "answeredCounter": "已答 {answered} / {total}",
+      "roundLabel": "第 {number} 轮",
+      "pending": "等待回答",
+      "answered": "已回答",
+      "unanswered": "未回答",
+      "customOption": "自定义回答",
+      "customPlaceholder": "输入你的回答…",
+      "customAnswerRequired": "此问题需要填写自定义回答",
+      "answerAtLeastOne": "提交前请至少回答一个问题",
+      "submit": "提交回答",
+      "submitting": "正在提交…",
+      "answerFailed": "提交回答失败",
+      "readOnly": "只有项目编辑者可以回答此澄清轮次。"
+    },
+    "gates": {
+      "title": "调研评审关卡",
+      "reviewedAt": "评审时间",
+      "reviewPrompt": "查看标准化快照、发现和调研报告，然后批准或请求修改。",
+      "approveSurvey": "批准调研",
+      "requestChanges": "请求修改",
+      "onlyReviewers": "只有人类编辑者或管理员可以批准或请求修改调研。",
+      "statusHint": "当运行处于调研评审时可执行关卡操作。当前状态：{status}。",
+      "approveDialogTitle": "批准调研",
+      "approveDialogDescription": "批准后运行进入规划阶段，并唤醒编排 Agent 编写实现提案。",
+      "approveNoteLabel": "评审备注（可选）",
+      "approveNotePlaceholder": "给 Agent 的可选备注",
+      "approving": "正在批准…",
+      "confirmApprove": "批准调研",
+      "requestChangesDialogTitle": "请求修改",
+      "requestChangesDialogDescription": "运行将退回调研阶段，修订次数加一，并唤醒编排 Agent 处理反馈。",
+      "requestChangesNoteLabel": "需要修改什么？",
+      "requestChangesNotePlaceholder": "描述调研或标准化文档中需要修改的内容",
+      "submitting": "正在提交…",
+      "confirmRequestChanges": "请求修改",
+      "noteRequired": "请求修改时必须填写备注"
+    },
+    "links": {
+      "title": "可追溯性",
+      "viewProposal": "查看提案",
+      "viewTasks": "查看任务",
+      "viewDocument": "查看文档"
     }
   }
 }

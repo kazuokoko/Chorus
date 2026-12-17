@@ -83,6 +83,8 @@ import { NodeTooltip } from "./node-tooltip";
 export type ForceNode = TreeLayoutNode & {
   /** Per-node status string (idea badgeHint / proposal status / task status / document type). */
   status?: string;
+  /** Proposal-only: workflow type snapshot ("idea_first" | "document_first"). */
+  workflowType?: string;
 };
 export type ForceLink = TreeLayoutLink;
 
@@ -1357,6 +1359,15 @@ export function MindMapCanvas({
       {hoveredNode && tooltipAnchor && (
         <NodeTooltip
           title={hoveredNode.title}
+          subtitle={
+            hoveredNode.type === "proposal" && hoveredNode.workflowType
+              ? t(
+                  hoveredNode.workflowType === "document_first"
+                    ? "proposals.workflowType.documentFirst"
+                    : "proposals.workflowType.ideaFirst",
+                )
+              : undefined
+          }
           x={tooltipAnchor.x}
           y={tooltipAnchor.y}
         />
