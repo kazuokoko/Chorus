@@ -11,6 +11,9 @@ vi.mock("@/lib/prisma", () => ({ prisma: { user: { findMany: mocks.users }, agen
 vi.mock("@/services/activity.service", () => ({ listActivities: mocks.activities }));
 vi.mock("../../access-guard", () => ({ requireProjectPageAccess: mocks.access }));
 vi.mock("@/components/formatted-date-time", () => ({ FormattedDateTime: () => null }));
+vi.mock("@/hooks/use-progress-router", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+}));
 vi.mock("@/components/user-identity-avatar", () => ({
   UserIdentityAvatar: ({ userUuid, avatarSeed }: UserAvatarProps) => <span data-testid="human-avatar" data-user={userUuid} data-seed={avatarSeed} />,
 }));
