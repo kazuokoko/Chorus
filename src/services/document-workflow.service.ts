@@ -394,10 +394,22 @@ export interface DocumentWorkflowAssigneeView {
  * Resolve the run's assignee to a displayable agent/instance with live presence.
  * `agent_instance` resolves to its owning agent (never presented as a bare UUID);
  * presence is derived from the daemon connection registry's effective status.
+ *
+ * Bare `agent` runs pinned with `cwdSource=project_fixed` only count as online
+ * when an effective online daemon connection matches both the pinned `cwdHost`
+ * and `runtimeCwd`. Unpinned bare agents (missing pin fields or another source)
+ * keep the existing any-online fallback, and `agent_instance` behavior is
+ * unchanged.
  */
 export async function resolveDocumentWorkflowAssigneeView(
   companyUuid: string,
-  run: { assigneeType: string; assigneeUuid: string },
+  run: {
+    assigneeType: string;
+    assigneeUuid: string;
+    cwdSource?: string | null;
+    cwdHost?: string | null;
+    runtimeCwd?: string | null;
+  },
 ): Promise<DocumentWorkflowAssigneeView> {
   const agentUuid = await resolveRunOwnerAgentUuid(companyUuid, run);
   let host: string | null = null;
@@ -422,6 +434,15 @@ export async function resolveDocumentWorkflowAssigneeView(
     ? await listConnectionsForAgent(companyUuid, agentUuid)
     : [];
   const onlineConnections = connections.filter((c) => c.effectiveStatus === "online");
+  const projectFixedPin =
+    run.assigneeType === "agent" &&
+    run.cwdSource === "project_fixed" &&
+    typeof run.cwdHost === "string" &&
+    run.cwdHost.length > 0 &&
+    typeof run.runtimeCwd === "string" &&
+    run.runtimeCwd.length > 0
+      ? { host: run.cwdHost, cwd: run.runtimeCwd }
+      : null;
   const online =
     run.assigneeType === "agent_instance"
       ? onlineConnections.some(
@@ -429,7 +450,11 @@ export async function resolveDocumentWorkflowAssigneeView(
             (instanceUuid !== null && c.agentInstanceUuid === instanceUuid) ||
             (!instanceUuid && host !== null && c.host === host && c.cwd === cwd),
         )
-      : onlineConnections.length > 0;
+      : projectFixedPin
+        ? onlineConnections.some(
+            (c) => c.host === projectFixedPin.host && c.cwd === projectFixedPin.cwd,
+          )
+        : onlineConnections.length > 0;
   const agentName = agent?.name ?? null;
   return {
     assigneeType: run.assigneeType,

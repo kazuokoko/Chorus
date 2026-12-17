@@ -1467,6 +1467,121 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
     expect(run.assigneeUuid).toBe(instance.uuid);
   });
 
+  it("matches project_fixed bare-agent presence to an effective online connection on both host and cwd", async () => {
+    const fx = await seedFixture("PinnedPresence");
+    const createConnection = (
+      host: string,
+      cwd: string,
+      overrides: { status?: string; lastSeenAt?: Date; agentInstanceUuid?: string } = {},
+    ) =>
+      db.daemonConnection.create({
+        data: {
+          companyUuid: fx.companyUuid,
+          agentUuid: fx.agentUuid,
+          clientType: "claude_code",
+          host,
+          cwd,
+          status: overrides.status ?? "online",
+          lastSeenAt: overrides.lastSeenAt ?? new Date(),
+          ...(overrides.agentInstanceUuid ? { agentInstanceUuid: overrides.agentInstanceUuid } : {}),
+        },
+      });
+    const clearConnections = () =>
+      db.daemonConnection.deleteMany({
+        where: { companyUuid: fx.companyUuid, agentUuid: fx.agentUuid },
+      });
+    const pinnedRun = {
+      assigneeType: "agent",
+      assigneeUuid: fx.agentUuid,
+      cwdSource: "project_fixed",
+      cwdHost: "host-fixed",
+      runtimeCwd: "/work/fixed",
+    };
+
+    // Both pinned host and cwd match an effective online connection.
+    await createConnection("host-fixed", "/work/fixed");
+    expect(
+      (await documentWorkflow.resolveDocumentWorkflowAssigneeView(fx.companyUuid, pinnedRun)).online,
+    ).toBe(true);
+
+    // Host-only mismatch (connection serves a different cwd).
+    await clearConnections();
+    await createConnection("host-fixed", "/work/other");
+    expect(
+      (await documentWorkflow.resolveDocumentWorkflowAssigneeView(fx.companyUuid, pinnedRun)).online,
+    ).toBe(false);
+
+    // Cwd-only mismatch (connection serves the pinned cwd on a different host).
+    await clearConnections();
+    await createConnection("host-other", "/work/fixed");
+    expect(
+      (await documentWorkflow.resolveDocumentWorkflowAssigneeView(fx.companyUuid, pinnedRun)).online,
+    ).toBe(false);
+
+    // A matching connection that is not effectively online must not count.
+    await clearConnections();
+    await createConnection("host-fixed", "/work/fixed", { status: "offline" });
+    expect(
+      (await documentWorkflow.resolveDocumentWorkflowAssigneeView(fx.companyUuid, pinnedRun)).online,
+    ).toBe(false);
+    await clearConnections();
+    await createConnection("host-fixed", "/work/fixed", {
+      lastSeenAt: new Date(Date.now() - 10 * 60_000),
+    });
+    expect(
+      (await documentWorkflow.resolveDocumentWorkflowAssigneeView(fx.companyUuid, pinnedRun)).online,
+    ).toBe(false);
+
+    // Missing pin fields or a non-project_fixed bare agent keep any-online fallback.
+    await clearConnections();
+    await createConnection("host-other", "/work/other");
+    for (const fallbackRun of [
+      { assigneeType: "agent", assigneeUuid: fx.agentUuid },
+      { assigneeType: "agent", assigneeUuid: fx.agentUuid, cwdSource: "registered_instance" },
+      { assigneeType: "agent", assigneeUuid: fx.agentUuid, cwdSource: "project_fixed" },
+      {
+        assigneeType: "agent",
+        assigneeUuid: fx.agentUuid,
+        cwdSource: "project_fixed",
+        cwdHost: "host-fixed",
+      },
+      {
+        assigneeType: "agent",
+        assigneeUuid: fx.agentUuid,
+        cwdSource: "project_fixed",
+        runtimeCwd: "/work/fixed",
+      },
+    ]) {
+      expect(
+        (await documentWorkflow.resolveDocumentWorkflowAssigneeView(fx.companyUuid, fallbackRun))
+          .online,
+      ).toBe(true);
+    }
+
+    // agent_instance presence ignores project_fixed pin fields and stays instance-scoped.
+    const instance = await db.agentInstance.create({
+      data: {
+        companyUuid: fx.companyUuid,
+        agentUuid: fx.agentUuid,
+        host: "host-instance",
+        cwd: "/work/instance",
+      },
+    });
+    await clearConnections();
+    await createConnection("host-instance", "/work/instance", {
+      agentInstanceUuid: instance.uuid,
+    });
+    expect(
+      (
+        await documentWorkflow.resolveDocumentWorkflowAssigneeView(fx.companyUuid, {
+          ...pinnedRun,
+          assigneeType: "agent_instance",
+          assigneeUuid: instance.uuid,
+        })
+      ).online,
+    ).toBe(true);
+  });
+
   it("validates survey/gate/service edge cases and handles empty or no-run document deletions", async () => {
     const fx = await seedFixture("Edges");
     const doc = await createDoc(fx, "Edges Doc", "prd");
