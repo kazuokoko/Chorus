@@ -353,6 +353,7 @@ export async function validateProposal(
             level: "error",
             message: `Input document "${inputUuid}" was not found`,
             field: inputUuid,
+            params: { variant: "missing" },
           });
         } else if (doc.projectUuid !== proposal.projectUuid) {
           issues.push({
@@ -374,12 +375,14 @@ export async function validateProposal(
           id: "E-DOC-RUN",
           level: "error",
           message: "Linked document workflow run was not found",
+          params: { variant: "not_found" },
         });
       } else if (run.projectUuid !== proposal.projectUuid) {
         issues.push({
           id: "E-DOC-RUN",
           level: "error",
           message: "Linked document workflow run belongs to a different project",
+          params: { variant: "project" },
         });
       } else {
         if (!run.surveyReviewedAt || !["planning", "proposal_review", "implementing", "verifying", "done"].includes(run.status)) {
@@ -395,6 +398,7 @@ export async function validateProposal(
             level: "error",
             message: "Document-first proposal inputUuids must reference the run's normalized input document",
             field: run.documentUuid,
+            params: { variant: "run" },
           });
         }
         const normalizedSnapshot = run.normalizedDocumentVersionUuid
@@ -1765,22 +1769,71 @@ export async function closeProposal(
   return formatProposalResponse(proposal);
 }
 
-// Delete Proposal (only draft or closed)
+// Delete Proposal (only draft or closed). Pending/approved proposals must use
+// the audited reject / revoke / close lifecycle transitions instead of a raw
+// delete. Deleting a draft/closed document-first proposal transactionally
+// releases the run's weak proposalUuid link and heals an orphaned
+// proposal_review run back to planning so the run is never wedged.
 export async function deleteProposal(
   proposalUuid: string,
   companyUuid: string
 ): Promise<void> {
-  const proposal = await prisma.proposal.findFirst({
-    where: { uuid: proposalUuid, companyUuid },
+  const deleted = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "uuid" FROM "Proposal" WHERE "uuid" = ${proposalUuid} AND "companyUuid" = ${companyUuid} FOR UPDATE`;
+    const proposal = await tx.proposal.findFirst({
+      where: { uuid: proposalUuid, companyUuid },
+    });
+
+    if (!proposal) {
+      throw new Error("Proposal not found");
+    }
+
+    if (proposal.status !== "draft" && proposal.status !== "closed") {
+      throw new ApiError(
+        "INVALID_STATUS_TRANSITION",
+        `Only draft or closed proposals can be deleted (current status '${proposal.status}'); use the audited reject, revoke, or close lifecycle actions instead`,
+        400,
+      );
+    }
+
+    const linkedRunUuid =
+      (proposal as { documentWorkflowRunUuid?: string | null }).documentWorkflowRunUuid ?? null;
+
+    if (linkedRunUuid) {
+      await tx.$queryRaw`SELECT "uuid" FROM "DocumentWorkflowRun" WHERE "uuid" = ${linkedRunUuid} AND "companyUuid" = ${companyUuid} FOR UPDATE`;
+      const run = await tx.documentWorkflowRun.findFirst({
+        where: { uuid: linkedRunUuid, companyUuid },
+      });
+      if (run && run.proposalUuid === proposalUuid) {
+        if (run.status === "implementing" || run.status === "verifying") {
+          throw new ApiError(
+            "INVALID_STATUS_TRANSITION",
+            `Cannot delete a proposal linked to an active '${run.status}' document workflow run; cancel or finish the run first`,
+            400,
+          );
+        }
+        await tx.documentWorkflowRun.update({
+          where: { uuid: run.uuid },
+          data: {
+            proposalUuid: null,
+            ...(run.status === "proposal_review" ? { status: "planning" } : {}),
+          },
+        });
+      } else if (run && run.proposalUuid == null && run.status === "proposal_review") {
+        // Heal a stale unclaimed proposal_review run so it can accept a new
+        // draft instead of being permanently wedged on the deleted proposal.
+        await tx.documentWorkflowRun.update({
+          where: { uuid: run.uuid },
+          data: { status: "planning" },
+        });
+      }
+    }
+
+    await tx.proposal.delete({ where: { uuid: proposalUuid } });
+    return proposal;
   });
 
-  if (!proposal) {
-    throw new Error("Proposal not found");
-  }
-
-  await prisma.proposal.delete({ where: { uuid: proposalUuid } });
-
-  eventBus.emitChange({ companyUuid: proposal.companyUuid, projectUuid: proposal.projectUuid, entityType: "proposal", entityUuid: proposal.uuid, action: "deleted" });
+  eventBus.emitChange({ companyUuid: deleted.companyUuid, projectUuid: deleted.projectUuid, entityType: "proposal", entityUuid: deleted.uuid, action: "deleted" });
 }
 
 // ===== Draft Management Functions =====

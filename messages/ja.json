@@ -829,7 +829,13 @@
     "E-DEP-SELF": "タスク「{title}」が自分自身に依存しています",
     "E-DEP-CYCLE": "タスクドラフトに循環依存があります：{cycle}",
     "W-IMPL": "実装作業として指定されたタスクがありません。提出前に、既存のタスクが実装作業をカバーしていることを確認してください。",
-    "I-KIND": "種類（kind）が指定されたタスクがないため、実装作業の有無を確認できません。各タスクの kind を implementation、verification、docs、other のいずれかに設定してください。"
+    "I-KIND": "種類（kind）が指定されたタスクがないため、実装作業の有無を確認できません。各タスクの kind を implementation、verification、docs、other のいずれかに設定してください。",
+    "E-DOC-INPUT": "{variant, select, missing {入力文書「{title}」が見つかりません} other {ドキュメントファースト提案の入力には、関連するワークフロー実行の入力文書「{title}」を含める必要があります}}",
+    "E-DOC-PROJECT": "入力文書「{title}」は提案と同じプロジェクトに属している必要があります",
+    "E-DOC-RUN": "{variant, select, not_found {関連するドキュメントワークフロー実行が見つかりません} other {関連するドキュメントワークフロー実行は別のプロジェクトに属しています}}",
+    "E-DOC-SURVEY": "提案を提出する前に、関連するドキュメントワークフロー実行の調査承認が必要です",
+    "E-DOC-TYPE": "関連するドキュメントワークフロー実行には有効な正規化済み tech_design/spec スナップショットがありません",
+    "E-DOC-ACTIVE": "このドキュメントワークフロー実行には既に別の有効な提案があります"
   },
   "documents": {
     "title": "文書",

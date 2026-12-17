@@ -168,14 +168,16 @@ export function ProposalActions({ proposalUuid, projectUuid, status, materialize
               {t("proposals.revokeProposal")}
             </DropdownMenuItem>
           )}
-          {(status === "draft" || status === "pending" || status === "approved") && <DropdownMenuSeparator />}
-          <DropdownMenuItem
-            variant="destructive"
-            onClick={() => setDeleteDialogOpen(true)}
-          >
-            <Trash2 className="h-4 w-4" />
-            {t("proposals.deleteProposal")}
-          </DropdownMenuItem>
+          {status === "draft" && <DropdownMenuSeparator />}
+          {(status === "draft" || status === "closed") && (
+            <DropdownMenuItem
+              variant="destructive"
+              onClick={() => setDeleteDialogOpen(true)}
+            >
+              <Trash2 className="h-4 w-4" />
+              {t("proposals.deleteProposal")}
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
 

@@ -45,6 +45,10 @@ const { mockPrisma, mockEventBus, mockFormatCreatedBy, mockFormatReview, mockRes
       findMany: vi.fn(),
       deleteMany: vi.fn(),
     },
+    documentWorkflowRun: {
+      findFirst: vi.fn(),
+      update: vi.fn(),
+    },
     sessionTaskCheckin: {
       deleteMany: vi.fn(),
     },
@@ -169,6 +173,8 @@ function validTaskDraft(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockPrisma.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma));
+  mockPrisma.documentWorkflowRun.findFirst.mockResolvedValue(null);
   // Restore default mock implementations that vi.clearAllMocks removes
   mockFormatCreatedBy.mockResolvedValue({ type: "agent", uuid: "actor-uuid", name: "Agent" });
   mockFormatReview.mockResolvedValue(null);
@@ -1765,6 +1771,7 @@ describe("deleteProposal", () => {
     const proposal = dbProposal({ status: "draft" });
     mockPrisma.proposal.findFirst.mockResolvedValue(proposal);
     mockPrisma.proposal.delete.mockResolvedValue(proposal);
+    mockPrisma.documentWorkflowRun.findFirst.mockResolvedValue(null);
 
     await deleteProposal("proposal-uuid", COMPANY_UUID);
 
@@ -1779,18 +1786,100 @@ describe("deleteProposal", () => {
     );
   });
 
-  it("should delete a proposal in any status", async () => {
-    for (const status of ["closed", "pending", "approved"]) {
-      const proposal = dbProposal({ status });
-      mockPrisma.proposal.findFirst.mockResolvedValue(proposal);
-      mockPrisma.proposal.delete.mockResolvedValue(proposal);
+  it("should allow deleting closed proposals", async () => {
+    const proposal = dbProposal({ status: "closed" });
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposal);
+    mockPrisma.proposal.delete.mockResolvedValue(proposal);
+    mockPrisma.documentWorkflowRun.findFirst.mockResolvedValue(null);
 
-      await deleteProposal("proposal-uuid", COMPANY_UUID);
+    await deleteProposal("proposal-uuid", COMPANY_UUID);
 
-      expect(mockPrisma.proposal.delete).toHaveBeenCalledWith({
-        where: { uuid: "proposal-uuid" },
-      });
-    }
+    expect(mockPrisma.proposal.delete).toHaveBeenCalledWith({
+      where: { uuid: "proposal-uuid" },
+    });
+  });
+
+  it.each(["pending", "approved"])("should reject deleting a %s proposal and require audited lifecycle actions", async (status) => {
+    const proposal = dbProposal({ status });
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposal);
+
+    await expect(deleteProposal("proposal-uuid", COMPANY_UUID)).rejects.toThrow(
+      /Only draft or closed proposals can be deleted/i,
+    );
+    expect(mockPrisma.proposal.delete).not.toHaveBeenCalled();
+    expect(mockEventBus.emitChange).not.toHaveBeenCalled();
+  });
+
+  it("clears the run proposal link when deleting a linked draft proposal", async () => {
+    const proposal = dbProposal({
+      uuid: "proposal-uuid",
+      status: "draft",
+      workflowType: "document_first",
+      documentWorkflowRunUuid: "run-1",
+    });
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposal);
+    mockPrisma.proposal.delete.mockResolvedValue(proposal);
+    mockPrisma.documentWorkflowRun.findFirst.mockResolvedValue({
+      uuid: "run-1",
+      status: "planning",
+      proposalUuid: proposal.uuid,
+    });
+    mockPrisma.documentWorkflowRun.update.mockResolvedValue({});
+
+    await deleteProposal("proposal-uuid", COMPANY_UUID);
+
+    expect(mockPrisma.documentWorkflowRun.update).toHaveBeenCalledWith({
+      where: { uuid: "run-1" },
+      data: { proposalUuid: null },
+    });
+    expect(mockPrisma.proposal.delete).toHaveBeenCalledWith({
+      where: { uuid: "proposal-uuid" },
+    });
+  });
+
+  it("heals a proposal_review run back to planning while clearing its proposal link", async () => {
+    const proposal = dbProposal({
+      uuid: "proposal-uuid",
+      status: "closed",
+      workflowType: "document_first",
+      documentWorkflowRunUuid: "run-1",
+    });
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposal);
+    mockPrisma.proposal.delete.mockResolvedValue(proposal);
+    mockPrisma.documentWorkflowRun.findFirst.mockResolvedValue({
+      uuid: "run-1",
+      status: "proposal_review",
+      proposalUuid: proposal.uuid,
+    });
+    mockPrisma.documentWorkflowRun.update.mockResolvedValue({});
+
+    await deleteProposal("proposal-uuid", COMPANY_UUID);
+
+    expect(mockPrisma.documentWorkflowRun.update).toHaveBeenCalledWith({
+      where: { uuid: "run-1" },
+      data: { proposalUuid: null, status: "planning" },
+    });
+  });
+
+  it.each(["implementing", "verifying"])("blocks deleting a proposal linked to a %s run", async (runStatus) => {
+    const proposal = dbProposal({
+      uuid: "proposal-uuid",
+      status: "closed",
+      workflowType: "document_first",
+      documentWorkflowRunUuid: "run-1",
+    });
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposal);
+    mockPrisma.documentWorkflowRun.findFirst.mockResolvedValue({
+      uuid: "run-1",
+      status: runStatus,
+      proposalUuid: proposal.uuid,
+    });
+
+    await expect(deleteProposal("proposal-uuid", COMPANY_UUID)).rejects.toThrow(
+      new RegExp(`active '${runStatus}' document workflow run`, "i"),
+    );
+    expect(mockPrisma.documentWorkflowRun.update).not.toHaveBeenCalled();
+    expect(mockPrisma.proposal.delete).not.toHaveBeenCalled();
   });
 
   it("should throw when proposal not found", async () => {

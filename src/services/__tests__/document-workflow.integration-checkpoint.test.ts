@@ -769,6 +769,26 @@ describe("external document-first journey end-to-end (AC-1, AC-5)", () => {
     expect(projectDocs[0].uuid).toBe(importedDoc.uuid);
     expect(await db.document.count({ where: { proposalUuid: proposal.uuid } })).toBe(0);
 
+    // An in-place edit at the same version (e.g. REST PATCH without
+    // incrementVersion) still diverges via contentHash comparison.
+    await documentService.updateDocument(importedDoc.uuid, {
+      content: "# Same-version post-gate edit",
+      createdByType: "user",
+      createdByUuid: fx.userUuid,
+    });
+    const sameVersionEditRun = (await readJson(
+      await getRunRoute(
+        getRequest(`http://localhost/api/document-workflow-runs/${run.uuid}`),
+        routeContext({ runUuid: run.uuid }),
+      ),
+    )).data as {
+      currentDocument: { version: number; divergedFromNormalized: boolean; contentHash: string };
+    };
+    expect(sameVersionEditRun.currentDocument).toMatchObject({
+      version: 2,
+      divergedFromNormalized: true,
+    });
+
     // Agent binding: post-gate edits diverge, but the approved plan still binds to normalized snapshot v2.
     await documentService.updateDocument(importedDoc.uuid, {
       content: "# Post-gate edit that must not rewrite the approved plan",

@@ -235,6 +235,10 @@ export async function deleteProposalAction(proposalUuid: string, projectUuid: st
       return { success: false, error: "Proposal not found" };
     }
 
+    if (proposal.status !== "draft" && proposal.status !== "closed") {
+      return { success: false, error: "Only draft or closed proposals can be deleted" };
+    }
+
     await deleteProposal(proposalUuid, auth.companyUuid);
 
     revalidatePath(`/projects/${projectUuid}/proposals`);

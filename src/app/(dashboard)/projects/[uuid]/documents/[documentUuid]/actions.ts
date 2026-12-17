@@ -25,7 +25,12 @@ export async function updateDocumentAction(
       return { success: false, error: "Document not found" };
     }
 
-    await updateDocument(documentUuid, { content });
+    await updateDocument(documentUuid, {
+      content,
+      incrementVersion: true,
+      createdByType: auth.type,
+      createdByUuid: auth.actorUuid,
+    });
 
     revalidatePath(`/projects/${projectUuid}/documents/${documentUuid}`);
     revalidatePath(`/projects/${projectUuid}/documents`);

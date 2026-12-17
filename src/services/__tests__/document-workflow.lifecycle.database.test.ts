@@ -2108,6 +2108,105 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
     expect(materialized).toEqual({ tasks: [], documents: [] });
   });
 
+  it("guards linked proposal deletion by status and transactionally releases or preserves the workflow run link", async () => {
+    const { fx, doc, runUuid } = await readyForProposal("DeleteProposal");
+    const draftTask = (title: string) => ({
+      title,
+      description: `${title} description`,
+      acceptanceCriteriaItems: [{ description: `${title} AC`, required: true }],
+    });
+    const createLinked = (title: string) =>
+      proposalService.createProposal({
+        companyUuid: fx.companyUuid,
+        projectUuid: fx.projectUuid,
+        title,
+        inputType: "document",
+        inputUuids: [doc.uuid],
+        documentWorkflowRunUuid: runUuid,
+        workflowType: "document_first",
+        taskDrafts: [draftTask(`${title} task`)],
+        createdByUuid: fx.agentUuid,
+        createdByType: "agent",
+      });
+
+    // Draft deletion clears the run's weak proposalUuid link.
+    const draft = await createLinked("Draft delete");
+    expect((await db.documentWorkflowRun.findUniqueOrThrow({ where: { uuid: runUuid } })).proposalUuid).toBe(
+      draft.uuid,
+    );
+    await proposalService.deleteProposal(draft.uuid, fx.companyUuid);
+    expect(await db.proposal.findUnique({ where: { uuid: draft.uuid } })).toBeNull();
+    expect(await db.documentWorkflowRun.findUniqueOrThrow({ where: { uuid: runUuid } })).toMatchObject({
+      status: "planning",
+      proposalUuid: null,
+    });
+
+    // Pending deletion is blocked; the audited reject path returns it to draft.
+    const pending = await createLinked("Pending delete");
+    await proposalService.submitProposal(pending.uuid, fx.companyUuid, {
+      actorType: "agent",
+      actorUuid: fx.agentUuid,
+    });
+    expect(await db.documentWorkflowRun.findUniqueOrThrow({ where: { uuid: runUuid } })).toMatchObject({
+      status: "proposal_review",
+      proposalUuid: pending.uuid,
+    });
+    await expect(proposalService.deleteProposal(pending.uuid, fx.companyUuid)).rejects.toThrow(
+      /Only draft or closed proposals can be deleted/i,
+    );
+    expect(await db.proposal.findUnique({ where: { uuid: pending.uuid } })).toMatchObject({ status: "pending" });
+    expect(await db.documentWorkflowRun.findUniqueOrThrow({ where: { uuid: runUuid } })).toMatchObject({
+      status: "proposal_review",
+      proposalUuid: pending.uuid,
+    });
+    await proposalService.rejectProposal(pending.uuid, fx.userUuid, "Rework", "user");
+    await proposalService.closeProposal(pending.uuid, fx.userUuid, "Superseded", "user");
+
+    // Closed deletion also clears the link and leaves the run usable.
+    await proposalService.deleteProposal(pending.uuid, fx.companyUuid);
+    expect(await db.proposal.findUnique({ where: { uuid: pending.uuid } })).toBeNull();
+    expect(await db.documentWorkflowRun.findUniqueOrThrow({ where: { uuid: runUuid } })).toMatchObject({
+      status: "planning",
+      proposalUuid: null,
+    });
+
+    // A stale proposal_review link on a draft is healed to planning on delete.
+    const stale = await createLinked("Stale review");
+    await db.documentWorkflowRun.update({
+      where: { uuid: runUuid },
+      data: { status: "proposal_review" },
+    });
+    await proposalService.deleteProposal(stale.uuid, fx.companyUuid);
+    expect(await db.documentWorkflowRun.findUniqueOrThrow({ where: { uuid: runUuid } })).toMatchObject({
+      status: "planning",
+      proposalUuid: null,
+    });
+
+    // Approved deletion is blocked; even a stale closed+active run cannot be
+    // deleted while implementing/verifying or it would wedge that run.
+    const active = await createLinked("Active implementation");
+    await proposalService.submitProposal(active.uuid, fx.companyUuid, {
+      actorType: "agent",
+      actorUuid: fx.agentUuid,
+    });
+    await proposalService.approveProposal(active.uuid, fx.companyUuid, fx.userUuid, "Go", "user");
+    await expect(proposalService.deleteProposal(active.uuid, fx.companyUuid)).rejects.toThrow(
+      /Only draft or closed proposals can be deleted/i,
+    );
+    await db.proposal.update({ where: { uuid: active.uuid }, data: { status: "closed" } });
+    await expect(proposalService.deleteProposal(active.uuid, fx.companyUuid)).rejects.toThrow(
+      /active 'implementing' document workflow run/i,
+    );
+    await db.documentWorkflowRun.update({ where: { uuid: runUuid }, data: { status: "verifying" } });
+    await expect(proposalService.deleteProposal(active.uuid, fx.companyUuid)).rejects.toThrow(
+      /active 'verifying' document workflow run/i,
+    );
+    expect(await db.documentWorkflowRun.findUniqueOrThrow({ where: { uuid: runUuid } })).toMatchObject({
+      status: "verifying",
+      proposalUuid: active.uuid,
+    });
+  });
+
   it("enforces the project workflow-settings invariant across DB writes", async () => {
     const fx = await seedFixture("Settings", {
       documentFirstEnabled: true,

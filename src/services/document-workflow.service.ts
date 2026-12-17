@@ -917,22 +917,36 @@ export async function getDocumentWorkflowRun(params: {
     }),
   ]);
 
-  return {
-    ...(run as unknown as Omit<DocumentWorkflowRunDetail, "inputSnapshot" | "normalizedSnapshot" | "currentDocument">),
-    inputSnapshot,
-    normalizedSnapshot,
-    currentDocument: currentDoc
-      ? {
+  const currentDocument = currentDoc
+    ? (() => {
+        const contentHash = computeContentHash(currentDoc.content);
+        const normalizedVersion = normalizedSnapshot?.version ?? run.normalizedDocumentVersion;
+        const hasNormalizedBinding = normalizedVersion != null || normalizedSnapshot != null;
+        // Divergence must catch both versioned edits and in-place edits (REST
+        // PATCH without incrementVersion, or a type-only change) that leave the
+        // Document's version unchanged but alter the bound snapshot content/type.
+        const divergedFromNormalized =
+          hasNormalizedBinding &&
+          ((normalizedVersion != null && currentDoc.version !== normalizedVersion) ||
+            (normalizedSnapshot != null &&
+              (contentHash !== normalizedSnapshot.contentHash ||
+                currentDoc.type !== normalizedSnapshot.documentType)));
+        return {
           uuid: currentDoc.uuid,
           title: currentDoc.title,
           type: currentDoc.type,
           version: currentDoc.version,
-          contentHash: computeContentHash(currentDoc.content),
-          divergedFromNormalized:
-            run.normalizedDocumentVersion != null &&
-            currentDoc.version !== run.normalizedDocumentVersion,
-        }
-      : null,
+          contentHash,
+          divergedFromNormalized,
+        };
+      })()
+    : null;
+
+  return {
+    ...(run as unknown as Omit<DocumentWorkflowRunDetail, "inputSnapshot" | "normalizedSnapshot" | "currentDocument">),
+    inputSnapshot,
+    normalizedSnapshot,
+    currentDocument,
   };
 }
 

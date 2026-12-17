@@ -829,7 +829,13 @@
     "E-DEP-SELF": "Task \"{title}\" phụ thuộc vào chính nó",
     "E-DEP-CYCLE": "Các bản nháp task tạo thành vòng phụ thuộc: {cycle}",
     "W-IMPL": "Không có task nào được đánh dấu là công việc triển khai. Hãy xác nhận rằng việc triển khai đã được một task hiện có đảm nhận trước khi gửi.",
-    "I-KIND": "Không có task nào khai báo loại; không thể kiểm tra mức bao phủ triển khai. Hãy đặt loại của từng task là implementation, verification, docs hoặc other."
+    "I-KIND": "Không có task nào khai báo loại; không thể kiểm tra mức bao phủ triển khai. Hãy đặt loại của từng task là implementation, verification, docs hoặc other.",
+    "E-DOC-INPUT": "{variant, select, missing {Không tìm thấy tài liệu đầu vào \"{title}\"} other {Đầu vào của proposal document-first phải bao gồm tài liệu đầu vào \"{title}\" của workflow run được liên kết}}",
+    "E-DOC-PROJECT": "Tài liệu đầu vào \"{title}\" phải thuộc cùng dự án với proposal",
+    "E-DOC-RUN": "{variant, select, not_found {Không tìm thấy document workflow run được liên kết} other {Document workflow run được liên kết thuộc một dự án khác}}",
+    "E-DOC-SURVEY": "Document workflow run được liên kết phải có khảo sát đã được phê duyệt trước khi gửi proposal",
+    "E-DOC-TYPE": "Document workflow run được liên kết không có snapshot tech_design/spec đã chuẩn hóa hợp lệ",
+    "E-DOC-ACTIVE": "Đã tồn tại một proposal đang hoạt động khác cho document workflow run này"
   },
   "documents": {
     "title": "Tài liệu",

@@ -13,6 +13,9 @@ const mockTx = vi.hoisted(() => ({
 
 const mockPrisma = vi.hoisted(() => ({
   $transaction: vi.fn(),
+  documentWorkflowRun: { findFirst: vi.fn() },
+  documentVersion: { findFirst: vi.fn() },
+  document: { findFirst: vi.fn() },
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
@@ -21,6 +24,7 @@ import {
   ACTIVE_RUN_STATUSES,
   TERMINAL_RUN_STATUSES,
   computeContentHash,
+  getDocumentWorkflowRun,
   hasActiveRun,
   isActiveRunStatus,
   snapshotDocument,
@@ -282,5 +286,120 @@ describe("startDocumentWorkflowRun", () => {
         }),
       }),
     );
+  });
+});
+
+describe("getDocumentWorkflowRun divergence detection", () => {
+  const runUuid = "run-0000-0000-0000-000000000009";
+  const normalizedContent = "# Normalized spec\n\nApproved snapshot content.";
+  const normalizedSnapshot = {
+    uuid: "ver-normalized",
+    companyUuid,
+    projectUuid,
+    documentUuid,
+    documentTitle: "Design doc",
+    documentType: "spec",
+    version: 2,
+    content: normalizedContent,
+    contentHash: computeContentHash(normalizedContent),
+    snapshotReason: "normalized_output",
+    createdByType: "agent",
+    createdByUuid,
+    createdAt: new Date("2026-12-16T01:00:00Z"),
+  };
+  const inputSnapshot = {
+    ...normalizedSnapshot,
+    uuid: "ver-input",
+    version: 1,
+    content: "# Input",
+    contentHash: computeContentHash("# Input"),
+    snapshotReason: "survey_input",
+  };
+  const runRow = {
+    uuid: runUuid,
+    companyUuid,
+    projectUuid,
+    documentUuid,
+    workflowType: "document_first",
+    status: "implementing",
+    surveyScope: "document_only",
+    repoScanConfig: null,
+    assigneeType: "agent",
+    assigneeUuid: createdByUuid,
+    cwdSource: null,
+    cwdHost: null,
+    runtimeCwd: null,
+    inputDocumentVersion: 1,
+    inputDocumentVersionUuid: inputSnapshot.uuid,
+    inputContentHash: inputSnapshot.contentHash,
+    normalizedDocumentVersion: 2,
+    normalizedDocumentVersionUuid: normalizedSnapshot.uuid,
+    surveyFindings: null,
+    surveyReport: null,
+    repoSnapshot: null,
+    proposalUuid: "proposal-1",
+    surveyReviewedByUuid: null,
+    surveyReviewedAt: null,
+    surveyReviewNote: null,
+    revisionCount: 0,
+    failureReason: null,
+    cancelledByUuid: null,
+    cancelledAt: null,
+    createdByType: "user",
+    createdByUuid,
+    createdAt: new Date("2026-12-16T00:00:00Z"),
+    updatedAt: new Date("2026-12-16T02:00:00Z"),
+  };
+
+  beforeEach(() => {
+    mockPrisma.documentWorkflowRun.findFirst.mockResolvedValue(runRow);
+    mockPrisma.documentVersion.findFirst.mockImplementation(async ({ where }: { where: { uuid?: string } }) =>
+      where.uuid === normalizedSnapshot.uuid ? normalizedSnapshot : inputSnapshot,
+    );
+  });
+
+  async function detailFor(current: { type: string; version: number; content: string | null }) {
+    mockPrisma.document.findFirst.mockResolvedValue({
+      uuid: documentUuid,
+      title: "Design doc",
+      ...current,
+    });
+    return getDocumentWorkflowRun({ companyUuid, runUuid });
+  }
+
+  it("marks the current document diverged when version, content, or type differs from the normalized snapshot", async () => {
+    const unchanged = await detailFor({ type: "spec", version: 2, content: normalizedContent });
+    expect(unchanged?.currentDocument).toMatchObject({
+      version: 2,
+      contentHash: normalizedSnapshot.contentHash,
+      divergedFromNormalized: false,
+    });
+
+    // In-place edit without version increment (e.g. REST PATCH) still diverges.
+    const contentOnlyEdit = await detailFor({
+      type: "spec",
+      version: 2,
+      content: `${normalizedContent}\n\nPost-gate content edit`,
+    });
+    expect(contentOnlyEdit?.currentDocument).toMatchObject({
+      version: 2,
+      divergedFromNormalized: true,
+    });
+    expect(contentOnlyEdit?.currentDocument?.contentHash).not.toBe(normalizedSnapshot.contentHash);
+
+    // Type-only change at the same version/content also diverges.
+    const typeOnlyEdit = await detailFor({ type: "prd", version: 2, content: normalizedContent });
+    expect(typeOnlyEdit?.currentDocument).toMatchObject({
+      version: 2,
+      type: "prd",
+      divergedFromNormalized: true,
+    });
+
+    // Version-only change still diverges even if content matches.
+    const versionEdit = await detailFor({ type: "spec", version: 3, content: normalizedContent });
+    expect(versionEdit?.currentDocument).toMatchObject({
+      version: 3,
+      divergedFromNormalized: true,
+    });
   });
 });

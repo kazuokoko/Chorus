@@ -829,7 +829,13 @@
     "E-DEP-SELF": "任务「{title}」依赖自身",
     "E-DEP-CYCLE": "任务草稿存在循环依赖：{cycle}",
     "W-IMPL": "没有任务标记为实现工作。提交前请确认已有任务涵盖实现工作。",
-    "I-KIND": "尚无任务声明 kind，无法检查实现工作的覆盖情况。请将每个任务的 kind 设为 implementation、verification、docs 或 other。"
+    "I-KIND": "尚无任务声明 kind，无法检查实现工作的覆盖情况。请将每个任务的 kind 设为 implementation、verification、docs 或 other。",
+    "E-DOC-INPUT": "{variant, select, missing {未找到输入文档「{title}」} other {文档优先提案的输入必须包含所关联工作流运行的输入文档「{title}」}}",
+    "E-DOC-PROJECT": "输入文档「{title}」必须属于与提案相同的项目",
+    "E-DOC-RUN": "{variant, select, not_found {未找到关联的文档工作流运行记录} other {关联的文档工作流运行记录属于其他项目}}",
+    "E-DOC-SURVEY": "关联的文档工作流运行记录必须先完成调研审批，才能提交提案",
+    "E-DOC-TYPE": "关联的文档工作流运行记录缺少有效的规范化 tech_design/spec 快照",
+    "E-DOC-ACTIVE": "该文档工作流运行记录已存在另一个活跃提案"
   },
   "documents": {
     "title": "文档",
