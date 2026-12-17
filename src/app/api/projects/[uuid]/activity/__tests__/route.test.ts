@@ -13,7 +13,7 @@ vi.mock("@/services/project-access.service", () => ({ requireProjectAccess: mock
 import { GET } from "../route";
 import { ApiError } from "@/lib/api-handler";
 
-const request = () => GET(new NextRequest("http://localhost/api/projects/project/activity"), { params: Promise.resolve({ uuid: "project" }) });
+const request = (query = "") => GET(new NextRequest(`http://localhost/api/projects/project/activity${query}`), { params: Promise.resolve({ uuid: "project" }) });
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -47,5 +47,45 @@ describe("project activity identity seeds", () => {
     expect((await request()).status).toBe(404);
     expect(mocks.activity.findMany).not.toHaveBeenCalled();
     expect(mocks.user.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("project activity filters", () => {
+  it("forwards actor/action/target/date filters into where and returns filtered total", async () => {
+    mocks.activity.count.mockResolvedValue(42);
+
+    const response = await request(
+      "?page=2&pageSize=25&actorType=agent&actorUuid=agent-1&targetType=task&targetUuid=task-9&action=task_status_changed&from=2026-12-01&to=2026-12-17",
+    );
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.meta).toEqual({ page: 2, pageSize: 25, total: 42 });
+    expect(mocks.activity.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          companyUuid: "company",
+          projectUuid: "project",
+          actorType: "agent",
+          actorUuid: "agent-1",
+          targetType: "task",
+          targetUuid: "task-9",
+          action: "task_status_changed",
+          createdAt: {
+            gte: new Date("2026-12-01T00:00:00.000Z"),
+            lt: new Date("2026-12-18T00:00:00.000Z"),
+          },
+        },
+        skip: 25,
+        take: 25,
+      }),
+    );
+  });
+
+  it("returns 400 for invalid date range or targetType", async () => {
+    expect((await request("?from=2026-12-18&to=2026-12-17")).status).toBe(400);
+    expect((await request("?from=not-a-date")).status).toBe(400);
+    expect((await request("?targetType=comment")).status).toBe(400);
+    expect(mocks.activity.findMany).not.toHaveBeenCalled();
   });
 });

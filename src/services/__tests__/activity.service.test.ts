@@ -7,6 +7,11 @@ const mockPrisma = vi.hoisted(() => ({
     findMany: vi.fn(),
     count: vi.fn(),
   },
+  project: { findFirst: vi.fn() },
+  idea: { findMany: vi.fn() },
+  task: { findMany: vi.fn() },
+  proposal: { findMany: vi.fn() },
+  document: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -27,6 +32,8 @@ import {
   listActivities,
   listActivitiesWithActorNames,
   createActivity,
+  buildActivityWhere,
+  getActivityFilterOptions,
 } from "@/services/activity.service";
 
 // ===== Helpers =====
@@ -150,6 +157,291 @@ describe("listActivities", () => {
     expect(mockPrisma.activity.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ skip: 10, take: 5 })
     );
+  });
+});
+
+// ===== listActivities extended filters =====
+describe("listActivities filters and scoping", () => {
+  it("keeps legacy behavior (only company/project scope) when no new filters are passed", async () => {
+    mockPrisma.activity.findMany.mockResolvedValue([]);
+    mockPrisma.activity.count.mockResolvedValue(0);
+
+    await listActivities({ companyUuid, projectUuid, skip: 0, take: 20 });
+
+    expect(mockPrisma.activity.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { companyUuid, projectUuid },
+      })
+    );
+    expect(mockPrisma.activity.count).toHaveBeenCalledWith({
+      where: { companyUuid, projectUuid },
+    });
+  });
+
+  it("applies actor, action, target and date filters to both list and count", async () => {
+    const fromDate = new Date("2026-12-01T00:00:00.000Z");
+    const toDateExclusive = new Date("2026-12-18T00:00:00.000Z");
+    mockPrisma.activity.findMany.mockResolvedValue([]);
+    mockPrisma.activity.count.mockResolvedValue(7);
+
+    const result = await listActivities({
+      companyUuid,
+      projectUuid,
+      skip: 20,
+      take: 10,
+      targetType: "task",
+      targetUuid,
+      actorType: "agent",
+      actorUuid: "agent-1",
+      action: "task_status_changed",
+      fromDate,
+      toDateExclusive,
+    });
+
+    const expectedWhere = {
+      companyUuid,
+      projectUuid,
+      targetType: "task",
+      targetUuid,
+      actorType: "agent",
+      actorUuid: "agent-1",
+      action: "task_status_changed",
+      createdAt: { gte: fromDate, lt: toDateExclusive },
+    };
+    expect(mockPrisma.activity.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expectedWhere,
+        skip: 20,
+        take: 10,
+      })
+    );
+    expect(mockPrisma.activity.count).toHaveBeenCalledWith({ where: expectedWhere });
+    expect(result.total).toBe(7);
+  });
+
+  it("supports each date boundary independently (inclusive from / exclusive to)", async () => {
+    const fromDate = new Date("2026-12-01T00:00:00.000Z");
+    const toDateExclusive = new Date("2026-12-18T00:00:00.000Z");
+    mockPrisma.activity.findMany.mockResolvedValue([]);
+    mockPrisma.activity.count.mockResolvedValue(0);
+
+    await listActivities({ companyUuid, projectUuid, skip: 0, take: 20, fromDate });
+    expect(mockPrisma.activity.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { companyUuid, projectUuid, createdAt: { gte: fromDate } } })
+    );
+
+    await listActivities({ companyUuid, projectUuid, skip: 0, take: 20, toDateExclusive });
+    expect(mockPrisma.activity.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { companyUuid, projectUuid, createdAt: { lt: toDateExclusive } } })
+    );
+  });
+
+  it("buildActivityWhere always keeps company + project scoping", () => {
+    expect(
+      buildActivityWhere({
+        companyUuid,
+        projectUuid,
+        skip: 0,
+        take: 20,
+        actorType: "user",
+        actorUuid: "user-1",
+      })
+    ).toEqual({
+      companyUuid,
+      projectUuid,
+      actorType: "user",
+      actorUuid: "user-1",
+    });
+  });
+});
+
+// ===== getActivityFilterOptions =====
+describe("getActivityFilterOptions", () => {
+  beforeEach(() => {
+    mockPrisma.project.findFirst.mockResolvedValue(null);
+    mockPrisma.idea.findMany.mockResolvedValue([]);
+    mockPrisma.task.findMany.mockResolvedValue([]);
+    mockPrisma.proposal.findMany.mockResolvedValue([]);
+    mockPrisma.document.findMany.mockResolvedValue([]);
+  });
+
+  it("returns scoped distinct actors/actions and entities for the targetType", async () => {
+    mockPrisma.activity.findMany
+      .mockResolvedValueOnce([
+        { actorType: "user", actorUuid: "user-1" },
+        { actorType: "agent", actorUuid: "agent-1" },
+      ])
+      .mockResolvedValueOnce([{ action: "task_created" }, { action: "task_status_changed" }]);
+    mockGetActorName.mockImplementation(async (type: string, uuid: string) => `task-${type}-${uuid}`);
+    mockPrisma.task.findMany.mockResolvedValue([
+      { uuid: "task-1", title: "Alpha task" },
+      { uuid: "task-2", title: "Beta task" },
+    ]);
+
+    const result = await getActivityFilterOptions({
+      companyUuid,
+      projectUuid,
+      targetType: "task",
+      search: "task",
+      actorLimit: 10,
+      actionLimit: 10,
+      entityLimit: 5,
+    });
+
+    // Actor distinct query is always scoped to company + project.
+    expect(mockPrisma.activity.findMany).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: { companyUuid, projectUuid },
+        distinct: ["actorType", "actorUuid"],
+        take: 500,
+      })
+    );
+    // Action distinct query scopes by company/project and applies search.
+    expect(mockPrisma.activity.findMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: {
+          companyUuid,
+          projectUuid,
+          action: { contains: "task", mode: "insensitive" },
+        },
+        distinct: ["action"],
+        take: 10,
+      })
+    );
+    expect(mockPrisma.task.findMany).toHaveBeenCalledWith({
+      where: {
+        companyUuid,
+        projectUuid,
+        title: { contains: "task", mode: "insensitive" },
+      },
+      select: { uuid: true, title: true },
+      orderBy: { title: "asc" },
+      take: 5,
+    });
+    expect(result.actors).toEqual([
+      { actorType: "agent", actorUuid: "agent-1", name: "task-agent-agent-1" },
+      { actorType: "user", actorUuid: "user-1", name: "task-user-user-1", avatarSeed: null },
+    ]);
+    expect(result.actions).toEqual(["task_created", "task_status_changed"]);
+    expect(result.entities).toEqual([
+      { uuid: "task-1", title: "Alpha task" },
+      { uuid: "task-2", title: "Beta task" },
+    ]);
+  });
+
+  it("filters actors by resolved name search and caps results", async () => {
+    mockPrisma.activity.findMany
+      .mockResolvedValueOnce([
+        { actorType: "user", actorUuid: "u-1" },
+        { actorType: "user", actorUuid: "u-2" },
+        { actorType: "agent", actorUuid: "a-1" },
+      ])
+      .mockResolvedValueOnce([]);
+    mockGetActorName.mockImplementation(async (_type: string, uuid: string) =>
+      ({ "u-1": "Alice", "u-2": "Alicia", "a-1": "Bob" }[uuid] ?? "Unknown")
+    );
+
+    const result = await getActivityFilterOptions({
+      companyUuid,
+      projectUuid,
+      search: "ali",
+      actorLimit: 1,
+    });
+
+    expect(result.actors).toEqual([
+      { actorType: "user", actorUuid: "u-1", name: "Alice", avatarSeed: null },
+    ]);
+    expect(result.entities).toEqual([]);
+  });
+
+  it("clamps limits and only queries entity models for valid target types", async () => {
+    mockPrisma.activity.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+    mockPrisma.idea.findMany.mockResolvedValue([]);
+
+    await getActivityFilterOptions({
+      companyUuid,
+      projectUuid,
+      targetType: "idea",
+      actorLimit: 0,
+      actionLimit: 999,
+      entityLimit: -5,
+    });
+
+    expect(mockPrisma.activity.findMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ take: 100 })
+    );
+    expect(mockPrisma.idea.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ take: 1 })
+    );
+    expect(mockPrisma.task.findMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["proposal", () => mockPrisma.proposal.findMany],
+    ["document", () => mockPrisma.document.findMany],
+  ] as const)("queries scoped entity options for targetType=%s", async (targetType, getModel) => {
+    mockPrisma.activity.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+    getModel().mockResolvedValue([{ uuid: `${targetType}-1`, title: "Title" }]);
+
+    const result = await getActivityFilterOptions({ companyUuid, projectUuid, targetType });
+
+    expect(getModel()).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { companyUuid, projectUuid },
+        take: 100,
+      })
+    );
+    expect(result.entities).toEqual([{ uuid: `${targetType}-1`, title: "Title" }]);
+  });
+
+  it("returns the current project only for targetType=project", async () => {
+    mockPrisma.activity.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+    mockPrisma.project.findFirst.mockResolvedValue({ uuid: projectUuid, name: "Chorus" });
+
+    const result = await getActivityFilterOptions({
+      companyUuid,
+      projectUuid,
+      targetType: "project",
+      search: "cho",
+    });
+
+    expect(mockPrisma.project.findFirst).toHaveBeenCalledWith({
+      where: {
+        uuid: projectUuid,
+        companyUuid,
+        name: { contains: "cho", mode: "insensitive" },
+      },
+      select: { uuid: true, name: true },
+    });
+    expect(result.entities).toEqual([{ uuid: projectUuid, title: "Chorus" }]);
+  });
+
+  it("does not query entity models when targetType is omitted or invalid", async () => {
+    mockPrisma.activity.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+
+    const result = await getActivityFilterOptions({
+      companyUuid,
+      projectUuid,
+      targetType: "bogus" as never,
+    });
+
+    expect(result).toEqual({ actors: [], actions: [], entities: [] });
+    expect(mockPrisma.idea.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.task.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.proposal.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.document.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.project.findFirst).not.toHaveBeenCalled();
   });
 });
 

@@ -6,8 +6,12 @@ import { prisma } from "@/lib/prisma";
 import { eventBus } from "@/lib/event-bus";
 import { batchResolveActorIdentities } from "@/lib/uuid-resolver";
 import { lockResearchProject } from "@/services/research-eligibility.service";
+import {
+  isActivityTargetType,
+  type ActivityTargetType,
+} from "@/lib/activity-filters";
 
-export type TargetType = "idea" | "task" | "proposal" | "document" | "project";
+export type TargetType = ActivityTargetType;
 
 export interface ActivityListParams {
   companyUuid: string;
@@ -16,6 +20,276 @@ export interface ActivityListParams {
   take: number;
   targetType?: TargetType;
   targetUuid?: string;
+  actorType?: string;
+  actorUuid?: string;
+  action?: string;
+  /** Inclusive lower bound for `createdAt`. / Cận dưới inclusive cho createdAt. */
+  fromDate?: Date;
+  /** Exclusive upper bound for `createdAt`. / Cận trên exclusive cho createdAt. */
+  toDateExclusive?: Date;
+}
+
+// Where clause được build tập trung để list + count luôn dùng cùng filter set.
+// Centralized where clause so list and count always share the exact filter set.
+export interface ActivityWhereClause {
+  companyUuid: string;
+  projectUuid: string;
+  targetType?: TargetType;
+  targetUuid?: string;
+  actorType?: string;
+  actorUuid?: string;
+  action?: string;
+  createdAt?: {
+    gte?: Date;
+    lt?: Date;
+  };
+}
+
+/**
+ * Build where clause cho Activity query, luôn scope theo company + project.
+ * Build the Activity query where clause, always scoped by company + project.
+ *
+ * @param params Các tham số filter của Activity list. / Activity list filter params.
+ * @returns Where clause đã scope, dùng chung cho findMany và count.
+ *          Scoped where clause shared by findMany and count.
+ */
+export function buildActivityWhere({
+  companyUuid,
+  projectUuid,
+  targetType,
+  targetUuid,
+  actorType,
+  actorUuid,
+  action,
+  fromDate,
+  toDateExclusive,
+}: ActivityListParams): ActivityWhereClause {
+  const createdAt =
+    fromDate || toDateExclusive
+      ? {
+          ...(fromDate ? { gte: fromDate } : {}),
+          ...(toDateExclusive ? { lt: toDateExclusive } : {}),
+        }
+      : undefined;
+
+  return {
+    companyUuid,
+    projectUuid,
+    ...(targetType && { targetType }),
+    ...(targetUuid && { targetUuid }),
+    ...(actorType && { actorType }),
+    ...(actorUuid && { actorUuid }),
+    ...(action && { action }),
+    ...(createdAt && { createdAt }),
+  };
+}
+
+export interface ActivityActorOption {
+  actorType: string;
+  actorUuid: string;
+  name: string;
+  avatarSeed?: string | null;
+}
+
+export interface ActivityEntityOption {
+  uuid: string;
+  title: string;
+}
+
+export interface ActivityFilterOptions {
+  actors: ActivityActorOption[];
+  actions: string[];
+  entities: ActivityEntityOption[];
+}
+
+export interface ActivityFilterOptionsParams {
+  companyUuid: string;
+  projectUuid: string;
+  targetType?: TargetType;
+  search?: string;
+  actorLimit?: number;
+  actionLimit?: number;
+  entityLimit?: number;
+}
+
+export const ACTIVITY_FILTER_OPTIONS_DEFAULT_LIMIT = 100;
+const ACTIVITY_FILTER_ACTOR_SCAN_LIMIT = 500;
+
+/**
+ * Chuẩn hoá giới hạn kết quả filter-options về khoảng an toàn [1, max].
+ * Clamp a requested filter-options limit into a safe [1, max] range.
+ *
+ * @param value Giá trị limit truyền vào (có thể rỗng/sai). / Requested limit value.
+ * @returns Limit hợp lệ. / Safe positive limit.
+ */
+function clampFilterLimit(value?: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return ACTIVITY_FILTER_OPTIONS_DEFAULT_LIMIT;
+  }
+  return Math.min(
+    ACTIVITY_FILTER_OPTIONS_DEFAULT_LIMIT,
+    Math.max(1, Math.trunc(value)),
+  );
+}
+
+/**
+ * Lấy danh sách entity options scoped theo company + project + targetType.
+ * Fetch entity options scoped to company + project + target type.
+ *
+ * @param companyUuid Company scope. / Phạm vi company.
+ * @param projectUuid Project scope. / Phạm vi project.
+ * @param targetType Loại entity đang chọn. / Selected entity type.
+ * @param search Từ khoá search theo title/name. / Optional title/name search text.
+ * @param limit Số kết quả tối đa. / Maximum number of options.
+ * @returns Danh sách `{ uuid, title }` không vượt quá scope/limit.
+ *          `{ uuid, title }` options confined to scope and limit.
+ */
+async function getActivityEntityOptions(
+  companyUuid: string,
+  projectUuid: string,
+  targetType: TargetType | undefined,
+  search: string | undefined,
+  limit: number,
+): Promise<ActivityEntityOption[]> {
+  if (!targetType || !isActivityTargetType(targetType)) return [];
+
+  const titleFilter = search
+    ? { title: { contains: search, mode: "insensitive" as const } }
+    : {};
+
+  switch (targetType) {
+    case "project": {
+      const project = await prisma.project.findFirst({
+        where: {
+          uuid: projectUuid,
+          companyUuid,
+          ...(search
+            ? { name: { contains: search, mode: "insensitive" as const } }
+            : {}),
+        },
+        select: { uuid: true, name: true },
+      });
+      return project ? [{ uuid: project.uuid, title: project.name }] : [];
+    }
+    case "idea": {
+      const rows = await prisma.idea.findMany({
+        where: { companyUuid, projectUuid, ...titleFilter },
+        select: { uuid: true, title: true },
+        orderBy: { title: "asc" },
+        take: limit,
+      });
+      return rows.map((row) => ({ uuid: row.uuid, title: row.title }));
+    }
+    case "task": {
+      const rows = await prisma.task.findMany({
+        where: { companyUuid, projectUuid, ...titleFilter },
+        select: { uuid: true, title: true },
+        orderBy: { title: "asc" },
+        take: limit,
+      });
+      return rows.map((row) => ({ uuid: row.uuid, title: row.title }));
+    }
+    case "proposal": {
+      const rows = await prisma.proposal.findMany({
+        where: { companyUuid, projectUuid, ...titleFilter },
+        select: { uuid: true, title: true },
+        orderBy: { title: "asc" },
+        take: limit,
+      });
+      return rows.map((row) => ({ uuid: row.uuid, title: row.title }));
+    }
+    case "document": {
+      const rows = await prisma.document.findMany({
+        where: { companyUuid, projectUuid, ...titleFilter },
+        select: { uuid: true, title: true },
+        orderBy: { title: "asc" },
+        take: limit,
+      });
+      return rows.map((row) => ({ uuid: row.uuid, title: row.title }));
+    }
+  }
+}
+
+/**
+ * Lấy filter-options contract cho Project Activity: distinct actors, distinct
+ * actions và entity options theo targetType, tất cả scoped trong company/project.
+ * Return the Project Activity filter-options contract: distinct actors, distinct
+ * actions, and entity options for the selected targetType, all scoped to the
+ * current company and project.
+ *
+ * @param params Company/project scope, targetType, search và các limit tuỳ chọn.
+ *               Company/project scope, targetType, search text, and optional limits.
+ * @returns `{ actors, actions, entities }` đã resolve label và áp cap/search.
+ *          Resolved, capped, and searchable options.
+ */
+export async function getActivityFilterOptions({
+  companyUuid,
+  projectUuid,
+  targetType,
+  search,
+  actorLimit,
+  actionLimit,
+  entityLimit,
+}: ActivityFilterOptionsParams): Promise<ActivityFilterOptions> {
+  const normalizedSearch = search?.trim();
+  const actorCap = clampFilterLimit(actorLimit);
+  const actionCap = clampFilterLimit(actionLimit);
+  const entityCap = clampFilterLimit(entityLimit);
+
+  const [actorRows, actionRows, entities] = await Promise.all([
+    prisma.activity.findMany({
+      where: { companyUuid, projectUuid },
+      distinct: ["actorType", "actorUuid"],
+      select: { actorType: true, actorUuid: true },
+      orderBy: [{ actorType: "asc" }, { actorUuid: "asc" }],
+      take: ACTIVITY_FILTER_ACTOR_SCAN_LIMIT,
+    }),
+    prisma.activity.findMany({
+      where: {
+        companyUuid,
+        projectUuid,
+        ...(normalizedSearch
+          ? { action: { contains: normalizedSearch, mode: "insensitive" as const } }
+          : {}),
+      },
+      distinct: ["action"],
+      select: { action: true },
+      orderBy: { action: "asc" },
+      take: actionCap,
+    }),
+    getActivityEntityOptions(companyUuid, projectUuid, targetType, normalizedSearch, entityCap),
+  ]);
+
+  const identities = await batchResolveActorIdentities(
+    companyUuid,
+    actorRows.map((row) => ({ type: row.actorType, uuid: row.actorUuid })),
+  );
+
+  const searchLower = normalizedSearch?.toLowerCase();
+  const actors = actorRows
+    .map<ActivityActorOption>((row) => {
+      const identity = identities.get(`${row.actorType}:${row.actorUuid}`);
+      return {
+        actorType: row.actorType,
+        actorUuid: row.actorUuid,
+        name: identity?.name ?? "Unknown",
+        ...(row.actorType === "user"
+          ? { avatarSeed: identity?.avatarSeed ?? null }
+          : {}),
+      };
+    })
+    .filter(
+      (actor) =>
+        !searchLower || actor.name.toLowerCase().includes(searchLower),
+    )
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice(0, actorCap);
+
+  return {
+    actors,
+    actions: actionRows.map((row) => row.action),
+    entities,
+  };
 }
 
 export interface ActivityCreateParams {
@@ -48,20 +322,9 @@ export interface ActivityResponse {
 }
 
 // List activities query
-export async function listActivities({
-  companyUuid,
-  projectUuid,
-  skip,
-  take,
-  targetType,
-  targetUuid,
-}: ActivityListParams) {
-  const where = {
-    projectUuid,
-    companyUuid,
-    ...(targetType && { targetType }),
-    ...(targetUuid && { targetUuid }),
-  };
+export async function listActivities(params: ActivityListParams) {
+  const { skip, take } = params;
+  const where = buildActivityWhere(params);
 
   const [activities, total] = await Promise.all([
     prisma.activity.findMany({
