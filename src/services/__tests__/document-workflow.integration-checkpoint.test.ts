@@ -1066,6 +1066,29 @@ describe("negative paths and gate guards (AC-3)", () => {
     );
   });
 
+  it("closes a draft linked document-first proposal via REST, resets the run to planning, and records document_workflow_proposal_closed", async () => {
+    const fx = await seedFixture("DraftClose", { online: true });
+    mocks.auth.current = fx.userAuth;
+    const { doc, runUuid } = await readyForProposal(fx, "DraftClose");
+    const draft = await createLinkedProposal(fx, doc.uuid, runUuid, "DraftClose");
+    expect(draft.status).toBe("draft");
+    await flushActivities();
+
+    const turnsBefore = (await sessionTurnsForCompany(fx.companyUuid)).length;
+    const response = await closeProposalRoute(
+      jsonRequest(`http://localhost/api/proposals/${draft.uuid}/close`, { reviewNote: "Superseded draft" }),
+      routeContext({ uuid: draft.uuid }),
+    );
+    expect(response.status).toBe(200);
+    expect((await db.proposal.findUniqueOrThrow({ where: { uuid: draft.uuid } })).status).toBe("closed");
+    expect((await db.documentWorkflowRun.findUniqueOrThrow({ where: { uuid: runUuid } })).status).toBe("planning");
+    await flushActivities();
+    expect((await sessionTurnsForCompany(fx.companyUuid)).length).toBe(turnsBefore + 1);
+    expect((await notificationsFor(fx.companyUuid, "agent", fx.agentUuid)).at(-1)?.action).toBe(
+      "document_workflow_proposal_closed",
+    );
+  });
+
   it("rejects a second active proposal and returns the run to planning with the right revision wake on reject, close, and revoke", async () => {
     const fx = await seedFixture("ProposalNeg", { online: true });
     mocks.auth.current = fx.userAuth;

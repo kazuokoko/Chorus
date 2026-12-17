@@ -56,6 +56,16 @@ describe("ProposalActions delete visibility", () => {
     expect(screen.getByRole("menuitem", { name: en.proposals.deleteProposal })).toBeTruthy();
   });
 
+  it("offers close for draft proposals alongside submit and delete", async () => {
+    const user = userEvent.setup();
+    renderActions("draft");
+    await openMenu(user);
+
+    expect(screen.getByRole("menuitem", { name: en.proposals.submitForReview })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: en.proposals.closeProposal })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: en.proposals.deleteProposal })).toBeTruthy();
+  });
+
   it("hides delete for pending proposals and keeps the audited lifecycle actions", async () => {
     const user = userEvent.setup();
     renderActions("pending");

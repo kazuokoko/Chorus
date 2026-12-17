@@ -154,17 +154,21 @@ export async function closeProposalAction(proposalUuid: string, reviewNote: stri
   const denied = await denyUnlessEntityAccess(auth, "proposal", proposalUuid, "editor");
   if (denied) return denied;
 
+  if (!reviewNote || reviewNote.trim() === "") {
+    return { success: false, error: "Review note is required when closing" };
+  }
+
   try {
     const proposal = await getProposalByUuid(auth.companyUuid, proposalUuid);
     if (!proposal) {
       return { success: false, error: "Proposal not found" };
     }
 
-    if (proposal.status !== "pending") {
-      return { success: false, error: "Proposal is not pending review" };
+    if (proposal.status !== "draft" && proposal.status !== "pending") {
+      return { success: false, error: "Only draft or pending proposals can be closed" };
     }
 
-    await closeProposal(proposalUuid, auth.actorUuid, reviewNote, auth.type);
+    await closeProposal(proposalUuid, auth.actorUuid, reviewNote.trim(), auth.type);
 
     revalidatePath(`/projects/${proposal.projectUuid}/proposals/${proposalUuid}`);
     revalidatePath(`/projects/${proposal.projectUuid}/proposals`);
