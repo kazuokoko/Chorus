@@ -91,7 +91,7 @@ sequenceDiagram
 |---|---|
 | `src/services/__tests__/document-workflow.integration-checkpoint.test.ts` (mới) | 8 test end-to-end: external journey; internal document_only offline + no-code-scan; negative path policy/gate; gate submit + request-changes; proposal reject/close/revoke + second active proposal; revoke audit; manual cancel; delete Document snapshot retention. Chạy trên PGlite với migrations thật, real Prisma, real routes/services/listener/notification/turn/resource graph. Chỉ mock external side effects: EventBus transport (capture activity để replay deterministic), `deliverTurnPing`, auth extraction cho REST route, logger. |
 | `src/components/documents/__tests__/document-workflow-panel.test.tsx` | Thêm 3 test UI: offline waiting/document_only + no-code-scan; offline `document_and_code` target; normalized snapshot binding note khi diverge. |
-| `reports/2026-12-17-document-first-integration-checkpoint.md` (mới) | Báo cáo integration checkpoint này. |
+| `docs/verification/2026-12-17-document-first-integration-checkpoint.md` (mới) | Báo cáo integration checkpoint này. |
 
 Không thay đổi production code trong task này.
 

@@ -156,11 +156,13 @@ export function ProposalActions({ proposalUuid, projectUuid, status, materialize
                 <X className="h-4 w-4 text-[#D32F2F] dark:text-[#F08078]" />
                 {t("common.reject")}
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setCloseDialogOpen(true)}>
-                <Archive className="h-4 w-4" />
-                {t("proposals.closeProposal")}
-              </DropdownMenuItem>
             </>
+          )}
+          {(status === "draft" || status === "pending") && (
+            <DropdownMenuItem onClick={() => setCloseDialogOpen(true)}>
+              <Archive className="h-4 w-4" />
+              {t("proposals.closeProposal")}
+            </DropdownMenuItem>
           )}
           {status === "approved" && (
             <DropdownMenuItem onClick={() => setRevokeDialogOpen(true)}>
