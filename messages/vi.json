@@ -606,6 +606,7 @@
     "markAsVerified": "Đánh dấu đã xác minh",
     "taskCompleted": "Task đã hoàn thành",
     "noActionsAvailable": "Không có thao tác khả dụng",
+    "activityAndComments": "Hoạt động & Bình luận",
     "onlySelectedAgentCanWork": "Chỉ agent được chọn mới có thể làm task này",
     "selectAgent": "Chọn một agent",
     "selectUser": "Chọn một người dùng",
