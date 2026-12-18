@@ -19,6 +19,7 @@ import {
   type ActivityPageFilters,
 } from "@/lib/activity-page-params";
 import { ACTIVITY_TARGET_TYPES, type ActivityTargetType } from "@/lib/activity-filters";
+import { buildActivityActionOptionLabels } from "@/lib/activity-action-option-labels";
 import type {
   ActivityActorOption,
   ActivityEntityOption,
@@ -214,6 +215,14 @@ export function ActivityFilters({
   if (filters.action && !actionOptions.includes(filters.action)) {
     actionOptions.unshift(filters.action);
   }
+
+  // Shared verb labels (`created`, `task_created`, ...) are ambiguous in a
+  // dropdown, so scope colliding options by entity type.
+  // Label dùng chung bị trùng trong dropdown nên được thêm scope entity.
+  const actionOptionLabels = buildActivityActionOptionLabels(actionOptions, {
+    actionLabels,
+    entityLabels: entityTypeLabels,
+  });
 
   const entityOptions = [...entities];
   if (
@@ -440,7 +449,7 @@ export function ActivityFilters({
               <SelectItem value={ALL_VALUE}>{labels.allActions}</SelectItem>
               {actionOptions.map((action) => (
                 <SelectItem key={action} value={action}>
-                  {actionLabels[action] ?? action}
+                  {actionOptionLabels[action] ?? action}
                 </SelectItem>
               ))}
             </SelectContent>

@@ -150,7 +150,7 @@ const statusColors: Record<string, string> = {
   in_progress: "bg-[#E8F5E9] dark:bg-[#14281a] text-[#5A9E6F] dark:text-[#6FD19A]",
   to_verify: "bg-[#F3E5F5] dark:bg-[#281630] text-[#7B1FA2] dark:text-[#C98FE0]",
   done: "bg-[#E0F2F1] dark:bg-[#12292a] text-[#00796B] dark:text-[#4FD1C0]",
-  closed: "bg-[#F5F5F5] dark:bg-[#1e1e20] text-[#9A9A9A]",
+  closed: "bg-[#F5F5F5] dark:bg-[#1e1e20] text-muted-foreground",
 };
 
 // Status to i18n key mapping
@@ -165,7 +165,7 @@ const statusI18nKeys: Record<string, string> = {
 
 // Priority color configuration
 const priorityColors: Record<string, string> = {
-  low: "bg-[#F5F5F5] dark:bg-[#1e1e20] text-[#9A9A9A]",
+  low: "bg-[#F5F5F5] dark:bg-[#1e1e20] text-muted-foreground",
   medium: "bg-[#FFF3E0] dark:bg-[#3a2a12] text-[#E65100] dark:text-[#F0A050]",
   high: "bg-[#FEE2E2] dark:bg-[#331619] text-[#D32F2F] dark:text-[#F08078]",
   critical: "bg-[#FFCDD2] dark:bg-[#3a181c] text-[#B71C1C] dark:text-[#F08078]",
@@ -938,7 +938,7 @@ export function TaskDetailPanel({
                     className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity ml-2 shrink-0"
                     onClick={() => setPendingDeps(prev => prev.filter(d => d.uuid !== dep.uuid))}
                   >
-                    <X className="h-3.5 w-3.5 text-[#9A9A9A] hover:text-[#D32F2F]" />
+                    <X className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />
                   </Button>
                 </div>
               ))}
@@ -1070,7 +1070,7 @@ export function TaskDetailPanel({
               <motion.div key={task.uuid} variants={fadeIn} initial="initial" animate="animate">
                 {/* Assignee Section */}
                 <div>
-                  <label className="text-[11px] font-medium uppercase tracking-wide text-[#9A9A9A]">
+                  <label className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
                     {t("common.assignee")}
                   </label>
                   <div className="mt-2 flex items-center gap-2.5 rounded-lg bg-background p-3">
@@ -1102,7 +1102,7 @@ export function TaskDetailPanel({
                         </div>
                       </>
                     ) : (
-                      <span className="text-sm text-[#9A9A9A]">{t("common.unassigned")}</span>
+                      <span className="text-sm text-muted-foreground">{t("common.unassigned")}</span>
                     )}
                   </div>
                 </div>
@@ -1110,7 +1110,7 @@ export function TaskDetailPanel({
                 {/* Active Workers Section */}
                 {activeWorkers.length > 0 && (
                   <div className="mt-5">
-                    <label className="text-[11px] font-medium uppercase tracking-wide text-[#9A9A9A]">
+                    <label className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
                       {t("sessions.activeWorkers")}
                     </label>
                     <div className="mt-2 space-y-1.5">
@@ -1127,7 +1127,7 @@ export function TaskDetailPanel({
                             <div className="text-xs font-medium text-foreground truncate">
                               {worker.sessionName}
                             </div>
-                            <div className="text-[10px] text-[#9A9A9A]">
+                            <div className="text-[10px] text-muted-foreground">
                               {worker.agentName} · {formatRelativeTime(worker.checkinAt, t)}
                             </div>
                           </div>
@@ -1223,7 +1223,7 @@ export function TaskDetailPanel({
                                   className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity ml-2 shrink-0"
                                   onClick={() => handleRemoveDependency(dep.uuid)}
                                 >
-                                  <X className="h-3.5 w-3.5 text-[#9A9A9A] hover:text-[#D32F2F]" />
+                                  <X className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />
                                 </Button>
                                 )}
                               </div>
@@ -1263,7 +1263,7 @@ export function TaskDetailPanel({
                                   className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity ml-2 shrink-0"
                                   onClick={() => handleRemoveDependedBy(dep.uuid)}
                                 >
-                                  <X className="h-3.5 w-3.5 text-[#9A9A9A] hover:text-[#D32F2F]" />
+                                  <X className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />
                                 </Button>
                                 )}
                               </div>
@@ -1542,7 +1542,7 @@ export function TaskDetailPanel({
                   </Button>
                 )}
                 {(task.status === "done" || task.status === "closed") && (
-                  <div className="text-sm text-[#9A9A9A] text-center w-full">
+                  <div className="text-sm text-muted-foreground text-center w-full">
                     {t("tasks.taskCompleted")}
                   </div>
                 )}
@@ -1552,7 +1552,7 @@ export function TaskDetailPanel({
                       <Button
                         variant="outline"
                         size="icon"
-                        className="h-9 w-9 border-border text-[#D32F2F] dark:text-[#F08078] hover:bg-[#FFEBEE] dark:hover:bg-[#331619] hover:text-[#D32F2F] hover:border-[#D32F2F]"
+                        className="h-9 w-9 border-border text-[#D32F2F] dark:text-[#F08078] hover:bg-[#FFEBEE] dark:hover:bg-[#331619] hover:text-[#D32F2F] dark:hover:text-[#F08078] hover:border-[#D32F2F] dark:hover:border-[#F08078]"
                       >
                         <Trash2 className="h-4 w-4" />
                       </Button>

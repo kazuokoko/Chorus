@@ -198,4 +198,22 @@ describe("ActivityFilters client behavior", () => {
       { scroll: false },
     );
   });
+
+  it("disambiguates action options that share a verb label", async () => {
+    const user = userEvent.setup();
+    renderFilters({
+      searchParamsString: "",
+      filters: {},
+      initialOptions: {
+        ...baseOptions,
+        actions: ["created", "task_created"],
+      },
+      actionLabels: { created: "created", task_created: "created" },
+      entityTypeLabels: { task: "Task" },
+    });
+
+    await user.click(screen.getByRole("combobox", { name: "Action" }));
+
+    expect(await screen.findByText("created · Task")).toBeTruthy();
+  });
 });
