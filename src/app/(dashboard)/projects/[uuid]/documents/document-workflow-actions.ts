@@ -371,6 +371,12 @@ export async function startDocumentFirstWorkflowAction(
   }
 
   const createdDocumentUuids: string[] = [];
+  let primaryUuid: string;
+  let inputDocumentUuids: string[];
+  let run: Awaited<ReturnType<typeof startDocumentWorkflow>>;
+  // Rollback region: only covers seed document materialization + run start.
+  // Once startDocumentWorkflow resolves the run exists and its documents must
+  // never be rolled back, so post-start side effects live outside this try.
   try {
     const primary = await createDocument({
       companyUuid: auth.companyUuid,
@@ -381,6 +387,7 @@ export async function startDocumentFirstWorkflowAction(
       createdByUuid: auth.actorUuid,
       createdByType: auth.type,
     });
+    primaryUuid = primary.uuid;
     createdDocumentUuids.push(primary.uuid);
 
     const createdExtraUuids: string[] = [];
@@ -402,11 +409,11 @@ export async function startDocumentFirstWorkflowAction(
       createdExtraUuids.push(created.uuid);
     }
 
-    const inputDocumentUuids = Array.from(
+    inputDocumentUuids = Array.from(
       new Set([...existingUuids, ...createdExtraUuids].filter((uuid) => uuid !== primary.uuid)),
     );
 
-    const run = await startDocumentWorkflow({
+    run = await startDocumentWorkflow({
       companyUuid: auth.companyUuid,
       projectUuid: input.projectUuid,
       documentUuid: primary.uuid,
@@ -420,29 +427,6 @@ export async function startDocumentFirstWorkflowAction(
       createdByType: auth.type,
       createdByUuid: auth.actorUuid,
     });
-
-    for (const documentUuid of createdDocumentUuids) {
-      await createActivity({
-        companyUuid: auth.companyUuid,
-        projectUuid: input.projectUuid,
-        targetType: "document",
-        targetUuid: documentUuid,
-        actorType: auth.type,
-        actorUuid: auth.actorUuid,
-        action: "document_created",
-        value: { source: "start_feature_document_first" },
-      });
-    }
-    revalidateRunPaths(run.projectUuid, run.documentUuid, run.uuid);
-    revalidatePath(`/projects/${input.projectUuid}/dashboard`);
-    return {
-      success: true,
-      documentUuid: primary.uuid,
-      runUuid: run.uuid,
-      status: run.status,
-      createdDocumentUuids,
-      inputDocumentUuids: run.inputDocumentUuids ?? inputDocumentUuids,
-    };
   } catch (error) {
     logger.error({ err: error }, "Failed to start document-first workflow; rolling back seed documents");
     try {
@@ -455,6 +439,47 @@ export async function startDocumentFirstWorkflowAction(
     }
     return { success: false, error: errorMessage(error, "Failed to start workflow") };
   }
+
+  // Post-start side effects are best-effort: the run already exists, so a
+  // failure here is logged and swallowed rather than failing the submission
+  // or rolling back the run's seed documents.
+  for (const documentUuid of createdDocumentUuids) {
+    try {
+      await createActivity({
+        companyUuid: auth.companyUuid,
+        projectUuid: input.projectUuid,
+        targetType: "document",
+        targetUuid: documentUuid,
+        actorType: auth.type,
+        actorUuid: auth.actorUuid,
+        action: "document_created",
+        value: { source: "start_feature_document_first" },
+      });
+    } catch (activityError) {
+      logger.error(
+        { err: activityError, runUuid: run.uuid, documentUuid },
+        "Failed to record document_created activity after document-first workflow start",
+      );
+    }
+  }
+  try {
+    revalidateRunPaths(run.projectUuid, run.documentUuid, run.uuid);
+    revalidatePath(`/projects/${input.projectUuid}/dashboard`);
+  } catch (revalidateError) {
+    logger.warn(
+      { err: revalidateError, runUuid: run.uuid },
+      "Failed to revalidate paths after document-first workflow start",
+    );
+  }
+
+  return {
+    success: true,
+    documentUuid: primaryUuid,
+    runUuid: run.uuid,
+    status: run.status,
+    createdDocumentUuids,
+    inputDocumentUuids: run.inputDocumentUuids ?? inputDocumentUuids,
+  };
 }
 
 // ===== Start run =====

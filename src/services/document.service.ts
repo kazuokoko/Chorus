@@ -379,11 +379,45 @@ export async function deleteSeedDocumentsForRollback(params: {
   const uuids = Array.from(new Set(params.documentUuids.filter(Boolean)));
   if (uuids.length === 0) return;
   await prisma.$transaction(async (tx) => {
+    // Safety guard: never delete a document that an existing DocumentWorkflowRun
+    // references (as primary documentUuid or as a bundle inputDocumentUuids item),
+    // even if rollback is invoked with stale/incorrect UUIDs.
+    const referencingRuns = await tx.documentWorkflowRun.findMany({
+      where: {
+        companyUuid: params.companyUuid,
+        OR: [
+          { documentUuid: { in: uuids } },
+          { inputDocumentUuids: { hasSome: uuids } },
+        ],
+      },
+      select: { documentUuid: true, inputDocumentUuids: true },
+    });
+    const referenced = new Set<string>();
+    for (const run of referencingRuns) {
+      if (uuids.includes(run.documentUuid)) referenced.add(run.documentUuid);
+      for (const inputUuid of run.inputDocumentUuids ?? []) {
+        if (uuids.includes(inputUuid)) referenced.add(inputUuid);
+      }
+    }
+    const deletableUuids = uuids.filter((uuid) => !referenced.has(uuid));
+    if (deletableUuids.length === 0) {
+      docLogger.warn(
+        { companyUuid: params.companyUuid, documentUuids: uuids },
+        "Skipped seed document rollback: all documents are referenced by a workflow run",
+      );
+      return;
+    }
+    if (referenced.size > 0) {
+      docLogger.warn(
+        { companyUuid: params.companyUuid, skippedDocumentUuids: Array.from(referenced) },
+        "Skipped rollback of seed documents referenced by a workflow run",
+      );
+    }
     await tx.documentVersion.deleteMany({
-      where: { companyUuid: params.companyUuid, documentUuid: { in: uuids } },
+      where: { companyUuid: params.companyUuid, documentUuid: { in: deletableUuids } },
     });
     await tx.document.deleteMany({
-      where: { companyUuid: params.companyUuid, uuid: { in: uuids } },
+      where: { companyUuid: params.companyUuid, uuid: { in: deletableUuids } },
     });
   });
 }

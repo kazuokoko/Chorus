@@ -67,6 +67,7 @@ vi.mock("@/services/document-workflow.service", () => ({
   validateWorkflowInputDocuments: (...args: unknown[]) => mocks.validateInputDocs(...args),
 }));
 
+import { revalidatePath } from "next/cache";
 import { startDocumentFirstWorkflowAction } from "../document-workflow-actions";
 
 const baseInput = {
@@ -94,6 +95,7 @@ const baseInput = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(revalidatePath).mockReset();
   mocks.validateConfig.mockResolvedValue(undefined);
   mocks.validateInputDocs.mockResolvedValue(undefined);
   mocks.createDocument.mockResolvedValue({ uuid: "doc-seed" });
@@ -186,6 +188,27 @@ describe("startDocumentFirstWorkflowAction", () => {
       documentUuids: ["doc-seed", "doc-extra"],
     });
     expect(mocks.createActivity).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("does not roll back seed docs and still returns success when post-start activity/revalidate fail", async () => {
+    mocks.createActivity.mockRejectedValue(new Error("activity write failed"));
+    vi.mocked(revalidatePath).mockImplementation(() => {
+      throw new Error("revalidate failed");
+    });
+    const result = await startDocumentFirstWorkflowAction(baseInput);
+    expect(result).toEqual({
+      success: true,
+      documentUuid: "doc-seed",
+      runUuid: "run-1",
+      status: "surveying",
+      createdDocumentUuids: ["doc-seed", "doc-extra"],
+      inputDocumentUuids: ["doc-existing", "doc-extra"],
+    });
+    expect(mocks.startDocumentWorkflow).toHaveBeenCalledTimes(1);
+    expect(mocks.deleteSeedDocumentsForRollback).not.toHaveBeenCalled();
+    // Both activity writes are attempted even when one fails (best-effort each).
+    expect(mocks.createActivity).toHaveBeenCalledTimes(2);
   });
 
   it("rejects missing required seed title/description before any service call", async () => {
