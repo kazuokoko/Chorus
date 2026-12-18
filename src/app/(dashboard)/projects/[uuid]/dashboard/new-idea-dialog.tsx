@@ -416,7 +416,14 @@ export function NewIdeaDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[480px]" onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent
+        className={
+          activeWorkflow === "document_first"
+            ? "max-h-[92svh] overflow-y-auto sm:max-w-[640px]"
+            : "sm:max-w-[480px]"
+        }
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>
             {isDerive ? tLineage("deriveIdea") : t("startFeature.title")}
@@ -458,7 +465,13 @@ export function NewIdeaDialog({
         )}
 
         {activeWorkflow === "document_first" ? (
-          <DocumentFirstPane />
+          <DocumentFirstPane
+            projectUuid={projectUuid}
+            onSubmitted={() => {
+              if (!isDerive) storeWorkflowChoice("document_first", companyUuid, userUuid);
+              onOpenChange(false);
+            }}
+          />
         ) : (
           <>
             {showTabs && (

@@ -63,6 +63,11 @@ describe("document-first workflow data model against isolated in-memory PostgreS
     await database.exec(
       await readFile(join("prisma/migrations", DOCUMENT_WORKFLOW_MIGRATION, "migration.sql"), "utf8"),
     );
+    // Apply any additive migrations that came after document_first so the PGlite
+    // schema matches the generated Prisma client used by the tests.
+    for (const migration of migrations.slice(myIndex + 1)) {
+      await database.exec(await readFile(join("prisma/migrations", migration, "migration.sql"), "utf8"));
+    }
 
     directory = await mkdtemp(join(tmpdir(), "chorus-dwf-test-"));
     server = new PGLiteSocketServer({

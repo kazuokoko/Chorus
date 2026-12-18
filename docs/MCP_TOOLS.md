@@ -1555,7 +1555,7 @@ logical agent without emitting a duplicate `assigned` Activity.
 - Caller must have project **`editor`** access (project access guard) and `document:write` capability (registration gate).
 - Project must exist in the same company; no project-level enable flag is required (the legacy `documentFirstEnabled`/`defaultWorkflowType` payload fields are deprecated and accepted-and-ignored for backward compatibility).
 - Assignee resolution: `agent_instance` is resolved to its owning `agent`; the owning agent must have all required orchestrator capabilities (`document:read`, `document:write`, `proposal:read`, `proposal:write`, `task:read`, `task:write`, `project:read`) and project `editor` access, or the call is rejected with 403.
-- Duplicate active run guard: at most one non-terminal run per `(project, document)` is allowed (service row lock + partial unique index), enforced as 409 `An active document workflow run already exists for this document`.
+- Duplicate active run guard: at most one non-terminal run per `(project, document)` is allowed (service row lock + partial unique index), enforced as 409 `An active document workflow run already exists for this document`. When `inputDocumentUuids[]` is supplied (multi-document bundle), the scope + active-run guard is enforced for **every** attached document before the run is created (no partial start); an active attached document rejects with a 409 naming the document title/UUID.
 - `document_and_code` start policy: the execution target must be `availability=ready` and expose non-null `host` and `cwd`; `unconfigured` online-first is not sufficient. Resolved `cwdSource`/`cwdHost`/`runtimeCwd` are persisted on the run (`registered_instance` or `project_fixed`).
 - `repoScanConfig` may contain `cwdHint`, but it never overrides the resolved execution target.
 
@@ -1563,7 +1563,8 @@ logical agent without emitting a duplicate `assigned` Activity.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | projectUuid | string | Yes | Project UUID |
-| documentUuid | string | Yes | Document UUID |
+| documentUuid | string | Yes | Primary Document UUID |
+| inputDocumentUuids | string[] | No | Optional additional bundle document UUIDs (additive, backward compatible). Each must belong to the same project and have no active run. |
 | surveyScope | enum | Yes | `document_only` \| `document_and_code` |
 | assigneeType | enum | No | `agent` (default) \| `agent_instance`. `user` is not accepted in v1. |
 | assigneeUuid | string | Conditional | Agent or agent_instance UUID. Defaults to the calling agent for `assigneeType: "agent"`; required for `agent_instance`. |
@@ -1576,6 +1577,7 @@ logical agent without emitting a duplicate `assigned` Activity.
 {
   "projectUuid": "<project-uuid>",
   "documentUuid": "<document-uuid>",
+  "inputDocumentUuids": ["<extra-doc-uuid>"],
   "surveyScope": "document_and_code",
   "assigneeType": "agent_instance",
   "assigneeUuid": "<online-instance-uuid>",

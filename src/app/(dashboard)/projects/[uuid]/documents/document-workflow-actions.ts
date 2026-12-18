@@ -14,16 +14,24 @@ import { ApiError } from "@/lib/api-handler";
 import logger from "@/lib/logger";
 import { denyUnlessEntityAccess, denyUnlessProjectAccess } from "@/lib/project-access-action";
 import { createActivity } from "@/services/activity.service";
-import { importExternalDocument } from "@/services/document.service";
+import {
+  createDocument,
+  deleteSeedDocumentsForRollback,
+  EXTERNAL_IMPORT_MAX_BYTES,
+  importExternalDocument,
+} from "@/services/document.service";
 import {
   answerDocumentWorkflowElaboration,
   approveDocumentSurvey,
   cancelDocumentWorkflowRun,
   getDocumentWorkflowElaboration,
   getDocumentWorkflowRun,
+  listProjectDocumentsWithActiveRun,
   listWorkflowOrchestratorCandidates,
   requestDocumentSurveyChanges,
   startDocumentWorkflow,
+  validateDocumentWorkflowStartConfig,
+  validateWorkflowInputDocuments,
 } from "@/services/document-workflow.service";
 import { listConnectionsForAgent } from "@/services/daemon-connection.service";
 import { resolveProjectAgentCwdTarget } from "@/services/project-agent-cwd.service";
@@ -202,6 +210,250 @@ export async function getDocumentWorkflowAgentTargetAction(
       resolvedTarget: null,
       error: errorMessage(error, "Failed to load agent instances"),
     };
+  }
+}
+
+// ===== Document-first popup: document picker + multi-doc seed start =====
+
+export interface WorkflowPickerDocument {
+  uuid: string;
+  title: string;
+  type: string;
+  updatedAt: string;
+  hasActiveRun: boolean;
+}
+
+export type WorkflowPickerDocumentsResult =
+  | { success: true; documents: WorkflowPickerDocument[] }
+  | { success: false; error: string; documents: [] };
+
+/** List project documents for the Document-first picker with active-run flags. */
+export async function getProjectDocumentsForWorkflowPickerAction(
+  projectUuid: string,
+): Promise<WorkflowPickerDocumentsResult> {
+  const auth = await getServerAuthContext();
+  if (!auth) return { success: false, error: "Unauthorized", documents: [] };
+  const denied = await denyUnlessProjectAccess(auth, projectUuid, "editor");
+  if (denied) return { success: false, error: denied.error, documents: [] };
+  try {
+    const documents = await listProjectDocumentsWithActiveRun({
+      companyUuid: auth.companyUuid,
+      projectUuid,
+    });
+    return {
+      success: true,
+      documents: documents.map((doc) => ({
+        uuid: doc.uuid,
+        title: doc.title,
+        type: doc.type,
+        updatedAt: doc.updatedAt.toISOString(),
+        hasActiveRun: doc.hasActiveRun,
+      })),
+    };
+  } catch (error) {
+    logger.error({ err: error, projectUuid }, "Failed to list workflow picker documents");
+    return {
+      success: false,
+      error: errorMessage(error, "Failed to load documents"),
+      documents: [],
+    };
+  }
+}
+
+export type DocumentFirstExtraDocumentInput =
+  | {
+      kind: "new";
+      title: string;
+      type?: string;
+      content: string;
+      sourceType: "external_paste" | "external_upload";
+      originalFileName?: string | null;
+    }
+  | {
+      kind: "existing";
+      documentUuid: string;
+    };
+
+export interface StartDocumentFirstWorkflowActionInput {
+  projectUuid: string;
+  /** Feature/title for the minimal seed primary document (required). */
+  title: string;
+  /** Short description used as the minimal seed primary document content. */
+  description: string;
+  /** Additional new/existing documents attached to the run bundle. */
+  documents?: DocumentFirstExtraDocumentInput[];
+  surveyScope: "document_only" | "document_and_code";
+  assigneeType: "agent" | "agent_instance";
+  assigneeUuid: string;
+  repoScanConfig?: Record<string, unknown> | null;
+}
+
+export type StartDocumentFirstWorkflowActionResult =
+  | {
+      success: true;
+      documentUuid: string;
+      runUuid: string;
+      status: string;
+      createdDocumentUuids: string[];
+      inputDocumentUuids: string[];
+    }
+  | { success: false; error: string };
+
+/**
+ * Start A Feature (Document-first branch): validate everything first, then
+ * materialize the minimal seed document + any new attached documents and start
+ * the DocumentWorkflowRun in one flow. If the run start fails, newly created
+ * documents are rolled back so a failed submission leaves no orphan documents.
+ */
+export async function startDocumentFirstWorkflowAction(
+  input: StartDocumentFirstWorkflowActionInput,
+): Promise<StartDocumentFirstWorkflowActionResult> {
+  const auth = await getServerAuthContext();
+  if (!auth) return { success: false, error: "Unauthorized" };
+  const denied = await denyUnlessProjectAccess(auth, input.projectUuid, "editor");
+  if (denied) return { success: false, error: denied.error };
+
+  const title = input.title?.trim() ?? "";
+  const description = input.description?.trim() ?? "";
+  if (!title) return { success: false, error: "Title is required" };
+  if (!description) return { success: false, error: "Description is required" };
+
+  const documents = Array.isArray(input.documents) ? input.documents : [];
+  const existingUuids: string[] = [];
+  const newDocuments: Array<Extract<DocumentFirstExtraDocumentInput, { kind: "new" }>> = [];
+  for (const doc of documents) {
+    if (doc.kind === "existing") {
+      const uuid = doc.documentUuid?.trim();
+      if (!uuid) return { success: false, error: "Document UUID is required" };
+      existingUuids.push(uuid);
+    } else if (doc.kind === "new") {
+      const docTitle = doc.title?.trim() ?? "";
+      if (!docTitle) return { success: false, error: "Document title is required" };
+      if (typeof doc.content !== "string" || !doc.content.trim()) {
+        return { success: false, error: `Document "${docTitle}" content is required` };
+      }
+      if (Buffer.byteLength(doc.content, "utf8") > EXTERNAL_IMPORT_MAX_BYTES) {
+        return { success: false, error: `Document "${docTitle}" exceeds the maximum import size` };
+      }
+      if (doc.sourceType === "external_upload") {
+        const fileName = doc.originalFileName?.trim();
+        if (!fileName || !/\.(md|txt)$/i.test(fileName)) {
+          return { success: false, error: `Document "${docTitle}" must be a .md or .txt file` };
+        }
+      }
+      newDocuments.push({ ...doc, title: docTitle });
+    } else {
+      return { success: false, error: "Unsupported document input" };
+    }
+  }
+
+  try {
+    // No-orphan guard: all validation (access, orchestrator perms, cwd/offline
+    // policy, existing document scope, active-run guard per document) runs
+    // BEFORE any new document is materialized.
+    await validateDocumentWorkflowStartConfig({
+      companyUuid: auth.companyUuid,
+      projectUuid: input.projectUuid,
+      surveyScope: input.surveyScope,
+      assigneeType: input.assigneeType,
+      assigneeUuid: input.assigneeUuid,
+      auth,
+      actorUserUuid: auth.type === "user" ? auth.actorUuid : (auth.ownerUuid ?? null),
+    });
+    await validateWorkflowInputDocuments({
+      companyUuid: auth.companyUuid,
+      projectUuid: input.projectUuid,
+      documentUuids: existingUuids,
+    });
+  } catch (error) {
+    logger.error({ err: error }, "Failed to validate document-first workflow start");
+    return { success: false, error: errorMessage(error, "Failed to start workflow") };
+  }
+
+  const createdDocumentUuids: string[] = [];
+  try {
+    const primary = await createDocument({
+      companyUuid: auth.companyUuid,
+      projectUuid: input.projectUuid,
+      type: "spec",
+      title,
+      content: description,
+      createdByUuid: auth.actorUuid,
+      createdByType: auth.type,
+    });
+    createdDocumentUuids.push(primary.uuid);
+
+    const createdExtraUuids: string[] = [];
+    for (const doc of newDocuments) {
+      const created = await importExternalDocument({
+        companyUuid: auth.companyUuid,
+        projectUuid: input.projectUuid,
+        title: doc.title,
+        type: doc.type?.trim() || "spec",
+        content: doc.content,
+        sourceType: doc.sourceType,
+        sourceMetadata: {
+          originalFileName: doc.sourceType === "external_upload" ? doc.originalFileName ?? null : null,
+        },
+        importedBy: auth.actorUuid,
+        importedByType: auth.type,
+      });
+      createdDocumentUuids.push(created.uuid);
+      createdExtraUuids.push(created.uuid);
+    }
+
+    const inputDocumentUuids = Array.from(
+      new Set([...existingUuids, ...createdExtraUuids].filter((uuid) => uuid !== primary.uuid)),
+    );
+
+    const run = await startDocumentWorkflow({
+      companyUuid: auth.companyUuid,
+      projectUuid: input.projectUuid,
+      documentUuid: primary.uuid,
+      inputDocumentUuids,
+      surveyScope: input.surveyScope,
+      assigneeType: input.assigneeType,
+      assigneeUuid: input.assigneeUuid,
+      repoScanConfig: input.repoScanConfig ?? null,
+      auth,
+      actorUserUuid: auth.type === "user" ? auth.actorUuid : (auth.ownerUuid ?? null),
+      createdByType: auth.type,
+      createdByUuid: auth.actorUuid,
+    });
+
+    for (const documentUuid of createdDocumentUuids) {
+      await createActivity({
+        companyUuid: auth.companyUuid,
+        projectUuid: input.projectUuid,
+        targetType: "document",
+        targetUuid: documentUuid,
+        actorType: auth.type,
+        actorUuid: auth.actorUuid,
+        action: "document_created",
+        value: { source: "start_feature_document_first" },
+      });
+    }
+    revalidateRunPaths(run.projectUuid, run.documentUuid, run.uuid);
+    revalidatePath(`/projects/${input.projectUuid}/dashboard`);
+    return {
+      success: true,
+      documentUuid: primary.uuid,
+      runUuid: run.uuid,
+      status: run.status,
+      createdDocumentUuids,
+      inputDocumentUuids: run.inputDocumentUuids ?? inputDocumentUuids,
+    };
+  } catch (error) {
+    logger.error({ err: error }, "Failed to start document-first workflow; rolling back seed documents");
+    try {
+      await deleteSeedDocumentsForRollback({
+        companyUuid: auth.companyUuid,
+        documentUuids: createdDocumentUuids,
+      });
+    } catch (rollbackError) {
+      logger.error({ err: rollbackError }, "Failed to roll back seed documents");
+    }
+    return { success: false, error: errorMessage(error, "Failed to start workflow") };
   }
 }
 

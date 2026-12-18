@@ -1502,7 +1502,8 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
       description: "Start a document-first workflow run on a Document. Requires document:write and project editor access; document-first is always available (no project capability gate). If assignee is omitted defaults to the calling agent. document_and_code requires an online execution target with resolved host+cwd (explicit agent instance or project-fixed cwd). Human assignees (assigneeType=user) are rejected in v1.",
       inputSchema: z.object({
         projectUuid: z.string().describe("Project UUID"),
-        documentUuid: z.string().describe("Document UUID"),
+        documentUuid: z.string().describe("Primary Document UUID"),
+        inputDocumentUuids: zArray(z.string()).optional().describe("Optional additional bundle document UUIDs attached as workflow inputs (validated for scope + active-run guard per document)"),
         surveyScope: z.enum(["document_only", "document_and_code"]).describe("Survey scope"),
         assigneeType: z.enum(["agent", "agent_instance"]).optional().describe("Orchestrator assignee type (default agent; user is not supported)"),
         assigneeUuid: z.string().optional().describe("Orchestrator agent/agent_instance UUID (defaults to the calling agent)"),
@@ -1513,7 +1514,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         defaultWorkflowType: z.unknown().optional().describe("Deprecated; accepted and ignored for backward compatibility (any value)"),
       }),
     },
-    async ({ projectUuid, documentUuid, surveyScope, assigneeType, assigneeUuid, repoScanConfig }) => {
+    async ({ projectUuid, documentUuid, inputDocumentUuids, surveyScope, assigneeType, assigneeUuid, repoScanConfig }) => {
       const resolvedType = assigneeType ?? "agent";
       const resolvedUuid = assigneeUuid ?? (resolvedType === "agent" ? auth.actorUuid : undefined);
       if (!resolvedUuid) {
@@ -1524,6 +1525,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
           companyUuid: auth.companyUuid,
           projectUuid,
           documentUuid,
+          ...(inputDocumentUuids ? { inputDocumentUuids } : {}),
           surveyScope,
           assigneeType: resolvedType,
           assigneeUuid: resolvedUuid,

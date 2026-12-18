@@ -2372,4 +2372,36 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
     const submitted = await normalizeAndSubmitSurvey(fx, doc.uuid, run.uuid);
     expect(submitted.status).toBe("survey_review");
   });
+
+  it("supports a multi-doc bundle and enforces active-run guard for every attached document without partial start", async () => {
+    const fx = await seedFixture("MultiDoc");
+    const primary = await createDoc(fx, "Seed primary", "spec", "# Seed");
+    const attached = await createDoc(fx, "Attached doc", "prd", "# Attached");
+    const third = await createDoc(fx, "Third doc", "prd", "# Third");
+
+    // Primary + attached bundle starts and persists the deduped extra UUIDs.
+    const run = await startRun(fx, primary.uuid, {
+      inputDocumentUuids: [attached.uuid, attached.uuid, primary.uuid],
+    });
+    expect(run.inputDocumentUuids).toEqual([attached.uuid]);
+    expect(
+      await db.documentWorkflowRun.findUniqueOrThrow({ where: { uuid: run.uuid } }),
+    ).toMatchObject({ inputDocumentUuids: [attached.uuid] });
+
+    // An active attached document rejects clearly per document and creates no run.
+    await expect(
+      startRun(fx, third.uuid, { inputDocumentUuids: [attached.uuid] }),
+    ).rejects.toThrow(/active document workflow run already exists for document "Attached doc"/i);
+    expect(
+      await db.documentWorkflowRun.count({ where: { documentUuid: third.uuid } }),
+    ).toBe(0);
+
+    // Missing / cross-project attached document rejects without creating a run.
+    await expect(
+      startRun(fx, third.uuid, { inputDocumentUuids: ["missing-doc"] }),
+    ).rejects.toThrow(/Input document not found: missing-doc/i);
+    expect(
+      await db.documentWorkflowRun.count({ where: { documentUuid: third.uuid } }),
+    ).toBe(0);
+  });
 });

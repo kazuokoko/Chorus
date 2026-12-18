@@ -493,6 +493,9 @@ model DocumentWorkflowRun {
   inputDocumentVersion          Int
   inputDocumentVersionUuid      String
   inputContentHash              String
+  // Additional bundle documents attached as workflow inputs (primary is
+  // `documentUuid`). Additive multi-doc field; empty for legacy runs.
+  inputDocumentUuids            String[] @default([])
   normalizedDocumentVersion     Int?
   normalizedDocumentVersionUuid String?
 

@@ -66,6 +66,14 @@ vi.mock("@/components/agent-presence", () => ({
   DaemonConnectCta: () => <div>daemon-connect-cta</div>,
 }));
 
+vi.mock("../document-first-pane", () => ({
+  DocumentFirstPane: () => (
+    <div>
+      <p>Start from documents</p>
+    </div>
+  ),
+}));
+
 import { NewIdeaDialog } from "../new-idea-dialog";
 
 const COMPANY = "company-1";

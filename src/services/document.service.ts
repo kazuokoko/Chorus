@@ -367,6 +367,28 @@ export async function createDocument(
 }
 
 /**
+ * Roll back seed documents newly created by a multi-document workflow start
+ * that failed to start its run (no-orphan guard). Deletes the documents and
+ * their initial DocumentVersion snapshots in one transaction. Only call for
+ * documents created inside the failed submission.
+ */
+export async function deleteSeedDocumentsForRollback(params: {
+  companyUuid: string;
+  documentUuids: string[];
+}): Promise<void> {
+  const uuids = Array.from(new Set(params.documentUuids.filter(Boolean)));
+  if (uuids.length === 0) return;
+  await prisma.$transaction(async (tx) => {
+    await tx.documentVersion.deleteMany({
+      where: { companyUuid: params.companyUuid, documentUuid: { in: uuids } },
+    });
+    await tx.document.deleteMany({
+      where: { companyUuid: params.companyUuid, uuid: { in: uuids } },
+    });
+  });
+}
+
+/**
  * Import an external document (paste/upload) as a project-local Document with
  * immutable source metadata and SHA-256 content hash. The initial
  * DocumentVersion snapshot is written in the same transaction with reason

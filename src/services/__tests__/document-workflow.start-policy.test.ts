@@ -230,6 +230,56 @@ describe("document workflow start policy", () => {
     });
   });
 
+  it("validates inputDocumentUuids additively: persists deduped bundle and rejects an active attached document without creating a partial run", async () => {
+    const secondDoc = {
+      uuid: "doc-2",
+      companyUuid,
+      projectUuid,
+      version: 1,
+      title: "Attached Spec",
+      type: "spec",
+      content: "# Attached",
+    };
+    tx.document.findFirst.mockImplementation(async (args: { where?: { uuid?: string } }) =>
+      args?.where?.uuid === "doc-2" ? secondDoc : documentRow,
+    );
+    tx.documentWorkflowRun.findFirst.mockImplementation(async (args: {
+      where?: { documentUuid?: string; OR?: Array<{ documentUuid?: string }> };
+    }) => {
+      const requested =
+        args?.where?.documentUuid ?? args?.where?.OR?.[0]?.documentUuid;
+      return requested === "doc-2" ? { uuid: "active-run" } : null;
+    });
+
+    await expect(
+      startDocumentWorkflowRun(
+        startParams({ inputDocumentUuids: ["doc-2", documentUuid, "doc-2"] }),
+      ),
+    ).rejects.toThrow(/active document workflow run already exists for document "Attached Spec" \(doc-2\)/i);
+    expect(tx.documentWorkflowRun.create).not.toHaveBeenCalled();
+
+    tx.documentWorkflowRun.findFirst.mockResolvedValue(null);
+    const run = await startDocumentWorkflowRun(
+      startParams({ inputDocumentUuids: ["doc-2", documentUuid, "doc-2"] }),
+    );
+    expect(run.inputDocumentUuids).toEqual(["doc-2"]);
+    expect(tx.documentWorkflowRun.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ inputDocumentUuids: ["doc-2"] }),
+      }),
+    );
+
+    // Missing attached doc rejects clearly and creates no run.
+    tx.documentWorkflowRun.create.mockClear();
+    tx.document.findFirst.mockImplementation(async (args: { where?: { uuid?: string } }) =>
+      args?.where?.uuid === "missing-doc" ? null : documentRow,
+    );
+    await expect(
+      startDocumentWorkflowRun(startParams({ inputDocumentUuids: ["missing-doc"] })),
+    ).rejects.toThrow(/Input document not found: missing-doc/i);
+    expect(tx.documentWorkflowRun.create).not.toHaveBeenCalled();
+  });
+
   it("rejects when the project does not exist in the caller company", async () => {
     mocks.state.project = null;
     await expect(startDocumentWorkflowRun(startParams())).rejects.toThrow(/Project not found/i);
