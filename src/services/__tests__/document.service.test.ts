@@ -13,6 +13,13 @@ const mockPrisma = vi.hoisted(() => ({
   proposal: {
     findFirst: vi.fn(),
   },
+  projectDocumentType: {
+    findMany: vi.fn(),
+    findFirst: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    delete: vi.fn(),
+  },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -45,6 +52,7 @@ vi.mock("@/lib/logger", () => {
 
 import {
   createDocument,
+  createSystemReportDocument,
   getDocument,
   updateDocument,
   deleteDocument,
@@ -150,10 +158,9 @@ describe("createDocument", () => {
       })
     );
 
-    const result = await createDocument({
+    const result = await createSystemReportDocument({
       companyUuid,
       projectUuid,
-      type: "report",
       title: reportTitle,
       content: reportContent,
       proposalUuid,
@@ -195,10 +202,9 @@ describe("createDocument", () => {
         proposalUuid,
       })
     );
-    const first = await createDocument({
+    const first = await createSystemReportDocument({
       companyUuid,
       projectUuid,
-      type: "report",
       title: "First report",
       content: "## Summary\nA",
       proposalUuid,
@@ -216,10 +222,9 @@ describe("createDocument", () => {
         proposalUuid,
       })
     );
-    const second = await createDocument({
+    const second = await createSystemReportDocument({
       companyUuid,
       projectUuid,
-      type: "report",
       title: "Second report",
       content: "## Summary\nB",
       proposalUuid,
@@ -263,10 +268,9 @@ describe("createDocument — report-realtime side effects", () => {
       inputUuids: [ideaUuid],
     });
 
-    const result = await createDocument({
+    const result = await createSystemReportDocument({
       companyUuid,
       projectUuid,
-      type: "report",
       title: reportTitle,
       content: reportContent,
       proposalUuid,
@@ -340,10 +344,9 @@ describe("createDocument — report-realtime side effects", () => {
       inputUuids: ["doc-0000-0000-0000-000000000999"],
     });
 
-    await createDocument({
+    await createSystemReportDocument({
       companyUuid,
       projectUuid,
-      type: "report",
       title: reportTitle,
       content: reportContent,
       proposalUuid,
@@ -370,10 +373,9 @@ describe("createDocument — report-realtime side effects", () => {
       makeDocRecord({ type: "report", proposalUuid: null }),
     );
 
-    await createDocument({
+    await createSystemReportDocument({
       companyUuid,
       projectUuid,
-      type: "report",
       title: reportTitle,
       content: reportContent,
       createdByUuid,
@@ -397,10 +399,9 @@ describe("createDocument — report-realtime side effects", () => {
       throw new Error("redis exploded");
     });
 
-    const result = await createDocument({
+    const result = await createSystemReportDocument({
       companyUuid,
       projectUuid,
-      type: "report",
       title: reportTitle,
       content: reportContent,
       proposalUuid,
@@ -430,10 +431,9 @@ describe("createDocument — report-realtime side effects", () => {
     });
     mockActivityService.createActivity.mockRejectedValueOnce(new Error("activity write failed"));
 
-    const result = await createDocument({
+    const result = await createSystemReportDocument({
       companyUuid,
       projectUuid,
-      type: "report",
       title: reportTitle,
       content: reportContent,
       proposalUuid,
@@ -452,10 +452,9 @@ describe("createDocument — report-realtime side effects", () => {
       inputUuids: null, // legacy / drift — must not throw
     });
 
-    await createDocument({
+    await createSystemReportDocument({
       companyUuid,
       projectUuid,
-      type: "report",
       title: reportTitle,
       content: reportContent,
       proposalUuid,
@@ -741,7 +740,7 @@ describe("createDocumentFromProposal", () => {
       projectUuid,
       proposalUuid,
       createdByUuid,
-      { type: "architecture", title: "No Content Doc" }
+      { type: "guide", title: "No Content Doc" }
     );
 
     expect(result.content).toBeNull();
@@ -765,7 +764,7 @@ describe("createDocumentFromProposal", () => {
       projectUuid,
       proposalUuid,
       createdByUuid,
-      { type: "architecture", title: "Arch Doc", content }
+      { type: "guide", title: "Arch Doc", content }
     );
 
     expect(result.content).toBe(content);

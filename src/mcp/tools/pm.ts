@@ -10,6 +10,7 @@ import * as ideaService from "@/services/idea.service";
 import * as proposalService from "@/services/proposal.service";
 import { TASK_DRAFT_KINDS, type TaskDraftKind } from "@/types/task-draft";
 import * as documentService from "@/services/document.service";
+import * as documentTypeService from "@/services/document-type.service";
 import * as documentWorkflowService from "@/services/document-workflow.service";
 import * as taskService from "@/services/task.service";
 import * as referenceArtifactService from "@/services/reference-artifact.service";
@@ -41,6 +42,13 @@ import { resolveProjectAgentCwdTarget } from "@/services/project-agent-cwd.servi
 // chorus_move_idea error text. A move blocked by assignees names every blocked
 // assignee (and what each holds) from the structured details, not just the
 // generic message, so the agent can act without a second call.
+function documentTypeErrorText(prefix: string, error: unknown): string {
+  const message = error instanceof Error ? error.message : "Unknown error";
+  const details = (error as { details?: { hint?: unknown } } | null)?.details;
+  const hint = typeof details?.hint === "string" ? details.hint : undefined;
+  return hint ? `${prefix}: ${message}. ${hint}` : `${prefix}: ${message}`;
+}
+
 function moveIdeaErrorText(error: unknown): string {
   // Duck-typed on AssigneeAccessError's details so this stays independent of
   // the task service's class identity.
@@ -348,10 +356,10 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     "document:write",
     "chorus_pm_create_document",
     {
-      description: "Create a document (type is one of: prd, tech_design, adr, spec, guide). Idea-completion reports use a dedicated tool (`chorus_create_report`) and are not creatable here.",
+      description: "Create a document with a built-in type (prd, spec, tech_design, adr, guide, design, note, other) or an enabled custom project document type. Call chorus_get_document_types for the project's custom keys and purposes. Idea-completion reports use chorus_create_report and are rejected here.",
       inputSchema: z.object({
         projectUuid: z.string().describe("Project UUID"),
-        type: z.enum(["prd", "tech_design", "adr", "spec", "guide"]).describe("Document type"),
+        type: z.string().describe("Document type key: built-in or enabled custom type from chorus_get_document_types"),
         title: z.string().describe("Document title"),
         content: z.string().optional().describe("Document content (Markdown)"),
         proposalUuid: z.string().optional().describe("Associated Proposal UUID (optional)"),
@@ -371,19 +379,26 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         }
       }
 
-      const document = await documentService.createDocument({
-        companyUuid: auth.companyUuid,
-        projectUuid,
-        type,
-        title,
-        content: content || null,
-        proposalUuid: proposalUuid || null,
-        createdByUuid: auth.actorUuid,
-      });
+      try {
+        const document = await documentService.createDocument({
+          companyUuid: auth.companyUuid,
+          projectUuid,
+          type,
+          title,
+          content: content || null,
+          proposalUuid: proposalUuid || null,
+          createdByUuid: auth.actorUuid,
+        });
 
-      return {
-        content: [{ type: "text", text: JSON.stringify({ uuid: document.uuid, title: document.title, type: document.type }, null, 2) }],
-      };
+        return {
+          content: [{ type: "text", text: JSON.stringify({ uuid: document.uuid, title: document.title, type: document.type }, null, 2) }],
+        };
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: documentTypeErrorText("Failed to create document", error) }],
+          isError: true,
+        };
+      }
     }
   );
 
@@ -394,12 +409,12 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     "document:write",
     "chorus_pm_update_document",
     {
-      description: "Update document content (increments version number). Supports an optional validated editable type change (prd, tech_design, adr, spec, guide).",
+      description: "Update document fields and optionally change its type to a built-in or enabled custom project type from chorus_get_document_types. Omitting type (or resending the current type) keeps edits working even if that custom type was later disabled; report is system-authored and cannot be assigned here.",
       inputSchema: z.object({
         documentUuid: z.string().describe("Document UUID"),
         title: z.string().optional().describe("New title"),
         content: z.string().optional().describe("New content (Markdown)"),
-        type: z.enum(["prd", "tech_design", "adr", "spec", "guide"]).optional().describe("New editable document type"),
+        type: z.string().optional().describe("New document type: built-in or enabled custom type from chorus_get_document_types"),
       }),
     },
     async ({ documentUuid, title, content, type }) => {
@@ -422,7 +437,142 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         content: [{ type: "text", text: JSON.stringify({ uuid: updated.uuid, version: updated.version, type: updated.type }, null, 2) }],
       };
       } catch (error) {
-        return { content: [{ type: "text", text: `Failed to update document: ${error instanceof Error ? error.message : "Unknown error"}` }], isError: true };
+        return { content: [{ type: "text", text: documentTypeErrorText("Failed to update document", error) }], isError: true };
+      }
+    }
+  );
+
+  // ===== Project Document Type Management Tools =====
+
+  // chorus_pm_create_document_type - Create a custom project document type
+  registerPermissionedTool(
+    server,
+    auth,
+    "document:write",
+    "chorus_pm_create_document_type",
+    {
+      description: "Create a custom project document type with a stable lowercase key, display label, purpose, optional presentation metadata, ordering, and enabled state. Built-in/system keys are reserved and duplicate keys return a conflict.",
+      inputSchema: z.object({
+        projectUuid: z.string().describe("Project UUID"),
+        key: z.string().describe("Custom type key: ^[a-z][a-z0-9_]{0,31}$ after trim/lowercase; reserved built-in/system keys are rejected"),
+        label: z.string().describe("Display label"),
+        purpose: z.string().describe("Purpose description shown to humans and agents"),
+        color: z.string().nullable().optional().describe("Optional presentation color"),
+        icon: z.string().nullable().optional().describe("Optional presentation icon name"),
+        sortOrder: z.number().int().optional().describe("Optional ordering (non-negative integer)"),
+        enabled: z.boolean().optional().describe("Whether the type is enabled for new documents (default true)"),
+      }),
+    },
+    async ({ projectUuid, key, label, purpose, color, icon, sortOrder, enabled }) => {
+      if (!(await projectExists(auth.companyUuid, projectUuid))) {
+        return { content: [{ type: "text", text: "Project not found" }], isError: true };
+      }
+      try {
+        const documentType = await documentTypeService.createDocumentType({
+          companyUuid: auth.companyUuid,
+          projectUuid,
+          key,
+          label,
+          purpose,
+          color,
+          icon,
+          sortOrder,
+          enabled,
+          actorUuid: auth.actorUuid,
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify({ documentType }, null, 2) }],
+        };
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: documentTypeErrorText("Failed to create document type", error) }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // chorus_pm_update_document_type - Update a custom project document type
+  registerPermissionedTool(
+    server,
+    auth,
+    "document:write",
+    "chorus_pm_update_document_type",
+    {
+      description: "Update a custom project document type's label, purpose, presentation metadata, ordering, or enabled state. Keys are stable and cannot be changed; built-in types are fixed and not editable.",
+      inputSchema: z.object({
+        projectUuid: z.string().describe("Project UUID"),
+        typeUuid: z.string().describe("Custom document type UUID"),
+        key: z.string().optional().describe("Optional key echo; a different key is rejected because keys are immutable"),
+        label: z.string().optional().describe("New display label"),
+        purpose: z.string().optional().describe("New purpose description"),
+        color: z.string().nullable().optional().describe("New presentation color; null clears"),
+        icon: z.string().nullable().optional().describe("New presentation icon name; null clears"),
+        sortOrder: z.number().int().optional().describe("New ordering (non-negative integer)"),
+        enabled: z.boolean().optional().describe("Enable or disable the type for new documents"),
+      }),
+    },
+    async ({ projectUuid, typeUuid, key, label, purpose, color, icon, sortOrder, enabled }) => {
+      if (!(await projectExists(auth.companyUuid, projectUuid))) {
+        return { content: [{ type: "text", text: "Project not found" }], isError: true };
+      }
+      try {
+        const documentType = await documentTypeService.updateDocumentType({
+          companyUuid: auth.companyUuid,
+          projectUuid,
+          typeUuid,
+          key,
+          label,
+          purpose,
+          color,
+          icon,
+          sortOrder,
+          enabled,
+          actorUuid: auth.actorUuid,
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify({ documentType }, null, 2) }],
+        };
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: documentTypeErrorText("Failed to update document type", error) }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // chorus_pm_delete_document_type - Delete an unused custom project document type
+  registerPermissionedTool(
+    server,
+    auth,
+    "document:write",
+    "chorus_pm_delete_document_type",
+    {
+      description: "Delete an unused custom project document type. A type still used by project Documents is rejected with a conflict carrying usageCount and a hint to disable it instead.",
+      inputSchema: z.object({
+        projectUuid: z.string().describe("Project UUID"),
+        typeUuid: z.string().describe("Custom document type UUID"),
+      }),
+    },
+    async ({ projectUuid, typeUuid }) => {
+      if (!(await projectExists(auth.companyUuid, projectUuid))) {
+        return { content: [{ type: "text", text: "Project not found" }], isError: true };
+      }
+      try {
+        const result = await documentTypeService.deleteDocumentType({
+          companyUuid: auth.companyUuid,
+          projectUuid,
+          typeUuid,
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        };
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: documentTypeErrorText("Failed to delete document type", error) }],
+          isError: true,
+        };
       }
     }
   );
@@ -558,10 +708,10 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     "proposal:write",
     "chorus_pm_add_document_draft",
     {
-      description: "Add a document draft to a pending Proposal container",
+      description: "Add a document draft to a pending Proposal container with a built-in type or an enabled custom type from chorus_get_document_types. System-authored report cannot be used as a draft type.",
       inputSchema: z.object({
         proposalUuid: z.string().describe("Proposal UUID"),
-        type: z.enum(["prd", "tech_design", "adr", "spec", "guide", "report"]).describe("Document type"),
+        type: z.string().describe("Document type: built-in (excluding system-authored report) or enabled custom type from chorus_get_document_types"),
         title: z.string().describe("Document title"),
         content: z.string().describe("Document content (Markdown)"),
       }),
@@ -637,11 +787,11 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     "proposal:write",
     "chorus_pm_update_document_draft",
     {
-      description: "Update a document draft in a Proposal",
+      description: "Update a document draft in a Proposal. Optional type must be a built-in type or an enabled custom type from chorus_get_document_types; system-authored report is rejected.",
       inputSchema: z.object({
         proposalUuid: z.string().describe("Proposal UUID"),
         draftUuid: z.string().describe("Document draft UUID"),
-        type: z.enum(["prd", "tech_design", "adr", "spec", "guide", "report"]).optional().describe("Document type"),
+        type: z.string().optional().describe("New document type: built-in (excluding system-authored report) or enabled custom type from chorus_get_document_types"),
         title: z.string().optional().describe("Document title"),
         content: z.string().optional().describe("Document content (Markdown)"),
       }),

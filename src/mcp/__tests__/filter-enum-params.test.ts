@@ -25,6 +25,7 @@ vi.mock("@/services/session.service", () => ({}));
 vi.mock("@/services/checkin.service", () => ({}));
 vi.mock("@/services/idea.service", () => ({}));
 vi.mock("@/services/document.service", () => ({}));
+vi.mock("@/services/document-type.service", () => ({}));
 vi.mock("@/services/comment.service", () => ({}));
 vi.mock("@/services/assignment.service", () => ({}));
 vi.mock("@/services/notification.service", () => ({}));
@@ -135,35 +136,11 @@ const CASES: Array<{
     optional: true,
   },
   {
-    tool: "chorus_get_documents",
-    param: "type",
-    base: { projectUuid: "p-1" },
-    domain: ["prd", "tech_design", "adr", "spec", "guide", "report"],
-    bad: "runbook",
-    optional: true,
-  },
-  {
     tool: "chorus_get_proposals",
     param: "status",
     base: { projectUuid: "p-1" },
     domain: ["draft", "pending", "approved", "closed"],
     bad: "rejected",
-    optional: true,
-  },
-  {
-    tool: "chorus_pm_add_document_draft",
-    param: "type",
-    base: { proposalUuid: "pr-1", title: "t", content: "c" },
-    domain: ["prd", "tech_design", "adr", "spec", "guide", "report"],
-    bad: "runbook",
-    optional: false,
-  },
-  {
-    tool: "chorus_pm_update_document_draft",
-    param: "type",
-    base: { proposalUuid: "pr-1", draftUuid: "d-1" },
-    domain: ["prd", "tech_design", "adr", "spec", "guide", "report"],
-    bad: "runbook",
     optional: true,
   },
 ];
@@ -191,6 +168,30 @@ describe("filter/type params — strict enum domains", () => {
         const r = schemaOf(c.tool).safeParse({ ...c.base });
         expect(r.success).toBe(c.optional);
       });
+    });
+  }
+});
+
+
+// Document type params accept built-in or custom keys at the schema layer;
+// enabled/disabled/reserved/report enforcement lives in the service contract
+// (document-type.service + document/proposal services) so custom project keys
+// need no MCP schema change.
+describe("document type params — open string schema for custom types", () => {
+  const cases: Array<{ tool: string; param: string; base: Record<string, unknown>; optional: boolean }> = [
+    { tool: "chorus_get_documents", param: "type", base: { projectUuid: "p-1" }, optional: true },
+    { tool: "chorus_pm_add_document_draft", param: "type", base: { proposalUuid: "pr-1", title: "t", content: "c" }, optional: false },
+    { tool: "chorus_pm_update_document_draft", param: "type", base: { proposalUuid: "pr-1", draftUuid: "d-1" }, optional: true },
+    { tool: "chorus_pm_create_document", param: "type", base: { projectUuid: "p-1", title: "t" }, optional: false },
+    { tool: "chorus_pm_update_document", param: "type", base: { documentUuid: "d-1" }, optional: true },
+  ];
+
+  for (const c of cases) {
+    it(`${c.tool}.${c.param} accepts a custom key string and is not a closed enum`, () => {
+      const js = z.toJSONSchema(schemaOf(c.tool), { io: "input" }) as JsonSchemaNode;
+      expect(js.properties?.[c.param]?.enum).toBeUndefined();
+      const parsed = schemaOf(c.tool).safeParse({ ...c.base, [c.param]: "integration_req" });
+      expect(parsed.success).toBe(true);
     });
   }
 });

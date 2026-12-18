@@ -49,6 +49,9 @@ const { mockPrisma, mockEventBus, mockFormatCreatedBy, mockFormatReview, mockRes
       findFirst: vi.fn(),
       update: vi.fn(),
     },
+    projectDocumentType: {
+      findMany: vi.fn(),
+    },
     sessionTaskCheckin: {
       deleteMany: vi.fn(),
     },
@@ -183,6 +186,8 @@ beforeEach(() => {
   // Default: idea.findMany returns empty array (needed when validateProposal
   // checks E5 for idea-type proposals)
   mockPrisma.idea.findMany.mockResolvedValue([]);
+  mockPrisma.documentWorkflowRun.update.mockResolvedValue({});
+  mockPrisma.projectDocumentType.findMany.mockResolvedValue([]);
 });
 
 // ====================================================================
@@ -2697,3 +2702,222 @@ describe("getProposalSection", () => {
     expect(result.taskDraftIndex).toEqual([]);
   });
 });
+
+// ===== Custom project document types on proposal drafts =====
+
+describe("custom document types on proposal drafts", () => {
+  function customRow(overrides: Record<string, unknown> = {}) {
+    return {
+      uuid: "type-1",
+      key: "integration_req",
+      label: "Integration Requirements",
+      purpose: "Integration constraints",
+      color: "#123456",
+      icon: "Plug",
+      sortOrder: 1,
+      enabled: true,
+      createdAt: new Date("2026-01-01"),
+      updatedAt: new Date("2026-01-01"),
+      ...overrides,
+    };
+  }
+
+  it("addDocumentDraft accepts an enabled custom type and normalizes its key", async () => {
+    mockPrisma.projectDocumentType.findMany.mockResolvedValue([customRow()]);
+    const proposal = dbProposal({ documentDrafts: [] });
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposal);
+    mockPrisma.proposal.update.mockResolvedValue(proposal);
+
+    await addDocumentDraft("proposal-uuid", COMPANY_UUID, {
+      type: "  Integration_Req ",
+      title: "Integration Requirements",
+      content: LONG_CONTENT,
+    });
+
+    const updateCall = mockPrisma.proposal.update.mock.calls[0][0];
+    expect(updateCall.data.documentDrafts[0].type).toBe("integration_req");
+    expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { companyUuid: COMPANY_UUID, projectUuid: PROJECT_UUID },
+    }));
+  });
+
+  it("addDocumentDraft rejects disabled, unknown, malformed, reserved and system report types", async () => {
+    mockPrisma.projectDocumentType.findMany.mockResolvedValue([
+      customRow({ key: "runbook", enabled: false }),
+    ]);
+    const proposal = dbProposal({ documentDrafts: [] });
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposal);
+    mockPrisma.proposal.update.mockResolvedValue(proposal);
+
+    for (const [type, pattern] of [
+      ["runbook", /disabled or not registered/i],
+      ["missing_type", /disabled or not registered/i],
+      ["Bad Key!", /malformed/i],
+      ["report", /system-authored/i],
+      ["", /missing a document type/i],
+    ] as const) {
+      await expect(
+        addDocumentDraft("proposal-uuid", COMPANY_UUID, {
+          type,
+          title: "Draft",
+          content: LONG_CONTENT,
+        }),
+      ).rejects.toThrow(pattern);
+    }
+    expect(mockPrisma.proposal.update).not.toHaveBeenCalled();
+  });
+
+  it("updateDocumentDraft validates a type change and rejects a disabled target", async () => {
+    mockPrisma.projectDocumentType.findMany.mockResolvedValue([
+      customRow({ key: "disabled_type", enabled: false }),
+    ]);
+    const proposal = dbProposal({
+      documentDrafts: [validDocDraft({ uuid: "dd-1", type: "prd" })],
+    });
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposal);
+    mockPrisma.proposal.update.mockResolvedValue(proposal);
+
+    await expect(
+      updateDocumentDraft("proposal-uuid", COMPANY_UUID, "dd-1", { type: "disabled_type" }),
+    ).rejects.toThrow(/disabled or not registered/i);
+    expect(mockPrisma.proposal.update).not.toHaveBeenCalled();
+  });
+
+  it("updateDocumentDraft keeps non-type edits working when the current draft type was disabled", async () => {
+    mockPrisma.projectDocumentType.findMany.mockResolvedValue([
+      customRow({ key: "runbook", enabled: false }),
+    ]);
+    const draft = validDocDraft({ uuid: "dd-1", type: "runbook" });
+    const proposal = dbProposal({ documentDrafts: [draft] });
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposal);
+    mockPrisma.proposal.update.mockResolvedValue(proposal);
+
+    await updateDocumentDraft("proposal-uuid", COMPANY_UUID, "dd-1", { title: "Renamed" });
+    await updateDocumentDraft("proposal-uuid", COMPANY_UUID, "dd-1", { type: "runbook" });
+
+    expect(mockPrisma.proposal.update).toHaveBeenCalledTimes(2);
+    expect(mockPrisma.projectDocumentType.findMany).not.toHaveBeenCalled();
+  });
+
+  it("validateProposal accepts enabled custom drafts, rejects disabled ones, and keeps W1 built-in-only", async () => {
+    mockPrisma.projectDocumentType.findMany.mockResolvedValue([
+      customRow({ key: "integration_req", enabled: true }),
+      customRow({ uuid: "type-2", key: "runbook", enabled: false }),
+    ]);
+    const task = validTaskDraft();
+    const base = {
+      taskDrafts: [task],
+      inputUuids: ["idea-1"],
+      description: "Has description",
+    };
+
+    mockPrisma.proposal.findFirst.mockResolvedValue(dbProposal({
+      ...base,
+      documentDrafts: [validDocDraft({ type: "integration_req" })],
+    }));
+    const valid = await validateProposal(COMPANY_UUID, "proposal-valid");
+    expect(valid.issues.find((i) => i.id === "E-DOC-DRAFT-TYPE")).toBeUndefined();
+    // Custom type never satisfies the built-in-only tech_design W1 warning.
+    expect(valid.issues.find((i) => i.id === "W1")).toBeDefined();
+
+    mockPrisma.proposal.findFirst.mockResolvedValue(dbProposal({
+      ...base,
+      documentDrafts: [
+        validDocDraft({ type: "tech_design" }),
+        validDocDraft({ uuid: "dd-runbook", title: "Runbook", type: "runbook" }),
+      ],
+    }));
+    const invalid = await validateProposal(COMPANY_UUID, "proposal-invalid");
+    const issue = invalid.issues.find((i) => i.id === "E-DOC-DRAFT-TYPE");
+    expect(issue).toBeDefined();
+    expect(issue!.message).toMatch(/Runbook/);
+    expect(issue!.message).toMatch(/runbook/);
+    expect(issue!.message).toMatch(/disabled or not registered/i);
+    expect(invalid.valid).toBe(false);
+  });
+
+  it("validateProposal reads the project catalog once for multiple custom drafts", async () => {
+    mockPrisma.projectDocumentType.findMany.mockResolvedValue([
+      customRow({ key: "integration_req", enabled: true }),
+    ]);
+    mockPrisma.proposal.findFirst.mockResolvedValue(dbProposal({
+      documentDrafts: [
+        validDocDraft({ type: "integration_req" }),
+        validDocDraft({ uuid: "dd-2", title: "Second", type: "integration_req" }),
+      ],
+      taskDrafts: [validTaskDraft()],
+      inputUuids: ["idea-1"],
+    }));
+
+    await validateProposal(COMPANY_UUID, "proposal-query-count");
+    expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("approveProposal revalidates draft types and blocks when a custom type is disabled or deleted", async () => {
+    const proposal = dbProposal({
+      status: "pending",
+      documentDrafts: [
+        validDocDraft({ uuid: "dd-1", title: "Integration Requirements", type: "integration_req" }),
+      ],
+      taskDrafts: null,
+      inputType: "manual",
+      inputUuids: ["source-1"],
+    });
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposal);
+
+    // Disabled after drafting.
+    mockPrisma.projectDocumentType.findMany.mockResolvedValue([
+      customRow({ key: "integration_req", enabled: false }),
+    ]);
+    await expect(
+      approveProposal(proposal.uuid, COMPANY_UUID, "reviewer-uuid"),
+    ).rejects.toThrow(/Proposal cannot be approved[\s\S]*Integration Requirements[\s\S]*integration_req/i);
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledTimes(1);
+
+    // Deleted after drafting (no rows).
+    mockPrisma.projectDocumentType.findMany.mockResolvedValue([]);
+    await expect(
+      approveProposal(proposal.uuid, COMPANY_UUID, "reviewer-uuid"),
+    ).rejects.toThrow(/Integration Requirements[\s\S]*integration_req/i);
+  });
+
+  it("approveProposal allows enabled custom draft types and revalidates with one catalog query", async () => {
+    const proposal = dbProposal({
+      status: "pending",
+      documentDrafts: [
+        validDocDraft({ uuid: "dd-1", type: "integration_req" }),
+        validDocDraft({ uuid: "dd-2", title: "Second", type: "integration_req" }),
+      ],
+      taskDrafts: null,
+      inputType: "manual",
+      inputUuids: ["source-1"],
+    });
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposal);
+    mockPrisma.projectDocumentType.findMany.mockResolvedValue([
+      customRow({ key: "integration_req", enabled: true }),
+    ]);
+    const txMock = {
+      proposal: { update: vi.fn().mockResolvedValue({ ...proposal, status: "approved", project: { uuid: PROJECT_UUID, name: "Test" } }) },
+      document: { createManyAndReturn: vi.fn().mockResolvedValue([
+        { uuid: "doc-1", title: "PRD" },
+        { uuid: "doc-2", title: "Second" },
+      ]) },
+      task: { createManyAndReturn: vi.fn() },
+      taskDependency: { createMany: vi.fn() },
+      acceptanceCriterion: { createMany: vi.fn() },
+    };
+    mockPrisma.$transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => cb(txMock));
+
+    const result = await approveProposal(proposal.uuid, COMPANY_UUID, "reviewer-uuid");
+    expect(result.status).toBe("approved");
+    expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledTimes(1);
+    expect(txMock.document.createManyAndReturn).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.arrayContaining([
+        expect.objectContaining({ type: "integration_req" }),
+      ]),
+    }));
+  });
+});
+

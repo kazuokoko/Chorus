@@ -17,6 +17,14 @@ import { createTasksFromProposal } from "./task.service";
 import * as documentWorkflowService from "./document-workflow.service";
 import { ApiError } from "@/lib/api-handler";
 import {
+  DOCUMENT_TYPE_KEY_REGEX,
+  SYSTEM_DOCUMENT_TYPE_KEYS,
+  BUILT_IN_DOCUMENT_TYPE_KEYS,
+  RESERVED_DOCUMENT_TYPE_KEYS,
+  listEffectiveDocumentTypes,
+  normalizeDocumentTypeKey,
+} from "./document-type.service";
+import {
   ACCEPTANCE_CRITERIA_REQUIRED_MESSAGE,
   hasNonEmptyAcceptanceCriteria,
   normalizeAcceptanceCriteria,
@@ -313,6 +321,113 @@ export interface ValidationResult {
   issues: ValidationIssue[];
 }
 
+// ===== Document draft type validation (custom project types) =====
+
+interface DraftTypeIssue {
+  draft: DocumentDraft;
+  key: string;
+  message: string;
+}
+
+const BUILT_IN_DRAFT_KEY_SET: ReadonlySet<string> = new Set(BUILT_IN_DOCUMENT_TYPE_KEYS);
+const SYSTEM_DRAFT_KEY_SET: ReadonlySet<string> = new Set(SYSTEM_DOCUMENT_TYPE_KEYS);
+const RESERVED_DRAFT_KEY_SET: ReadonlySet<string> = new Set(RESERVED_DOCUMENT_TYPE_KEYS);
+
+function draftTypeMessage(title: string, key: string, reason: "missing" | "system" | "malformed" | "reserved" | "not_enabled"): string {
+  const label = title || "(untitled)";
+  switch (reason) {
+    case "missing":
+      return `Document draft "${label}" is missing a document type`;
+    case "system":
+      return `Document draft "${label}" uses system-authored document type "${key}", which cannot be used in proposal drafts; choose an enabled project document type`;
+    case "malformed":
+      return `Document draft "${label}" has malformed document type "${key}"; use a built-in type or an enabled custom key matching ^[a-z][a-z0-9_]{0,31}$`;
+    case "reserved":
+      return `Document draft "${label}" uses reserved document type "${key}"; choose an enabled project document type`;
+    case "not_enabled":
+      return `Document draft "${label}" uses document type "${key}" which is disabled or not registered for this project; update the draft to an enabled document type from chorus_get_document_types`;
+  }
+}
+
+/**
+ * Find every draft whose type is not a built-in writable type or an enabled
+ * custom type in the project's current registry. Reads the project catalog at
+ * most once per operation (and skips the query entirely for built-in-only
+ * draft lists).
+ */
+async function findInvalidDocumentDraftTypes(
+  companyUuid: string,
+  projectUuid: string,
+  drafts: DocumentDraft[],
+  client?: unknown,
+): Promise<DraftTypeIssue[]> {
+  const issues: DraftTypeIssue[] = [];
+  const candidates: Array<{ draft: DocumentDraft; key: string }> = [];
+
+  for (const draft of drafts) {
+    const key = normalizeDocumentTypeKey(draft.type);
+    if (!key) {
+      issues.push({ draft, key, message: draftTypeMessage(draft.title, key, "missing") });
+      continue;
+    }
+    if (SYSTEM_DRAFT_KEY_SET.has(key)) {
+      issues.push({ draft, key, message: draftTypeMessage(draft.title, key, "system") });
+      continue;
+    }
+    if (BUILT_IN_DRAFT_KEY_SET.has(key)) continue;
+    if (!DOCUMENT_TYPE_KEY_REGEX.test(key)) {
+      issues.push({ draft, key, message: draftTypeMessage(draft.title, key, "malformed") });
+      continue;
+    }
+    if (RESERVED_DRAFT_KEY_SET.has(key)) {
+      issues.push({ draft, key, message: draftTypeMessage(draft.title, key, "reserved") });
+      continue;
+    }
+    candidates.push({ draft, key });
+  }
+
+  if (candidates.length > 0) {
+    const effective = await listEffectiveDocumentTypes(companyUuid, projectUuid, client as never);
+    const enabledCustomKeys = new Set(
+      effective.filter((type) => !type.builtIn && type.enabled).map((type) => type.key),
+    );
+    for (const candidate of candidates) {
+      if (!enabledCustomKeys.has(candidate.key)) {
+        issues.push({
+          draft: candidate.draft,
+          key: candidate.key,
+          message: draftTypeMessage(candidate.draft.title, candidate.key, "not_enabled"),
+        });
+      }
+    }
+  }
+
+  return issues;
+}
+
+function throwIfInvalidDraftTypes(issues: DraftTypeIssue[]): void {
+  if (issues.length === 0) return;
+  throw new ApiError(
+    "VALIDATION_ERROR",
+    issues.map((issue) => issue.message).join("; "),
+    400,
+    { issues: issues.map((issue) => ({ draftUuid: issue.draft.uuid, type: issue.key, message: issue.message })) },
+  );
+}
+
+async function assertDocumentDraftTypesValid(
+  companyUuid: string,
+  projectUuid: string,
+  drafts: DocumentDraft[],
+  client?: unknown,
+): Promise<void> {
+  throwIfInvalidDraftTypes(await findInvalidDocumentDraftTypes(companyUuid, projectUuid, drafts, client));
+}
+
+function normalizeDraftType(draft: DocumentDraft): DocumentDraft {
+  return { ...draft, type: normalizeDocumentTypeKey(draft.type) };
+}
+
 // Validate Proposal completeness before submission
 export async function validateProposal(
   companyUuid: string,
@@ -462,6 +577,24 @@ export async function validateProposal(
         field: draft.title,
       });
     }
+  }
+
+  // Document draft types must resolve to built-in writable types or enabled
+  // custom types in the current project registry. Approval revalidates the same
+  // contract so disabling/deleting a type after drafting blocks materialization.
+  const draftTypeIssues = await findInvalidDocumentDraftTypes(
+    companyUuid,
+    proposal.projectUuid,
+    documentDrafts,
+  );
+  for (const issue of draftTypeIssues) {
+    issues.push({
+      id: "E-DOC-DRAFT-TYPE",
+      level: "error",
+      message: issue.message,
+      field: issue.draft.title,
+      params: { draftUuid: issue.draft.uuid, type: issue.key },
+    });
   }
 
   // E3: Must have at least one task draft
@@ -946,6 +1079,12 @@ export async function createProposal(
 
   // Ensure all drafts have UUIDs (frontend may still pass drafts at creation time)
   const documentDraftsWithUuids = params.documentDrafts?.map(ensureDocumentDraftUuid);
+  if (documentDraftsWithUuids && documentDraftsWithUuids.length > 0) {
+    await assertDocumentDraftTypesValid(params.companyUuid, params.projectUuid, documentDraftsWithUuids);
+    for (let i = 0; i < documentDraftsWithUuids.length; i++) {
+      documentDraftsWithUuids[i] = normalizeDraftType(documentDraftsWithUuids[i]);
+    }
+  }
   const taskDraftsWithUuids = params.taskDrafts?.map(ensureTaskDraftUuid);
 
   const linkedRunUuid = params.documentWorkflowRunUuid ?? null;
@@ -1152,9 +1291,34 @@ export async function updateProposalContent(
     updateData.description = updates.description;
   }
   if (updates.documentDrafts !== undefined) {
-    updateData.documentDrafts = updates.documentDrafts === null
-      ? Prisma.JsonNull
-      : (updates.documentDrafts as unknown as Prisma.InputJsonValue);
+    if (updates.documentDrafts !== null && updates.documentDrafts.length > 0) {
+      const drafts = updates.documentDrafts.map((draft) => ({ ...draft }));
+      // Avoid an extra proposal lookup for built-in-only draft lists; custom or
+      // invalid candidates are validated against the proposal's project catalog.
+      const hasCandidateNeedingProject = drafts.some((draft) => {
+        const key = normalizeDocumentTypeKey(draft.type);
+        if (!key) return true;
+        if (SYSTEM_DRAFT_KEY_SET.has(key)) return true;
+        if (BUILT_IN_DRAFT_KEY_SET.has(key)) return false;
+        return true;
+      });
+      if (hasCandidateNeedingProject) {
+        const proposalForProject = await prisma.proposal.findFirst({
+          where: { uuid: proposalUuid, companyUuid },
+          select: { projectUuid: true },
+        });
+        if (!proposalForProject) {
+          throw new Error("Proposal not found");
+        }
+        await assertDocumentDraftTypesValid(companyUuid, proposalForProject.projectUuid, drafts);
+      }
+      const normalizedDrafts = drafts.map(normalizeDraftType);
+      updateData.documentDrafts = normalizedDrafts as unknown as Prisma.InputJsonValue;
+    } else {
+      updateData.documentDrafts = updates.documentDrafts === null
+        ? Prisma.JsonNull
+        : (updates.documentDrafts as unknown as Prisma.InputJsonValue);
+    }
   }
   if (updates.taskDrafts !== undefined) {
     updateData.taskDrafts = updates.taskDrafts === null
@@ -1198,6 +1362,24 @@ export async function approveProposal(
 
   if (!proposal) {
     throw new Error("Proposal not found");
+  }
+
+  // Revalidate every draft type against the current project registry inside the
+  // approval path: a custom type disabled/deleted after drafting blocks
+  // approval with an actionable error naming the affected drafts.
+  const approvalDraftTypes = ((proposal.documentDrafts as unknown as DocumentDraft[]) || []);
+  const approvalTypeIssues = await findInvalidDocumentDraftTypes(
+    companyUuid,
+    proposal.projectUuid,
+    approvalDraftTypes,
+  );
+  if (approvalTypeIssues.length > 0) {
+    throw new ApiError(
+      "VALIDATION_ERROR",
+      `Proposal cannot be approved: ${approvalTypeIssues.map((issue) => issue.message).join("; ")}`,
+      400,
+      { issues: approvalTypeIssues.map((issue) => ({ draftUuid: issue.draft.uuid, type: issue.key, message: issue.message })) },
+    );
   }
 
   const linkedRunUuid =
@@ -1989,7 +2171,8 @@ export async function addDocumentDraft(
     async (tx, proposal) => {
       const existingDrafts = (proposal.documentDrafts as unknown as DocumentDraft[]) || [];
       const newDraft = ensureDocumentDraftUuid(draft);
-      const updatedDrafts = [...existingDrafts, newDraft];
+      await assertDocumentDraftTypesValid(companyUuid, proposal.projectUuid, [newDraft], tx);
+      const updatedDrafts = [...existingDrafts, normalizeDraftType(newDraft)];
       const updated = await tx.proposal.update({
         where: { uuid: proposalUuid },
         data: {
@@ -2064,7 +2247,21 @@ export async function updateDocumentDraft(
         throw new Error("Document draft not found");
       }
 
-      existingDrafts[draftIndex] = { ...existingDrafts[draftIndex], ...updates };
+      const appliedUpdates = { ...updates };
+      if (appliedUpdates.type !== undefined) {
+        const requestedKey = normalizeDocumentTypeKey(appliedUpdates.type);
+        const currentKey = normalizeDocumentTypeKey(existingDrafts[draftIndex].type);
+        if (requestedKey === "report" || requestedKey !== currentKey) {
+          const candidate = { ...existingDrafts[draftIndex], ...appliedUpdates };
+          await assertDocumentDraftTypesValid(companyUuid, proposal.projectUuid, [candidate], tx);
+          appliedUpdates.type = requestedKey;
+        } else {
+          // Unchanged type: keep the existing value even when it is disabled or
+          // its registry row was deleted. Only a real type change is validated.
+          delete appliedUpdates.type;
+        }
+      }
+      existingDrafts[draftIndex] = { ...existingDrafts[draftIndex], ...appliedUpdates };
       const updated = await tx.proposal.update({
         where: { uuid: proposalUuid },
         data: {
