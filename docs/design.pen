@@ -115259,7 +115259,7 @@
                                   "fill": "#2C2C2C",
                                   "textGrowth": "fixed-width",
                                   "width": "fill_container",
-                                  "content": "Task · created",
+                                  "content": "created · Task",
                                   "fontFamily": "IBM Plex Sans",
                                   "fontSize": 12,
                                   "fontWeight": "normal"
