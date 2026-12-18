@@ -56,7 +56,7 @@ export async function requestReview(params: RequestReviewParams) {
   const target = await targetProject(companyUuid, targetType, targetUuid);
   if (!target) throw new ReviewRequestError(`${targetType} ${targetUuid} not found`);
   const directIdeaUuid = await resolveDirectIdeaUuid(companyUuid, targetType, targetUuid);
-  if (!directIdeaUuid) throw new ReviewRequestError(`${targetType} ${targetUuid} has no direct Idea; review requests need Idea lineage`);
+  if (!directIdeaUuid) throw new ReviewRequestError(`${targetType} ${targetUuid} has no direct Feature; review requests need Feature lineage`);
 
   const reviewer = await prisma.agent.findFirst({ where: { uuid: reviewerUuid, companyUuid }, select: { uuid: true, name: true } });
   if (!reviewer) throw new ReviewRequestError(`reviewer agent ${reviewerUuid} not found`);
@@ -67,7 +67,7 @@ export async function requestReview(params: RequestReviewParams) {
   // problem for the caller, never a fabricated identity.
   const idea = await prisma.idea.findFirst({ where: { uuid: directIdeaUuid, companyUuid }, select: { assigneeType: true, assigneeUuid: true } });
   const orchestratorUuid = await resolveAssigneeAgentUuid(companyUuid, idea?.assigneeType ?? null, idea?.assigneeUuid ?? null);
-  if (!orchestratorUuid) throw new ReviewRequestError(`Idea ${directIdeaUuid} has no agent orchestrator to receive the verdict; assign the Idea first`);
+  if (!orchestratorUuid) throw new ReviewRequestError(`Feature ${directIdeaUuid} has no agent orchestrator to receive the verdict; assign the Feature first`);
   let failUuid = orchestratorUuid;
   let failRole = "the orchestrator";
   if (targetType === "task") {

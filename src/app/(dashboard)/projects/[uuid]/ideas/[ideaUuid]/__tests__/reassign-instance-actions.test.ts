@@ -204,7 +204,7 @@ describe("reassignIdeaInstanceNoWakeAction", () => {
       INSTANCE_UUID,
     );
 
-    expect(result).toEqual({ success: false, error: "Idea not found" });
+    expect(result).toEqual({ success: false, error: "Feature not found" });
     expect(mockAssignIdea).not.toHaveBeenCalled();
     expect(mockCreateActivity).not.toHaveBeenCalled();
   });
@@ -252,7 +252,7 @@ describe("reassignIdeaInstanceNoWakeAction", () => {
   });
 });
 
-describe("elaborated Idea assignment actions", () => {
+describe("elaborated Feature assignment actions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetServerAuthContext.mockResolvedValue(humanAuth());

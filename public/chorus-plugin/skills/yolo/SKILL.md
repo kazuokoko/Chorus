@@ -1,6 +1,6 @@
 ---
 name: yolo
-description: Full-auto AI-DLC pipeline — from prompt to done. Automates the entire Idea -> Proposal -> Execute -> Verify lifecycle.
+description: Full-auto AI-DLC pipeline — from prompt to done. Automates the entire Feature -> Proposal -> Execute -> Verify lifecycle.
 license: AGPL-3.0
 metadata:
   author: chorus
@@ -11,7 +11,7 @@ metadata:
 
 # Yolo Skill
 
-Full-auto AI-DLC pipeline. User provides a prompt; agent drives the entire lifecycle: Idea -> Elaboration -> Proposal -> Review -> Execute -> Verify -> Done.
+Full-auto AI-DLC pipeline. User provides a prompt; agent drives the entire lifecycle: Feature -> Elaboration -> Proposal -> Review -> Execute -> Verify -> Done.
 
 ---
 
@@ -23,14 +23,14 @@ Full-auto AI-DLC pipeline. User provides a prompt; agent drives the entire lifec
 2. **Proposal Review** -- proposal-reviewer adversarial loop
 3. **Execution** -- wave-based Agent Team parallel task dispatch
 4. **Verification** -- task-reviewer adversarial loop + admin verify
-4.5. **Code-Review Gateway** -- code-reviewer reviews the Idea's aggregate change before ship (FAIL → add fix tasks → re-run)
+4.5. **Code-Review Gateway** -- code-reviewer reviews the Feature's aggregate change before ship (FAIL → add fix tasks → re-run)
 5. **Report** -- completion summary
 
 ```
 /yolo <prompt>
        |
        v
-  Project + Idea + Elaboration + Proposal
+  Project + Feature + Elaboration + Proposal
        |
        v
   Proposal Reviewer (auto, up to maxProposalReviewRounds)
@@ -51,7 +51,7 @@ Full-auto AI-DLC pipeline. User provides a prompt; agent drives the entire lifec
   Done. Report summary.
 ```
 
-**First-principles alignment (a stage-tailored instruction in every reviewer).** The proposal-, task-, and code-reviewer each also verify, top-down, that the work still serves the *original Idea's intent* — building the intent baseline from the Idea it resolves from the entity under review — via the existing `chorus_get_idea` + `chorus_get_elaboration` + `chorus_get_comments`, counting **human-authored** content only — and flagging scope creep, requirement loss/shrink, or semantic drift. Unauthorized drift is a **BLOCKER → FAIL / reject**, downgraded to a NOTE only when traceable to a **human-originated** authorization (a human-authored Idea comment, a human-answered elaboration, or an explicit human override) — an agent's own comment never authorizes. In `/yolo` there is no human at the gate, so a self-generated (agent-authored) elaboration or comment does NOT clear alignment drift: fix the drift (reject/reopen + revise) rather than rationalizing it.
+**First-principles alignment (a stage-tailored instruction in every reviewer).** The proposal-, task-, and code-reviewer each also verify, top-down, that the work still serves the *original Feature's intent* — building the intent baseline from the Feature it resolves from the entity under review — via the existing `chorus_get_idea` + `chorus_get_elaboration` + `chorus_get_comments`, counting **human-authored** content only — and flagging scope creep, requirement loss/shrink, or semantic drift. Unauthorized drift is a **BLOCKER → FAIL / reject**, downgraded to a NOTE only when traceable to a **human-originated** authorization (a human-authored Feature comment, a human-answered elaboration, or an explicit human override) — an agent's own comment never authorizes. In `/yolo` there is no human at the gate, so a self-generated (agent-authored) elaboration or comment does NOT clear alignment drift: fix the drift (reject/reopen + revise) rather than rationalizing it.
 
 **Escape hatch:** Ctrl+C at any time. All created entities (project, idea, proposal, tasks) persist in Chorus. Resume manually via `/develop` or `/review`.
 
@@ -89,35 +89,35 @@ for resource, actions in need:
 /yolo <prompt> --project <project-uuid>
 ```
 
-- `<prompt>` -- what you want built (becomes the Idea content)
+- `<prompt>` -- what you want built (becomes the Feature content)
 - `--project <uuid>` -- optional; use an existing project instead of creating a new one
 
 ---
 
 ## Research routing
 
-During planning, follow the Idea and Proposal routes to `/chorus:research` ([shared rules](../research/SKILL.md)): Idea before formal clarification once focused, Proposal after reusing evidence and only for new gaps or an explicit request. Carry findings and the request context across wakes and brainstorm; do not restart the same investigation on resume. Preserve the existing yolo decision/review gates. A Tracker Research action is research-only even inside a yolo-associated conversation: use the Idea research-only branch, save/report, and return without advancing to elaboration, proposal submission, or development. A yolo request alone does not prove development started; use actual execution facts.
+During planning, follow the Feature and Proposal routes to `/chorus:research` ([shared rules](../research/SKILL.md)): Feature before formal clarification once focused, Proposal after reusing evidence and only for new gaps or an explicit request. Carry findings and the request context across wakes and brainstorm; do not restart the same investigation on resume. Preserve the existing yolo decision/review gates. A Tracker Research action is research-only even inside a yolo-associated conversation: use the Feature research-only branch, save/report, and return without advancing to elaboration, proposal submission, or development. A yolo request alone does not prove development started; use actual execution facts.
 
-## Team-managed Ideas (check first)
+## Team-managed Features (check first)
 
 Call `chorus_get_idea_team_context({ideaUuid})` before executing. If `managed: true` and you are the `orchestrator`, YOLO keeps the Team's division of labor — it only removes the need for a human to approve:
 
 - **Product work**: delegate via `chorus_recommend_team_agent({ideaUuid, role: "product"})` + `chorus_delegate_team_product`, instead of elaborating and writing the proposal yourself (if the recommendation is yourself, do it yourself).
-- **Reviews**: follow [Team review routing](../orchestrate/SKILL.md#team-review-routing) for proposal, task and whole-Idea reviews. Recommend with `role: "review"` and `proposalUuid` / `taskUuid` / neither respectively, rather than always spawning your own reviewer. Self → matching fresh reviewer sub-agent in this turn; another agent → one review-request mention, then end the turn. Generic hook reminders below do not override Team routing.
+- **Reviews**: follow [Team review routing](../orchestrate/SKILL.md#team-review-routing) for proposal, task and whole-Feature reviews. Recommend with `role: "review"` and `proposalUuid` / `taskUuid` / neither respectively, rather than always spawning your own reviewer. Self → matching fresh reviewer sub-agent in this turn; another agent → one review-request mention, then end the turn. Generic hook reminders below do not override Team routing.
 
 **Direct Team review requests:** send them with `chorus_request_review` (target, reviewer, round). The server renders the `Team review request — <kind>, round N` envelope and routes only that reviewer into its review session; a hand-written `chorus_add_comment` envelope never opens a review session. A request must never start a line with `VERDICT:`.
 
 Before reviewing a Team request, you MUST load the current matching proposal/task/code reviewer instructions from the local protocol location, even when reviewing directly in your own session, not only when delegated to a separate reviewer. A wake or mention is not a substitute for loading those instructions. If kind, round, target UUID, protocol location or expected PASS/FAIL recipients are absent, fetch the full request and current entity/Team context; recover only unambiguous values or ask the current orchestrator for a corrected request. Do not guess or emit a verdict until the metadata is resolved and the matching instructions are loaded.
 
 The actual verdict MUST be exactly one plain unformatted line starting at column 1: `VERDICT: PASS`, `VERDICT: PASS WITH NOTES`, or `VERDICT: FAIL`. No bold, backticks, bullets, quotes, fences or extra verdict line in the posted result; the backticks here only delimit documentation examples. Place exactly one actionable routed @mention before that final line, using the recipient table, and re-read current entity/Team context before posting. Remain read-only; no lifecycle writes.
-- **Approval**: only the current orchestrator may approve with existing `proposal:admin` permission after current-round PASS / PASS WITH NOTES and server-confirmed human YOLO for this exact Idea. Otherwise request human approval once and stop.
+- **Approval**: only the current orchestrator may approve with existing `proposal:admin` permission after current-round PASS / PASS WITH NOTES and server-confirmed human YOLO for this exact Feature. Otherwise request human approval once and stop.
 - **Development**: for each ready task use `chorus_recommend_team_agent({ideaUuid, role: "development", taskUuid})` and assign the recommended agent, instead of spawning sub-agents or implementing yourself. If the recommendation is yourself, claim and implement it in this turn.
-- **Verification**: only the current orchestrator verifies with existing permissions after a current-round task PASS / PASS WITH NOTES. Re-read all source Idea contexts before acting. After self-submission, route review immediately (no self-wake), including the all-source-proposals last-task check; start aggregate review in parallel at `to_verify`, not after every task is verified. Its PASS gates report/PR only. Honor paused state, routed mentions, stable IDs, batching and the 3-round human escalation cap.
-- Unmanaged Ideas (`managed: false`): follow the workflow below unchanged.
+- **Verification**: only the current orchestrator verifies with existing permissions after a current-round task PASS / PASS WITH NOTES. Re-read all source Feature contexts before acting. After self-submission, route review immediately (no self-wake), including the all-source-proposals last-task check; start aggregate review in parallel at `to_verify`, not after every task is verified. Its PASS gates report/PR only. Honor paused state, routed mentions, stable IDs, batching and the 3-round human escalation cap.
+- Unmanaged Features (`managed: false`): follow the workflow below unchanged.
 
 ## Workflow
 
-The detailed spawn-based execution and review loops below are the **unmanaged flow**. Managed Ideas use [Team review routing](../orchestrate/SKILL.md#team-review-routing) and the Team division of labor above, including the 3-round cap even where legacy configuration permits unlimited rounds. A worker or product delegate must not take over orchestration or verification.
+The detailed spawn-based execution and review loops below are the **unmanaged flow**. Managed Features use [Team review routing](../orchestrate/SKILL.md#team-review-routing) and the Team division of labor above, including the 3-round cap even where legacy configuration permits unlimited rounds. A worker or product delegate must not take over orchestration or verification.
 
 ### Phase 1: Planning
 
@@ -148,7 +148,7 @@ chorus_admin_create_project({
 })
 ```
 
-#### Step 1.2: Create Idea
+#### Step 1.2: Create Feature
 
 ```
 chorus_pm_create_idea({
@@ -511,7 +511,7 @@ Continue with remaining tasks -- do not halt the entire pipeline for one stuck t
 
 ### Phase 4.5: Code-Review Gateway (mandatory pre-ship)
 
-Once **every** task of the idea's proposal is verified (`done`) — i.e. Phase 3 finds no more unblocked tasks and all are terminal — run the final ship-time code-review gateway **before** declaring the Idea done and **before** the Phase 5b completion report. After the last task is verified, the PostToolUse hook injects a reminder to spawn the code-reviewer; you MUST spawn it yourself, wait for its completion notification, then read THIS round's `VERDICT` comment on the idea and act on what it says.
+Once **every** task of the idea's proposal is verified (`done`) — i.e. Phase 3 finds no more unblocked tasks and all are terminal — run the final ship-time code-review gateway **before** declaring the Feature done and **before** the Phase 5b completion report. After the last task is verified, the PostToolUse hook injects a reminder to spawn the code-reviewer; you MUST spawn it yourself, wait for its completion notification, then read THIS round's `VERDICT` comment on the idea and act on what it says.
 
 ```
 # Spawn the code-reviewer for the IDEA (not a task). Determine the round
@@ -528,17 +528,17 @@ comments = chorus_get_comments({ targetType: "idea", targetUuid: "<idea-uuid>" }
 Act on the VERDICT:
 
 - **PASS** / **PASS WITH NOTES** — the feature is cleared to ship. Proceed to Phase 5 / 5b.
-- **FAIL** — do NOT ship. Read the BLOCKERs, then fix them via the **quick-dev** workflow (`/quick-dev`): call `chorus_create_tasks` with `proposalUuid` set to the **current approved proposal** so the fix tasks attach to it; for an Idea with no approved proposal, create them as Quick Tasks with the same top-level `ideaUuid` and no `proposalUuid` — do **not** reopen the already-verified tasks. Group related small BLOCKERs into one cohesive task by default; split only materially large or independently testable fixes. Drive every fix task through Phase 3 → Phase 4, including AC self-check, independent task review, and admin verification. Re-spawn the code-reviewer only after every fix task is successfully `done`; a failed or cancelled fix task, stop the automatic loop and escalate. Loop bounded by `maxCodeReviewRounds` (plugin config, default 3; 0 = unlimited).
+- **FAIL** — do NOT ship. Read the BLOCKERs, then fix them via the **quick-dev** workflow (`/quick-dev`): call `chorus_create_tasks` with `proposalUuid` set to the **current approved proposal** so the fix tasks attach to it; for a Feature with no approved proposal, create them as Quick Tasks with the same top-level `ideaUuid` and no `proposalUuid` — do **not** reopen the already-verified tasks. Group related small BLOCKERs into one cohesive task by default; split only materially large or independently testable fixes. Drive every fix task through Phase 3 → Phase 4, including AC self-check, independent task review, and admin verification. Re-spawn the code-reviewer only after every fix task is successfully `done`; a failed or cancelled fix task, stop the automatic loop and escalate. Loop bounded by `maxCodeReviewRounds` (plugin config, default 3; 0 = unlimited).
 
 ```
 # Max rounds escalation
-ESCALATE: "Idea '<title>' failed code review after {maxCodeReviewRounds} rounds.
-           Last BLOCKERs: <list>. Manual intervention needed. Idea UUID: <uuid>"
+ESCALATE: "Feature '<title>' failed code review after {maxCodeReviewRounds} rounds.
+           Last BLOCKERs: <list>. Manual intervention needed. Feature UUID: <uuid>"
 ```
 
 **No new VERDICT for this round?** Apply step 3 of the **Reviewer contract**, reviewing the idea's aggregate change yourself if the reviewer stays silent.
 
-> The code-review gateway is **behavioral**, consistent with the proposal/task reviewers: its verdict is advisory and does not change the Idea's stored status. The /yolo orchestrator honors it — PASS to ship, FAIL to loop. It runs **before** the completion report so the report is never written for a feature with an outstanding FAIL.
+> The code-review gateway is **behavioral**, consistent with the proposal/task reviewers: its verdict is advisory and does not change the Feature's stored status. The /yolo orchestrator honors it — PASS to ship, FAIL to loop. It runs **before** the completion report so the report is never written for a feature with an outstanding FAIL.
 
 ---
 
@@ -551,7 +551,7 @@ After all waves complete, output a markdown summary:
 
 **Project:** <project-name> (<project-uuid>)
 **Proposal:** <proposal-title> (<proposal-uuid>)
-**Idea:** <idea-title> (<idea-uuid>)
+**Feature:** <idea-title> (<idea-uuid>)
 
 ### Tasks
 | Task | Status | Review Rounds |
@@ -569,9 +569,9 @@ After all waves complete, output a markdown summary:
 
 ---
 
-### Phase 5b: Idea Completion Report (mandatory)
+### Phase 5b: Feature Completion Report (mandatory)
 
-A successful `/yolo` run always finishes the Idea — call `chorus_create_report` once with `proposalUuid` set to the last verified proposal. The call requires `title` (a short report title) plus `content`; `content`'s parameter description carries the three-section template (`## Summary` / `## Decisions` / `## Follow-ups`); follow it. Surface the returned `documentUuid` in the Phase 5 summary. Skipping is a protocol violation.
+A successful `/yolo` run always finishes the Feature — call `chorus_create_report` once with `proposalUuid` set to the last verified proposal. The call requires `title` (a short report title) plus `content`; `content`'s parameter description carries the three-section template (`## Summary` / `## Decisions` / `## Follow-ups`); follow it. Surface the returned `documentUuid` in the Phase 5 summary. Skipping is a protocol violation.
 
 > **Order:** the completion report is written only **after** the Phase 4.5 code-review gateway returns PASS / PASS WITH NOTES. Never write it while a code-review FAIL is outstanding — the report is a ship-time summary, and the gateway is what clears the feature to ship.
 
@@ -585,7 +585,7 @@ A successful `/yolo` run always finishes the Idea — call `chorus_create_report
 | Project creation fails | Report error, suggest user create project manually and retry with `--project` |
 | Proposal reviewer FAIL after maxRounds | Stop pipeline, report persisting BLOCKERs, suggest manual review |
 | Task reviewer FAIL after maxRounds | Flag task as escalation-needed, continue with other tasks |
-| Code-review gateway FAIL after maxCodeReviewRounds | Stop before ship, escalate the persisting feature-level BLOCKERs to a human (Idea UUID), do not write the completion report |
+| Code-review gateway FAIL after maxCodeReviewRounds | Stop before ship, escalate the persisting feature-level BLOCKERs to a human (Feature UUID), do not write the completion report |
 | Sub-agent crash / no submit | Log error, skip task, pick it up in next wave if possible |
 | Ctrl+C | All entities persist in Chorus. User can resume via `/develop` or `/review` |
 
@@ -597,7 +597,7 @@ A successful `/yolo` run always finishes the Idea — call `chorus_create_report
 - The proposal-reviewer is your quality gate -- if it keeps FAILing, the prompt may be too vague
 - Watch the wave count -- if tasks keep getting reopened, consider Ctrl+C and manually reviewing the feedback
 - All audit trail is preserved: elaboration Q&A, reviewer VERDICTs, work reports. Check Chorus UI for full history
-- For small/simple tasks, consider `/quick-dev` instead -- it skips the Idea->Proposal overhead
+- For small/simple tasks, consider `/quick-dev` instead -- it skips the Feature->Proposal overhead
 - Sub-agents share your API key; ensure it has the permissions listed in Prerequisites before starting
 
 ---

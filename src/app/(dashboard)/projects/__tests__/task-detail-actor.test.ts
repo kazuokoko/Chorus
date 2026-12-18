@@ -120,9 +120,9 @@ describe("task actions — direct Idea link (ideaUuid)", () => {
   });
 
   it("createTaskAction surfaces link-validation errors", async () => {
-    mocks.createTask.mockRejectedValue(new ApiError("BAD_REQUEST", "Theme ideas cannot have tasks; link a child idea", 400));
+    mocks.createTask.mockRejectedValue(new ApiError("BAD_REQUEST", "Theme features cannot have tasks; link a child feature", 400));
     expect(await createTaskAction({ projectUuid: "project", title: "Fix", ideaUuid: "theme" }))
-      .toEqual({ success: false, error: "Theme ideas cannot have tasks; link a child idea" });
+      .toEqual({ success: false, error: "Theme features cannot have tasks; link a child feature" });
   });
 
   it("createTaskAction keeps a generic message for unexpected errors", async () => {

@@ -76,22 +76,22 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     notes: z.string().optional().describe("Optional one-line summary of why this reference is relevant — keep it to a single concise sentence (~200 chars, ≤2 lines); the UI clamps the display to 2 lines. Stored verbatim; no fetch."),
   });
 
-  // chorus_claim_idea - Claim an Idea
+  // chorus_claim_idea - Claim a Feature
   registerPermissionedTool(
     server,
     auth,
     "idea:write",
     "chorus_claim_idea",
     {
-      description: "Claim an Idea (open -> elaborating). Claiming automatically transitions the Idea to 'elaborating' status. After claiming, start elaboration with chorus_pm_start_elaboration or skip with chorus_pm_skip_elaboration.",
+      description: "Claim a Feature (open -> elaborating). Claiming automatically transitions the Feature to 'elaborating' status. After claiming, start elaboration with chorus_pm_start_elaboration or skip with chorus_pm_skip_elaboration.",
       inputSchema: z.object({
-        ideaUuid: z.string().describe("Idea UUID"),
+        ideaUuid: z.string().describe("Feature UUID"),
       }),
     },
     async ({ ideaUuid }) => {
       const idea = await ideaService.getIdeaByUuid(auth.companyUuid, ideaUuid);
       if (!idea) {
-        return { content: [{ type: "text", text: "Idea not found" }], isError: true };
+        return { content: [{ type: "text", text: "Feature not found" }], isError: true };
       }
 
       try {
@@ -118,29 +118,29 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         };
       } catch (e) {
         if (e instanceof AlreadyClaimedError) {
-          return { content: [{ type: "text", text: "Can only claim Ideas with open status" }], isError: true };
+          return { content: [{ type: "text", text: "Can only claim Features with open status" }], isError: true };
         }
         throw e;
       }
     }
   );
 
-  // chorus_release_idea - Release a claimed Idea
+  // chorus_release_idea - Release a claimed Feature
   registerPermissionedTool(
     server,
     auth,
     "idea:write",
     "chorus_release_idea",
     {
-      description: "Release a claimed Idea (assigned -> open)",
+      description: "Release a claimed Feature (assigned -> open)",
       inputSchema: z.object({
-        ideaUuid: z.string().describe("Idea UUID"),
+        ideaUuid: z.string().describe("Feature UUID"),
       }),
     },
     async ({ ideaUuid }) => {
       const idea = await ideaService.getIdeaByUuid(auth.companyUuid, ideaUuid);
       if (!idea) {
-        return { content: [{ type: "text", text: "Idea not found" }], isError: true };
+        return { content: [{ type: "text", text: "Feature not found" }], isError: true };
       }
 
       // Check if the caller is the assignee. Routes through the shared helper so
@@ -149,7 +149,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
       const isAssignee = await isAssignmentOwnedByActor(auth, idea.assigneeType, idea.assigneeUuid);
 
       if (!isAssignee) {
-        return { content: [{ type: "text", text: "Only the assignee can release a claimed Idea" }], isError: true };
+        return { content: [{ type: "text", text: "Only the assignee can release a claimed Feature" }], isError: true };
       }
 
       try {
@@ -170,7 +170,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         };
       } catch (e) {
         if (e instanceof NotClaimedError) {
-          return { content: [{ type: "text", text: "Can only release Ideas with assigned status" }], isError: true };
+          return { content: [{ type: "text", text: "Can only release Features with assigned status" }], isError: true };
         }
         throw e;
       }
@@ -212,7 +212,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         );
         if (!assigneeCheck.valid) {
           return {
-            content: [{ type: "text", text: "Can only create Proposals based on Ideas you have claimed" }],
+            content: [{ type: "text", text: "Can only create Proposals based on Features you have claimed" }],
             isError: true,
           };
         }
@@ -224,7 +224,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
           inputUuids
         );
         reusedWarning = !availabilityCheck.available
-          ? `\nNote: Idea is also referenced by existing Proposal(s): ${availabilityCheck.usedIdeas.map(u => `"${u.proposalTitle}"`).join(", ")}`
+          ? `\nNote: Feature is also referenced by existing Proposal(s): ${availabilityCheck.usedIdeas.map(u => `"${u.proposalTitle}"`).join(", ")}`
           : "";
       }
 
@@ -317,7 +317,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     "proposal:write",
     "chorus_pm_submit_proposal",
     {
-      description: "Submit a Proposal for approval (draft -> pending). Requires all input Ideas to have elaborationStatus = 'resolved'. Call chorus_pm_start_elaboration or chorus_pm_skip_elaboration first to resolve elaboration before submitting.",
+      description: "Submit a Proposal for approval (draft -> pending). Requires all input Features to have elaborationStatus = 'resolved'. Call chorus_pm_start_elaboration or chorus_pm_skip_elaboration first to resolve elaboration before submitting.",
       inputSchema: z.object({
         proposalUuid: z.string().describe("Proposal UUID"),
       }),
@@ -348,7 +348,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     "document:write",
     "chorus_pm_create_document",
     {
-      description: "Create a document (type is one of: prd, tech_design, adr, spec, guide). Idea-completion reports use a dedicated tool (`chorus_create_report`) and are not creatable here.",
+      description: "Create a document (type is one of: prd, tech_design, adr, spec, guide). Feature-completion reports use a dedicated tool (`chorus_create_report`) and are not creatable here.",
       inputSchema: z.object({
         projectUuid: z.string().describe("Project UUID"),
         type: z.enum(["prd", "tech_design", "adr", "spec", "guide"]).describe("Document type"),
@@ -429,7 +429,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
 
   // ===== Reference Artifact Tools =====
   //
-  // First-class external evidence (GH #399 point 2) linked to an idea/proposal/task.
+  // First-class external evidence (GH #399 point 2) linked to a feature/proposal/task.
   // Write-only surface — there is deliberately NO standalone read tool (q6=a);
   // agents read references inline via the `references` array on
   // chorus_get_idea / chorus_get_proposal / chorus_get_task. All three reuse the
@@ -438,7 +438,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
   // referenceInlineItemSchema helpers are declared at the top of registerPmTools
   // (shared with the inline references[] param on the create tools).
 
-  // chorus_add_reference - Attach a reference artifact to an idea, proposal, or task
+  // chorus_add_reference - Attach a reference artifact to a feature, proposal, or task
   registerPermissionedTool(
     server,
     auth,
@@ -446,10 +446,10 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     "chorus_add_reference",
     {
       description:
-        "Attach external evidence (a web link + optional notes) to an idea, proposal, or task, for post-hoc attach. Prefer the inline `references[]` param on chorus_pm_create_idea / chorus_pm_create_proposal / chorus_create_tasks when attaching at creation time; references are read back inline via chorus_get_idea / _get_proposal / _get_task (no separate read tool).",
+        "Attach external evidence (a web link + optional notes) to a feature, proposal, or task, for post-hoc attach. Prefer the inline `references[]` param on chorus_pm_create_idea / chorus_pm_create_proposal / chorus_create_tasks when attaching at creation time; references are read back inline via chorus_get_idea / _get_proposal / _get_task (no separate read tool).",
       inputSchema: z.object({
-        targetType: referenceTargetTypeEnum.describe("Target type: idea, proposal, or task"),
-        targetUuid: z.string().describe("UUID of the idea, proposal, or task to attach to"),
+        targetType: referenceTargetTypeEnum.describe("Target type: feature (`idea`), proposal, or task"),
+        targetUuid: z.string().describe("UUID of the feature, proposal, or task to attach to"),
         type: referenceTypeEnum.describe("Reference type: docs (official documentation), repo (reference implementation), issue_pr (issue/PR thread), or paper_blog (paper/blog post)"),
         url: z.string().describe("Web URL (http:// or https://; no local files — never fetched)"),
         title: z.string().describe("Reference title"),
@@ -801,7 +801,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         instanceUuid: z
           .string()
           .nullish()
-          .describe("Optional AgentInstance UUID — the durable (agent, host, cwd) identity from chorus presence/daemon tools. When provided the task is assigned as `agent_instance` and the autonomous wake targets that instance; omit for a plain `agent` assignment whose wake-time instance is inherited from the root idea. The instance must belong to the target agent's company, else the call is rejected."),
+          .describe("Optional AgentInstance UUID — the durable (agent, host, cwd) identity from chorus presence/daemon tools. When provided the task is assigned as `agent_instance` and the autonomous wake targets that instance; omit for a plain `agent` assignment whose wake-time instance is inherited from the root feature. The instance must belong to the target agent's company, else the call is rejected."),
       }),
     },
     async ({ taskUuid, agentUuid, instanceUuid }) => {
@@ -937,7 +937,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_pm_assign_idea - Assign an Idea to an agent or user (MCP surface over
+  // chorus_pm_assign_idea - Assign a Feature to an agent or user (MCP surface over
   // the human assign-idea action). Reuses ideaService.assignIdea (reassign-safe
   // silent takeover; open→elaborating else status preserved) and — CRITICALLY —
   // emits the actor-bearing `assigned` Activity that drives the existing
@@ -949,22 +949,22 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     "idea:admin",
     "chorus_pm_assign_idea",
     {
-      description: "Assign an Idea to an agent (must hold idea:write) or a user, on a human's behalf. Silently takes over any existing assignee; an `open` Idea moves to `elaborating`, any other status is preserved. Agent assignments automatically pin to the caller owner's project-fixed cwd target when configured, overriding `instanceUuid`; otherwise an optional `instanceUuid` persists an `agent_instance` pin. A new logical agent assignee requests a wake; assigning the same agent again may update its pin/cwd but is deduplicated and does not request another wake. Assigning to a user sets the assignee and notifies the user with no daemon wake.",
+      description: "Assign a Feature to an agent (must hold idea:write) or a user, on a human's behalf. Silently takes over any existing assignee; an `open` Feature moves to `elaborating`, any other status is preserved. Agent assignments automatically pin to the caller owner's project-fixed cwd target when configured, overriding `instanceUuid`; otherwise an optional `instanceUuid` persists an `agent_instance` pin. A new logical agent assignee requests a wake; assigning the same agent again may update its pin/cwd but is deduplicated and does not request another wake. Assigning to a user sets the assignee and notifies the user with no daemon wake.",
       inputSchema: z.object({
-        ideaUuid: z.string().describe("Idea UUID"),
+        ideaUuid: z.string().describe("Feature UUID"),
         assigneeType: z.enum(["agent", "user"]).describe("Assignee type: agent or user"),
         assigneeUuid: z.string().describe("Target Agent UUID or User UUID, per assigneeType"),
         instanceUuid: z
           .string()
           .nullish()
-          .describe("Optional AgentInstance UUID — only valid when assigneeType=\"agent\". A configured project-fixed cwd target takes precedence and supplies the effective instance automatically; otherwise this pins the Idea to that durable (agent, host, cwd) instance. When used, the instance must belong to the target agent's company, else the call is rejected. Rejected if supplied with assigneeType=\"user\"."),
+          .describe("Optional AgentInstance UUID — only valid when assigneeType=\"agent\". A configured project-fixed cwd target takes precedence and supplies the effective instance automatically; otherwise this pins the Feature to that durable (agent, host, cwd) instance. When used, the instance must belong to the target agent's company, else the call is rejected. Rejected if supplied with assigneeType=\"user\"."),
       }),
     },
     async ({ ideaUuid, assigneeType, assigneeUuid, instanceUuid }) => {
       // Validate the idea exists in this company (clear 404 vs a raw Prisma error).
       const idea = await ideaService.getIdeaByUuid(auth.companyUuid, ideaUuid);
       if (!idea) {
-        return { content: [{ type: "text", text: "Idea not found" }], isError: true };
+        return { content: [{ type: "text", text: "Feature not found" }], isError: true };
       }
 
       // Validate the target per assigneeType.
@@ -1126,16 +1126,16 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
 
   // ===== Elaboration Tools =====
 
-  // chorus_pm_start_elaboration - Start elaboration for an Idea
+  // chorus_pm_start_elaboration - Start elaboration for a Feature
   registerPermissionedTool(
     server,
     auth,
     "idea:write",
     "chorus_pm_start_elaboration",
     {
-      description: "Open a round of structured questions on an Idea to clarify requirements before a proposal is written; recommended for every Idea. Record decisions here even when requirements were discussed outside the tool (chat) — this round is the persisted audit trail.",
+      description: "Open a round of structured questions on a Feature to clarify requirements before a proposal is written; recommended for every Feature. Record decisions here even when requirements were discussed outside the tool (chat) — this round is the persisted audit trail.",
       inputSchema: z.object({
-        ideaUuid: z.string().describe("Idea UUID"),
+        ideaUuid: z.string().describe("Feature UUID"),
         depth: z.enum(["minimal", "standard", "comprehensive"]).describe("Elaboration depth level"),
         questions: zArray(z.object({
           id: z.string().describe("Unique question identifier"),
@@ -1173,8 +1173,8 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_pm_validate_elaboration - Mark an Idea's whole elaboration complete.
-  // Idea-level resolve: it does not target a single round (the backing service
+  // chorus_pm_validate_elaboration - Mark a Feature's whole elaboration complete.
+  // Feature-level resolve: it does not target a single round (the backing service
   // fn is resolveElaboration). Requires every round to be answered.
   registerPermissionedTool(
     server,
@@ -1182,9 +1182,9 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     "idea:admin",
     "chorus_pm_validate_elaboration",
     {
-      description: "Mark an Idea's elaboration complete (Idea -> elaborated, elaborationStatus -> resolved). Operates on the whole Idea — takes only ideaUuid. Requires every elaboration round to be answered. Requires human confirmation before calling (except in YOLO mode). The caller may be the Idea's assignee (logs elaboration_resolved) OR a non-assignee idea:admin gateway resolving an Idea assigned to another agent — the gateway path wakes the assignee to write the proposal (MCP parity with the UI Verify-Elaborate handoff).",
+      description: "Mark a Feature's elaboration complete (Feature -> elaborated, elaborationStatus -> resolved). Operates on the whole Feature — takes only ideaUuid. Requires every elaboration round to be answered. Requires human confirmation before calling (except in YOLO mode). The caller may be the Feature's assignee (logs elaboration_resolved) OR a non-assignee idea:admin gateway resolving a Feature assigned to another agent — the gateway path wakes the assignee to write the proposal (MCP parity with the UI Verify-Elaborate handoff).",
       inputSchema: z.object({
-        ideaUuid: z.string().describe("Idea UUID"),
+        ideaUuid: z.string().describe("Feature UUID"),
       }),
     },
     async ({ ideaUuid }) => {
@@ -1209,16 +1209,16 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_pm_skip_elaboration - Skip elaboration for an Idea
+  // chorus_pm_skip_elaboration - Skip elaboration for a Feature
   registerPermissionedTool(
     server,
     auth,
     "idea:write",
     "chorus_pm_skip_elaboration",
     {
-      description: "Skip elaboration for an Idea (marks as resolved with minimal depth). Use only for trivially clear Ideas (e.g., bug fixes with clear reproduction steps). A reason is required and logged in the activity stream. IMPORTANT: You MUST ask the user for permission before skipping — never skip on your own judgment alone. Prefer chorus_pm_start_elaboration for most Ideas. The caller may be the Idea's assignee, OR a non-assignee holding idea:admin skipping an Idea assigned to another agent — the gateway path wakes the assignee to write the proposal (parity with the gateway resolve path).",
+      description: "Skip elaboration for a Feature (marks as resolved with minimal depth). Use only for trivially clear Features (e.g., bug fixes with clear reproduction steps). A reason is required and logged in the activity stream. IMPORTANT: You MUST ask the user for permission before skipping — never skip on your own judgment alone. Prefer chorus_pm_start_elaboration for most Features. The caller may be the Feature's assignee, OR a non-assignee holding idea:admin skipping a Feature assigned to another agent — the gateway path wakes the assignee to write the proposal (parity with the gateway resolve path).",
       inputSchema: z.object({
-        ideaUuid: z.string().describe("Idea UUID"),
+        ideaUuid: z.string().describe("Feature UUID"),
         reason: z.string().describe("Reason for skipping elaboration"),
       }),
     },
@@ -1245,22 +1245,22 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_move_idea - Move an Idea to a different project
+  // chorus_move_idea - Move a Feature to a different project
   registerPermissionedTool(
     server,
     auth,
     "idea:write",
     "chorus_move_idea",
     {
-      description: "Move an Idea to another project, cascading its full lineage subtree (all descendant Ideas) plus every moved Idea's Proposals in the source project (with their Documents/Tasks/Activities); proposals in other projects that cite a moved Idea stay put. The moved root detaches from any parent left behind. Returns the updated Idea + `moved: { ideas, proposals, documents, tasks, activities }` counts.",
+      description: "Move a Feature to another project, cascading its full lineage subtree (all descendant Features) plus every moved Feature's Proposals in the source project (with their Documents/Tasks/Activities); proposals in other projects that cite a moved Feature stay put. The moved root detaches from any parent left behind. Returns the updated Feature + `moved: { ideas, proposals, documents, tasks, activities }` counts.",
       inputSchema: z.object({
-        ideaUuid: z.string().describe("Idea UUID"),
+        ideaUuid: z.string().describe("Feature UUID"),
         targetProjectUuid: z.string().describe("Target Project UUID"),
       }),
     },
     async ({ ideaUuid, targetProjectUuid }) => {
       try {
-        // Caller access parity with REST/UI (design D4): Editor on the idea's
+        // Caller access parity with REST/UI (design D4): Editor on the feature's
         // current project and on the target. An agent's level is its owner's
         // effective level. No project:* permission bit is required.
         await requireEntityAccess(auth, "idea", ideaUuid, "editor");
@@ -1290,7 +1290,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         };
       } catch (error) {
         return {
-          content: [{ type: "text", text: `Failed to move Idea: ${moveIdeaErrorText(error)}` }],
+          content: [{ type: "text", text: `Failed to move Feature: ${moveIdeaErrorText(error)}` }],
           isError: true,
         };
       }
@@ -1414,21 +1414,21 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_pm_create_idea - Create an Idea
+  // chorus_pm_create_idea - Create a Feature
   registerPermissionedTool(
     server,
     auth,
     "idea:write",
     "chorus_pm_create_idea",
     {
-      description: "Create an Idea (submits requirements on behalf of humans). Optional parentUuid derives it from an existing same-project idea (single-parent lineage). Optional isContainer marks it as a theme (groups derived children; may elaborate but cannot create a proposal). Optional `references[]` attaches reference artifacts (external evidence — web link + optional notes) to the new idea inline; a bad reference is skipped and reported in `referenceErrors` without failing idea creation.",
+      description: "Create a Feature (submits requirements on behalf of humans). Optional parentUuid derives it from an existing same-project feature (single-parent lineage). Optional isContainer marks it as a theme (groups derived children; may elaborate but cannot create a proposal). Optional `references[]` attaches reference artifacts (external evidence — web link + optional notes) to the new feature inline; a bad reference is skipped and reported in `referenceErrors` without failing feature creation.",
       inputSchema: z.object({
         projectUuid: z.string().describe("Project UUID"),
-        title: z.string().describe("Idea title"),
-        content: z.string().optional().describe("Idea detailed description"),
-        parentUuid: z.string().optional().describe("Same-project parent Idea to derive from (single-parent lineage)"),
+        title: z.string().describe("Feature title"),
+        content: z.string().optional().describe("Feature detailed description"),
+        parentUuid: z.string().optional().describe("Same-project parent Feature to derive from (single-parent lineage)"),
         isContainer: z.boolean().optional().describe("Mark as a theme (groups derived children; may elaborate but MUST NOT create a proposal). Defaults to false."),
-        references: zArray(referenceInlineItemSchema).optional().describe("Optional reference artifacts to attach to the new idea (fail-soft per item)"),
+        references: zArray(referenceInlineItemSchema).optional().describe("Optional reference artifacts to attach to the new feature (fail-soft per item)"),
       }),
     },
     async ({ projectUuid, title, content, parentUuid, isContainer, references }) => {
@@ -1450,7 +1450,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
 
         // Inline references (Thread C): materialize AFTER the idea row exists so
         // targetUuid is the real DB-generated uuid. Fail-soft — a bad ref is
-        // reported, never aborts idea creation.
+        // reported, never aborts feature creation.
         const refResult = await referenceArtifactService.createReferences(
           auth.companyUuid,
           "idea",
@@ -1471,7 +1471,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         };
       } catch (error) {
         return {
-          content: [{ type: "text", text: `Failed to create Idea: ${error instanceof Error ? error.message : "Unknown error"}` }],
+          content: [{ type: "text", text: `Failed to create Feature: ${error instanceof Error ? error.message : "Unknown error"}` }],
           isError: true,
         };
       }
@@ -1602,7 +1602,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     "document:write",
     "chorus_pm_start_document_workflow_elaboration",
     {
-      description: "Open a conflict-elaboration round on a document workflow run (surveying -> clarifying). At most one pending round per run. Caller must be the run's assigned orchestrator agent. When the human answers all required questions the run auto-resumes to surveying and wakes the agent (no idea resolve/verify step).",
+      description: "Open a conflict-elaboration round on a document workflow run (surveying -> clarifying). At most one pending round per run. Caller must be the run's assigned orchestrator agent. When the human answers all required questions the run auto-resumes to surveying and wakes the agent (no feature resolve/verify step).",
       inputSchema: z.object({
         runUuid: z.string().describe("Document workflow run UUID"),
         depth: z.enum(["minimal", "standard", "comprehensive"]).describe("Elaboration depth level"),
@@ -1626,7 +1626,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_edit_idea - Edit an Idea's title, content, and/or lineage parent.
+  // chorus_edit_idea - Edit a Feature's title, content, and/or lineage parent.
   //
   // Implementation note (not exposed to callers): a parent change is applied
   // first via the cycle-checked setIdeaParent, then the title/content edit via
@@ -1640,12 +1640,12 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     "idea:write",
     "chorus_edit_idea",
     {
-      description: "Edit an existing Idea's title, description (content), lineage parent (`parentUuid`), and/or theme flag (`isContainer`). Provide at least one field. Does not change status.",
+      description: "Edit an existing Feature's title, description (content), lineage parent (`parentUuid`), and/or theme flag (`isContainer`). Provide at least one field. Does not change status.",
       inputSchema: z.object({
-        ideaUuid: z.string().describe("Idea UUID to edit"),
+        ideaUuid: z.string().describe("Feature UUID to edit"),
         title: z.string().optional().describe("New title (omit to leave unchanged)"),
         content: z.string().optional().describe("New description (omit to leave unchanged)"),
-        parentUuid: z.string().nullable().optional().describe("Same-project parent Idea to reparent under; null detaches to top-level; omit to leave unchanged"),
+        parentUuid: z.string().nullable().optional().describe("Same-project parent Feature to reparent under; null detaches to top-level; omit to leave unchanged"),
         isContainer: z.boolean().optional().describe("Mark/unmark as a theme (groups derived children; may elaborate but MUST NOT create a proposal). Freely reversible; omit to leave unchanged."),
       }),
     },
@@ -1660,7 +1660,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
       // raw Prisma error on a bad uuid).
       const existing = await ideaService.getIdeaByUuid(auth.companyUuid, ideaUuid);
       if (!existing) {
-        return { content: [{ type: "text", text: "Idea not found" }], isError: true };
+        return { content: [{ type: "text", text: "Feature not found" }], isError: true };
       }
       try {
         // Lineage parent change goes through setIdeaParent so the cycle +
@@ -1694,7 +1694,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         };
       } catch (error) {
         return {
-          content: [{ type: "text", text: `Failed to edit Idea: ${error instanceof Error ? error.message : "Unknown error"}` }],
+          content: [{ type: "text", text: `Failed to edit Feature: ${error instanceof Error ? error.message : "Unknown error"}` }],
           isError: true,
         };
       }

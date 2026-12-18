@@ -19,7 +19,7 @@ Chorus is a platform for AI Agent and human collaboration, implementing the AI-D
 |-----|------|
 | **Knowledge Base** | Project context storage and querying |
 | **Task Management** | Task CRUD, status transitions, Kanban, **Task DAG dependencies** |
-| **Assignment Mechanism** | Flexible Idea/Task assignment, supporting human and Agent collaboration |
+| **Assignment Mechanism** | Flexible Feature/Task assignment, supporting human and Agent collaboration |
 | **Proposal Approval** | PM Agent creates proposals, humans/Admin approve |
 | **MCP Server** | 50+ tools, Agents connect via MCP protocol (Public/Session/Developer/PM/Admin) |
 | **Activity Stream** | Real-time tracking of all participant actions (with Session attribution) |
@@ -117,7 +117,7 @@ See §6.3 for the authoritative preset-to-permission table and the effective-per
 │  │                     │  │  /api/projects/*                │   │
 │  │  - Dashboard        │  │  /api/ideas/*                   │   │
 │  │  - Project Overview │  │  /api/documents/*               │   │
-│  │  - Ideas List       │  │  /api/tasks/*                   │   │
+│  │  - Features List       │  │  /api/tasks/*                   │   │
 │  │  - Documents List   │  │  /api/proposals/*               │   │
 │  │  - Kanban Board     │  │  /api/agents/*                  │   │
 │  │  - Proposal Review  │  │  /api/auth/*                    │   │
@@ -197,7 +197,7 @@ Chorus adopts the classic three-layer architecture pattern with clear separation
 | Service | File | Responsibility |
 |-----|------|------|
 | ProjectService | `project.service.ts` | Project CRUD |
-| IdeaService | `idea.service.ts` | Idea CRUD + status transitions + assignment |
+| IdeaService | `idea.service.ts` | Feature CRUD + status transitions + assignment |
 | TaskService | `task.service.ts` | Task CRUD + status transitions + assignment |
 | DocumentService | `document.service.ts` | Document CRUD, external import, append-only DocumentVersion snapshots |
 | DocumentWorkflowService | `document-workflow.service.ts` | Document-first run state machine, survey/gates, conflict elaboration, proposal/task-rollup hooks |
@@ -451,10 +451,10 @@ chorus/
 │   │   │   └── [uuid]/
 │   │   │       ├── page.tsx    # Project Overview (Server Component)
 │   │   │       ├── ideas/
-│   │   │       │   ├── page.tsx           # Ideas list (Server Component)
+│   │   │       │   ├── page.tsx           # Features list (Server Component)
 │   │   │       │   └── [ideaUuid]/
-│   │   │       │       ├── page.tsx       # Idea details (Server Component)
-│   │   │       │       ├── actions.ts     # Idea Server Actions
+│   │   │       │       ├── page.tsx       # Feature details (Server Component)
+│   │   │       │       ├── actions.ts     # Feature Server Actions
 │   │   │       │       └── idea-actions.tsx # Interactive buttons (Client Component)
 │   │   │       ├── documents/
 │   │   │       │   ├── page.tsx           # Documents list (Server Component)
@@ -720,7 +720,7 @@ model Task {
 │             │                                        │             │
 │  id (Int)   │                                        │  id (Int)   │
 │  uuid       │       ┌─────────────┐                  │  uuid       │
-│  companyUuid│───────│    Idea     │                  │  companyUuid│
+│  companyUuid│───────│    Feature     │                  │  companyUuid│
 │  name       │       │             │                  │  projectUuid│
 │  description│       │  id (Int)   │                  │  title      │
 │  createdAt  │       │  uuid       │                  │  inputType  │
@@ -854,9 +854,9 @@ model Task {
 - `companyUuid`: Parent company UUID
 - `documentFirstEnabled`: capability allowlist for starting new document-first runs (default `false`, opt-in per project). Disabling hides UI entrypoints and rejects new starts, without corrupting in-flight runs.
 - `defaultWorkflowType`: `idea_first` | `document_first` preselect only (default `idea_first`). Invariant: `documentFirstEnabled=false` cannot coexist with `defaultWorkflowType=document_first`; disabling the capability atomically resets the default to `idea_first`.
-- Contains Ideas, Documents, Tasks, Proposals, Activities, `DocumentWorkflowRun`s, `DocumentVersion`s
+- Contains Features, Documents, Tasks, Proposals, Activities, `DocumentWorkflowRun`s, `DocumentVersion`s
 
-#### Idea
+#### Feature
 - Raw human input, can be assigned to a PM Agent for processing
 - `companyUuid`: Parent company UUID
 - `projectUuid`: Parent project UUID
@@ -869,7 +869,7 @@ model Task {
 - `assignedAt`: Assignment time
 - `assignedByUuid`: Assigner User UUID (recorded when assigned by human)
 - `createdByUuid`: Creator User UUID
-- Serves as input source for Proposals (one Idea can only belong to one Proposal, multiple Ideas can be combined into the same Proposal, N:1 relationship via JSON array)
+- Serves as input source for Proposals (one Feature can only belong to one Proposal, multiple Features can be combined into the same Proposal, N:1 relationship via JSON array)
 
 **Assignment Methods**:
 - Assign to user: Visible and operable by all PM Agents under that user
@@ -913,7 +913,7 @@ model Task {
 - `projectUuid`: Parent project UUID
 - **Input**:
   - `inputType`: `idea` | `document`
-  - `inputUuids`: Associated input UUID list (JSON array, supports multiple Ideas combined)
+  - `inputUuids`: Associated input UUID list (JSON array, supports multiple Features combined)
 - **Output**:
   - `outputType`: `document` | `task`
   - `outputData`: Proposed content (Document draft or Task list)
@@ -959,7 +959,7 @@ model Task {
 - **Assignment operations must be recorded**: Any assignment/release operation must create an Activity
 
 #### Comment
-- Polymorphic comments, can comment on Idea, Proposal, Task, Document
+- Polymorphic comments, can comment on Feature, Proposal, Task, Document
 - `companyUuid`: Parent company UUID
 - `targetType`: `idea` | `proposal` | `task` | `document`
 - `targetUuid`: Target entity UUID
@@ -1023,7 +1023,7 @@ The document-first workflow is additive to the idea-first model: it introduces a
 - `targetType`: `idea` (default legacy) | `document_workflow_run`.
 - `targetUuid`: target UUID; backfilled to `ideaUuid` for legacy rows and required for all new rows.
 - `ideaUuid`: nullable; set for idea-first rounds (compatibility mirror), `null` for document-workflow rounds.
-- Round numbering is per `(targetType, targetUuid)`; round cap is 10 per run, at most one `pending_answers` round per run. Final required answer atomically transitions the round to `answered` and the run `clarifying → surveying` in one transaction (no Idea resolve/verify gate).
+- Round numbering is per `(targetType, targetUuid)`; round cap is 10 per run, at most one `pending_answers` round per run. Final required answer atomically transitions the round to `answered` and the run `clarifying → surveying` in one transaction (no Feature resolve/verify gate).
 
 ---
 
@@ -1047,14 +1047,14 @@ The document-first workflow is additive to the idea-first model: it introduces a
 | GET | /api/projects/:uuid | Project details | User, Agent |
 | PATCH | /api/projects/:uuid | Update project | User |
 | DELETE | /api/projects/:uuid | Delete project | User |
-| **Ideas** |
-| GET | /api/projects/:uuid/ideas | Project Ideas list | User, PM Agent |
-| POST | /api/projects/:uuid/ideas | Create Idea | User |
-| GET | /api/ideas/:uuid | Idea details | User, PM Agent |
-| PATCH | /api/ideas/:uuid | Update Idea (including status) | User, PM Agent |
-| POST | /api/ideas/:uuid/claim | Claim Idea | PM Agent |
-| POST | /api/ideas/:uuid/release | Release claimed Idea | PM Agent |
-| DELETE | /api/ideas/:uuid | Delete Idea | User |
+| **Features** |
+| GET | /api/projects/:uuid/ideas | Project Features list | User, PM Agent |
+| POST | /api/projects/:uuid/ideas | Create Feature | User |
+| GET | /api/ideas/:uuid | Feature details | User, PM Agent |
+| PATCH | /api/ideas/:uuid | Update Feature (including status) | User, PM Agent |
+| POST | /api/ideas/:uuid/claim | Claim Feature | PM Agent |
+| POST | /api/ideas/:uuid/release | Release claimed Feature | PM Agent |
+| DELETE | /api/ideas/:uuid | Delete Feature | User |
 | **Documents** |
 | GET | /api/projects/:uuid/documents | Project Documents list | User, Agent |
 | POST | /api/projects/:uuid/documents/import | Import external document (`.md`/`.txt` upload or pasted Markdown/text, max 1,000,000 bytes; writes `import` DocumentVersion) | User, Agent (`document:write` + project editor) |
@@ -1094,8 +1094,8 @@ The document-first workflow is additive to the idea-first model: it introduces a
 | **Activities** |
 | GET | /api/projects/:uuid/activities | Project activity list | User, Agent |
 | **Agent Self-Service** |
-| GET | /api/me/assignments | Get my claimed Ideas + Tasks | Agent |
-| GET | /api/projects/:uuid/available | Get claimable Ideas + Tasks | Agent |
+| GET | /api/me/assignments | Get my claimed Features + Tasks | Agent |
+| GET | /api/projects/:uuid/available | Get claimable Features + Tasks | Agent |
 | **Super Admin (Super Admin Only)** |
 | POST | /api/auth/login | Email-based login entry | Public |
 | POST | /api/admin/login | Super admin password login | Public |
@@ -1172,14 +1172,14 @@ Agents can filter results by project(s) using optional HTTP headers:
 |-----|------|
 | `chorus_checkin` | Check in: returns persona, resource-aggregated effective permissions, project-grouped ideaTracker, and an unread-notification summary |
 | `chorus_get_project` | Get project details |
-| `chorus_get_ideas` / `chorus_get_idea` | List/get Ideas |
+| `chorus_get_ideas` / `chorus_get_idea` | List/get Features |
 | `chorus_get_documents` / `chorus_get_document` | List/get Documents (including import provenance `sourceType`/`sourceMetadata`) |
 | `chorus_get_document_workflow` / `chorus_get_document_workflow_elaboration` | Read a document-first run (with bound `inputSnapshot`/`normalizedSnapshot`) and its conflict-elaboration rounds (call-time `document:read` + project viewer) |
 | `chorus_get_proposals` / `chorus_get_proposal` | List/get Proposals (including drafts) |
 | `chorus_list_tasks` / `chorus_get_task` | List/get Tasks |
 | `chorus_get_activity` | Project activity stream |
 | `chorus_get_my_assignments` | Full per-idea idea/task tracker grouped by project (`chorus_checkin` returns only an `activeProjects` project→count distribution) |
-| `chorus_get_available_ideas` | Claimable Ideas |
+| `chorus_get_available_ideas` | Claimable Features |
 | `chorus_get_available_tasks` | Claimable Tasks |
 | `chorus_get_unblocked_tasks` | Tasks with all dependencies completed (for scheduling) |
 | `chorus_add_comment` / `chorus_get_comments` | Comment CRUD |
@@ -1212,13 +1212,13 @@ Gated tools are grouped below by the permission they require. An agent sees a to
 
 The `admin_agent` preset grants all `*:admin` bits and so exposes every tool in the table above. Any custom combination (e.g. Developer preset + `task:admin` to self-verify) produces the corresponding tool set automatically.
 
-**Warning**: `*:admin` permissions are human-level — they cover Proposal approval, Task verification, Idea/Document deletion. Grant them only to Agents that are intentionally automating human approval workflows.
+**Warning**: `*:admin` permissions are human-level — they cover Proposal approval, Task verification, Feature/Document deletion. Grant them only to Agents that are intentionally automating human approval workflows.
 
 #### Proposal Input/Output Description
 
 | Scenario | inputType | inputUuids | outputType | outputData |
 |-----|-----------|------------|------------|------------|
-| Ideas -> PRD | `idea` | Idea UUIDs (supports multiple) | `document` | PRD draft |
+| Features -> PRD | `idea` | Feature UUIDs (supports multiple) | `document` | PRD draft |
 | PRD -> Tasks | `document` | Document UUID | `task` | Task list |
 | PRD -> Tech Design | `document` | Document UUID | `document` | Tech design draft |
 | Document-first run -> Tasks (+ optional additional Documents) | `document` | Normalized input Document UUID (included in `inputUuids`), linked via `documentWorkflowRunUuid` | n/a (task drafts materialize on approval) | Task drafts with dependencies/acceptance criteria; additional new document drafts only |
@@ -1386,11 +1386,11 @@ Skills and plugin hooks read this aggregated shape directly instead of scanning 
 
 ## 7. Core Workflows
 
-### 7.1 Reversed Conversation Workflow (Idea -> Proposal -> Document/Task)
+### 7.1 Reversed Conversation Workflow (Feature -> Proposal -> Document/Task)
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│  1. Human creates Ideas                                         │
+│  1. Human creates Features                                         │
 │     - Text: "I want to implement user auth with OAuth and       │
 │       email/password login"                                     │
 │     - Attachments: competitor screenshots, design sketches, etc.│
@@ -1399,11 +1399,11 @@ Skills and plugin hooks read this aggregated shape directly instead of scanning 
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │  2. PM Agent creates PRD Proposal                               │
-│     - Get Ideas (chorus_pm_get_ideas)                          │
+│     - Get Features (chorus_pm_get_ideas)                          │
 │     - Read project knowledge base (chorus_query_knowledge)     │
 │     - Create proposal (chorus_pm_create_proposal)              │
 │       inputType: idea, inputIds: [idea1, idea2, ...]           │
-│       Supports selecting multiple Ideas combined as input      │
+│       Supports selecting multiple Features combined as input      │
 │       outputType: document, outputData: { PRD draft }          │
 └─────────────────────────────────────────────────────────────────┘
                               │
@@ -1452,12 +1452,12 @@ Skills and plugin hooks read this aggregated shape directly instead of scanning 
 
 **Complete Traceability Chain**:
 ```
-Ideas -> Proposal -> Document(PRD) -> Proposal -> Tasks
+Features -> Proposal -> Document(PRD) -> Proposal -> Tasks
                        |
                Proposal -> Document(Tech Design)
 ```
 
-Every Task/Document can be traced back to its source Proposal and Ideas.
+Every Task/Document can be traced back to its source Proposal and Features.
 
 ### 7.2 Task Status Transitions
 
@@ -1529,7 +1529,7 @@ Each assignment/release operation automatically creates an Activity:
 - `task_assigned`: Task was assigned, payload includes target info
 - `task_released`: Task was released
 
-### 7.3 Idea Status Transitions
+### 7.3 Feature Status Transitions
 
 ```
                     ┌──────────────┐
@@ -1580,10 +1580,10 @@ Each assignment/release operation automatically creates an Activity:
 ```
 
 **Claim Rules**:
-- Only Ideas in `open` status can be claimed
+- Only Features in `open` status can be claimed
 - Only the claimant (assignee) can update the status
-- Humans can force reassign Ideas at any status
-- Everyone can comment on Ideas at any status
+- Humans can force reassign Features at any status
+- Everyone can comment on Features at any status
 
 ### 7.4 Proposal Approval Workflow
 
@@ -1617,7 +1617,7 @@ Each assignment/release operation automatically creates an Activity:
 
 ### 7.5 Document-First Workflow (Document → Survey → Proposal → Tasks)
 
-Document-first is an additive workflow type for cases where the source of truth already exists as a document: an internal Document in Chorus or a materialized external document (Markdown/text paste or `.md`/`.txt` upload, max 1 MB, stored verbatim with SHA-256 hash and immutable source metadata). It never creates a synthetic Idea and never uses an Idea UUID as its session/lineage anchor. The state/audit root is `DocumentWorkflowRun`; the user-facing artifact is the Document; Proposal and Task mechanics remain the existing shared machinery.
+Document-first is an additive workflow type for cases where the source of truth already exists as a document: an internal Document in Chorus or a materialized external document (Markdown/text paste or `.md`/`.txt` upload, max 1 MB, stored verbatim with SHA-256 hash and immutable source metadata). It never creates a synthetic Feature and never uses a Feature UUID as its session/lineage anchor. The state/audit root is `DocumentWorkflowRun`; the user-facing artifact is the Document; Proposal and Task mechanics remain the existing shared machinery.
 
 #### Lifecycle and state machine
 
@@ -1651,7 +1651,7 @@ Key transitions and guards:
 
 - **Start** (`POST .../workflow-runs` or `chorus_pm_start_document_workflow`): requires project `documentFirstEnabled=true`, project/document editor access, an agent or agent_instance assignee that resolves to an owning agent holding the required orchestrator permissions (`document:read/write`, `proposal:read/write`, `task:read/write`, `project:read`) and project editor access. `assigneeType=user` is rejected. At most one active run per `(project, document)` (Document row lock + partial unique index; done/cancelled runs do not block a new run). Always appends a `survey_input` `DocumentVersion` snapshot and emits `document_workflow_survey_requested`.
 - **Survey scope**: `document_only` records an explicit no-code-scan attestation (e.g. `repoScanAttestation.requested=false`) and never claims a repo scan; while the assignee is offline the wake is queued/recorded and the UI shows waiting/offline. `document_and_code` requires a resolved online execution target with `host` + `cwd` — explicit ready `agent_instance` or project-fixed cwd — and persists `cwdSource`/`cwdHost`/`runtimeCwd`; offline/unconfigured targets are rejected at start. Repo scan data is agent-side attestation metadata/hashes only (server never clones or stores file contents).
-- **Conflict elaboration**: agent opens a round on the run (`document_workflow_run` target, 1-15 questions, 2-5 options, 10-round cap, at most one pending round). Opening moves `surveying → clarifying` and emits a human notification-only event. Human answers are submitted through the UI/REST; the transaction that saves the final required answer marks the round `answered`, moves the run `clarifying → surveying`, records `document_workflow_elaboration_answered`, and emits the resume wake — no Idea resolve/verify step and no `validating` state. Partial answers keep the run `clarifying`; follow-up needs open a new round.
+- **Conflict elaboration**: agent opens a round on the run (`document_workflow_run` target, 1-15 questions, 2-5 options, 10-round cap, at most one pending round). Opening moves `surveying → clarifying` and emits a human notification-only event. Human answers are submitted through the UI/REST; the transaction that saves the final required answer marks the round `answered`, moves the run `clarifying → surveying`, records `document_workflow_elaboration_answered`, and emits the resume wake — no Feature resolve/verify step and no `validating` state. Partial answers keep the run `clarifying`; follow-up needs open a new round.
 - **Survey submit**: agent-only MCP action requires owning-agent assignment, `surveying` status, no pending round, non-empty `surveyReport`, and current Document type `tech_design` or `spec` (type updates are allowed via `chorus_pm_update_document` in the same transaction path as content changes). Submit always appends a fresh `normalized_output` snapshot and moves to `survey_review`.
 - **Human survey gate**: `approve` (`survey_review → planning`, records reviewer/time/note, emits `document_workflow_survey_approved` wake) or `request changes` (`survey_review → surveying`, `revisionCount++`, note required, emits `document_workflow_changes_requested` wake). Both reject agent actors at the service/API layer; the UI/REST is human-only.
 - **Normalized snapshot binding**: the approved survey and proposal bind to the immutable `normalizedDocumentVersionUuid` snapshot captured at submit, not to later edits. If the Document is edited after the gate, run detail marks `currentDocument.divergedFromNormalized=true`; UI shows divergence but the approved plan keeps using the bound snapshot. To incorporate new edits, cancel the run and start a new run in v1.
@@ -1668,18 +1668,18 @@ Key transitions and guards:
 - Start uses a Document row lock to serialize concurrent starts; proposal create/submit/approve/reject/revoke/close and elaboration answer/start lock the run row (`SELECT ... FOR UPDATE`) before state checks; rollup re-checks the run and linked proposal status under the run lock. Conditional updates guard the elaboration auto-resume transition so concurrent answers cannot emit duplicate wakes.
 - Audit retention: `DocumentVersion` rows are append-only snapshots and survive document deletion; they carry denormalized title/type/content/hash/actor at snapshot time. Deleting a Document or revoking a proposal must not cascade-delete version rows or the weak run references. Project deletion may still clean project-scoped rows through existing project deletion/retention paths.
 
-#### Relationship to Idea-first AI-DLC
+#### Relationship to Feature-first AI-DLC
 
-| Aspect | Idea-first (`idea_first`) | Document-first (`document_first`) |
+| Aspect | Feature-first (`idea_first`) | Document-first (`document_first`) |
 |---|---|---|
-| Entry input | Human Idea | Internal Document or imported external document |
-| State root | Idea + Proposal lifecycle | `DocumentWorkflowRun` (no synthetic Idea) |
-| Elaboration | Idea elaboration with resolve/verify (`idea:admin`) | Run-targeted conflict elaboration with atomic auto-resume (no validate/verify) |
+| Entry input | Human Feature | Internal Document or imported external document |
+| State root | Feature + Proposal lifecycle | `DocumentWorkflowRun` (no synthetic Feature) |
+| Elaboration | Feature elaboration with resolve/verify (`idea:admin`) | Run-targeted conflict elaboration with atomic auto-resume (no validate/verify) |
 | Survey/design gate | Elaboration resolution before Proposal | Human survey approval of normalized `tech_design`/`spec` version snapshot, then document-input Proposal |
 | Implementation gate | Proposal approval + Start Development | Proposal approval is the implementation gate (single implementation wake) |
-| Session anchor | Direct Idea UUID / task anchors | `document:<documentUuid>` for run/document/proposal orchestration; `task:<taskUuid>` for tasks |
+| Session anchor | Direct Feature UUID / task anchors | `document:<documentUuid>` for run/document/proposal orchestration; `task:<taskUuid>` for tasks |
 | Proposal E1 | Requires ≥1 document draft | Bound normalized input Document satisfies the design-artifact requirement; do not copy into `documentDrafts` |
-| Backward compatibility | Unchanged | Additive tables/columns/tools/actions/triggers; `documentFirstEnabled=false` by default; Quick Tasks, Idea elaboration, generic proposal wakes, Start Development/Yolo unchanged |
+| Backward compatibility | Unchanged | Additive tables/columns/tools/actions/triggers; `documentFirstEnabled=false` by default; Quick Tasks, Feature elaboration, generic proposal wakes, Start Development/Yolo unchanged |
 
 Document-first MCP tool/elaboration split is detailed in [MCP_TOOLS.md](./MCP_TOOLS.md#document-first-workflow-tool-split-from-idea-elaboration-tools); agent operating instructions live in the `chorus` skill docs on every host surface; daemon session anchors and wake routing are in [DAEMON.md](./DAEMON.md); migration/rollout/rollback details are in [deployment/document-first-workflow.md](./deployment/document-first-workflow.md).
 

@@ -102,7 +102,7 @@ describe("notification-listener", () => {
     });
     mockPrisma.idea.findUnique.mockResolvedValue({
       uuid: "idea-uuid",
-      title: "My Idea",
+      title: "My Feature",
       assigneeType: "agent",
       assigneeUuid: "assignee-uuid",
       createdByUuid: "creator-uuid",
@@ -504,7 +504,7 @@ describe("notification-listener", () => {
       expect(call[0].entityTitle).toBe("Unknown Task");
     });
 
-    it("should fallback to Unknown Idea when not found", async () => {
+    it("should fallback to Unknown Feature when not found", async () => {
       mockPrisma.idea.findUnique.mockImplementation((opts: any) => {
         if (opts.select?.title) {
           return Promise.resolve(null);
@@ -518,7 +518,7 @@ describe("notification-listener", () => {
       const event = makeEvent({ targetType: "idea", action: "assigned", actorUuid: "other" });
       await handleActivity(event);
       const call = mockNotificationService.createBatch.mock.calls[0][0];
-      expect(call[0].entityTitle).toBe("Unknown Idea");
+      expect(call[0].entityTitle).toBe("Unknown Feature");
     });
 
     it("should fallback to Unknown Proposal when not found", async () => {
@@ -760,7 +760,7 @@ describe("notification-listener", () => {
     it("should produce notifications for creator + assignee + assignee's owner when actor is neither", async () => {
       mockPrisma.idea.findUnique.mockImplementation((opts: any) => {
         if (opts.select?.title) {
-          return Promise.resolve({ title: "Idea Title" });
+          return Promise.resolve({ title: "Feature Title" });
         }
         return Promise.resolve({
           createdByUuid: "user-creator",
@@ -815,7 +815,7 @@ describe("notification-listener", () => {
     it("should skip the assignee tuple when assigneeType or assigneeUuid is null", async () => {
       mockPrisma.idea.findUnique.mockImplementation((opts: any) => {
         if (opts.select?.title) {
-          return Promise.resolve({ title: "Idea Title" });
+          return Promise.resolve({ title: "Feature Title" });
         }
         return Promise.resolve({
           createdByUuid: "user-creator",
@@ -889,7 +889,7 @@ describe("notification-listener", () => {
 
     it("should resolve agent creator as type 'agent' and pull in creator's human owner", async () => {
       mockPrisma.idea.findUnique.mockImplementation((opts: any) => {
-        if (opts.select?.title) return Promise.resolve({ title: "Idea Title" });
+        if (opts.select?.title) return Promise.resolve({ title: "Feature Title" });
         return Promise.resolve({
           createdByUuid: "agent-creator",
           assigneeType: null,
@@ -929,7 +929,7 @@ describe("notification-listener", () => {
 
     it("should pull in assignee's human owner when assignee is an agent", async () => {
       mockPrisma.idea.findUnique.mockImplementation((opts: any) => {
-        if (opts.select?.title) return Promise.resolve({ title: "Idea Title" });
+        if (opts.select?.title) return Promise.resolve({ title: "Feature Title" });
         return Promise.resolve({
           createdByUuid: "user-creator",
           assigneeType: "agent",
@@ -959,7 +959,7 @@ describe("notification-listener", () => {
 
     it("should dedup the owner when creator and assignee are agents sharing the same human owner", async () => {
       mockPrisma.idea.findUnique.mockImplementation((opts: any) => {
-        if (opts.select?.title) return Promise.resolve({ title: "Idea Title" });
+        if (opts.select?.title) return Promise.resolve({ title: "Feature Title" });
         return Promise.resolve({
           createdByUuid: "agent-creator",
           assigneeType: "agent",
@@ -995,9 +995,9 @@ describe("notification-listener", () => {
   });
 
   describe("elaboration_verified (human-verify → agent wake)", () => {
-    it("should target ONLY the Idea's assigned agent (the daemon), not the human creator", async () => {
+    it("should target ONLY the Feature's assigned agent (the daemon), not the human creator", async () => {
       mockPrisma.idea.findUnique.mockImplementation((opts: any) => {
-        if (opts.select?.title) return Promise.resolve({ title: "My Idea" });
+        if (opts.select?.title) return Promise.resolve({ title: "My Feature" });
         return Promise.resolve({
           createdByUuid: "user-creator",
           assigneeType: "agent",
@@ -1039,7 +1039,7 @@ describe("notification-listener", () => {
       expect(call.every((n: any) => n.recipientUuid !== "user-verifier")).toBe(true);
     });
 
-    it("should produce NO notification when the Idea has no agent assignee (nothing to wake)", async () => {
+    it("should produce NO notification when the Feature has no agent assignee (nothing to wake)", async () => {
       mockPrisma.idea.findUnique.mockResolvedValue({
         createdByUuid: "user-creator",
         assigneeType: null,
@@ -1055,7 +1055,7 @@ describe("notification-listener", () => {
       expect(mockNotificationService.createBatch).not.toHaveBeenCalled();
     });
 
-    it("should produce NO notification when the Idea's assignee is a human (only daemons can be woken)", async () => {
+    it("should produce NO notification when the Feature's assignee is a human (only daemons can be woken)", async () => {
       mockPrisma.idea.findUnique.mockResolvedValue({
         createdByUuid: "user-creator",
         assigneeType: "user",
@@ -1090,9 +1090,9 @@ describe("notification-listener", () => {
   });
 
   describe("start_development (human start-development → agent wake)", () => {
-    it("should target ONLY the Idea's assigned agent with the start_development action and message", async () => {
+    it("should target ONLY the Feature's assigned agent with the start_development action and message", async () => {
       mockPrisma.idea.findUnique.mockImplementation((opts: any) => {
-        if (opts.select?.title) return Promise.resolve({ title: "My Idea" });
+        if (opts.select?.title) return Promise.resolve({ title: "My Feature" });
         return Promise.resolve({
           createdByUuid: "user-creator",
           assigneeType: "agent",
@@ -1132,7 +1132,7 @@ describe("notification-listener", () => {
       expect(call.every((n: any) => n.recipientType !== "user")).toBe(true);
     });
 
-    it("should produce NO notification when the Idea's assignee is a human (only daemons can be woken)", async () => {
+    it("should produce NO notification when the Feature's assignee is a human (only daemons can be woken)", async () => {
       mockPrisma.idea.findUnique.mockResolvedValue({
         createdByUuid: "user-creator",
         assigneeType: "user",
@@ -1294,7 +1294,7 @@ describe("notification-listener", () => {
 
     it("report_created: emits the owning agent + that agent's human owner", async () => {
       mockPrisma.idea.findUnique.mockImplementation((opts: any) => {
-        if (opts.select?.title) return Promise.resolve({ title: "Idea Title" });
+        if (opts.select?.title) return Promise.resolve({ title: "Feature Title" });
         return Promise.resolve({
           createdByUuid: "user-creator",
           assigneeType: "agent_instance",

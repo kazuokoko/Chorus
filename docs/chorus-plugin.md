@@ -97,7 +97,7 @@ public/chorus-plugin/                # Plugin root
 ├── agents/                          # Read-only reviewer sub-agents (VERDICT: PASS / PASS WITH NOTES / FAIL)
 │   ├── proposal-reviewer.md         # after chorus_pm_submit_proposal → verdict on the proposal
 │   ├── task-reviewer.md             # after chorus_submit_for_verify → verdict on the task
-│   └── code-reviewer.md             # final ship gateway: Idea's aggregate change → verdict on the idea
+│   └── code-reviewer.md             # final ship gateway: Feature's aggregate change → verdict on the idea
 ├── bin/                             # Hook scripts
 │   ├── chorus-api.sh               # Shared API + state + session file helpers
 │   ├── on-session-start.sh         # SessionStart: checkin + session discovery

@@ -90,11 +90,11 @@ describe("requestReview", () => {
     expect(mockCreateComment).not.toHaveBeenCalled();
   });
 
-  it("rejects unknown targets, targets without Idea lineage, and reviewers without project access", async () => {
+  it("rejects unknown targets, targets without Feature lineage, and reviewers without project access", async () => {
     mockPrisma.task.findFirst.mockResolvedValueOnce(null);
     await expect(requestReview(base)).rejects.toBeInstanceOf(ReviewRequestError);
     mockDirectIdea.mockResolvedValueOnce(null);
-    await expect(requestReview(base)).rejects.toThrow("no direct Idea");
+    await expect(requestReview(base)).rejects.toThrow("no direct Feature");
     mockFilter.mockResolvedValueOnce([]);
     await expect(requestReview(base)).rejects.toThrow("no access");
     expect(mockCreateComment).not.toHaveBeenCalled();

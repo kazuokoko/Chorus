@@ -360,28 +360,28 @@ export function registerAdminTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_admin_delete_idea - Delete an Idea
+  // chorus_admin_delete_idea - Delete a Feature
   registerPermissionedTool(
     server,
     auth,
     "idea:admin",
     "chorus_admin_delete_idea",
     {
-      description: "Delete an Idea (Admin exclusive, can delete any Idea)",
+      description: "Delete a Feature (Admin exclusive, can delete any Feature)",
       inputSchema: z.object({
-        ideaUuid: z.string().describe("Idea UUID"),
+        ideaUuid: z.string().describe("Feature UUID"),
       }),
     },
     async ({ ideaUuid }) => {
       const idea = await ideaService.getIdeaByUuid(auth.companyUuid, ideaUuid);
       if (!idea) {
-        return { content: [{ type: "text", text: "Idea not found" }], isError: true };
+        return { content: [{ type: "text", text: "Feature not found" }], isError: true };
       }
 
       await ideaService.deleteIdea(ideaUuid);
 
       return {
-        content: [{ type: "text", text: `Idea ${ideaUuid} deleted` }],
+        content: [{ type: "text", text: `Feature ${ideaUuid} deleted` }],
       };
     }
   );

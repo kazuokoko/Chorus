@@ -465,7 +465,7 @@ async function resolveEntityTitle(
     }
     case "idea": {
       const idea = await prisma.idea.findUnique({ where: { uuid: targetUuid }, select: { title: true } });
-      return idea?.title ?? "Unknown Idea";
+      return idea?.title ?? "Unknown Feature";
     }
     case "proposal": {
       const proposal = await prisma.proposal.findUnique({ where: { uuid: targetUuid }, select: { title: true } });

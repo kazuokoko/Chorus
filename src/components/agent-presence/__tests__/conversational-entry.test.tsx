@@ -208,7 +208,7 @@ describe("ConversationalEntry — offline gating", () => {
     );
     expect(
       screen.getByText(
-        "No agent daemon is online right now. Start one to describe your idea in a conversation:",
+        "No agent daemon is online right now. Start one to describe your feature in a conversation:",
       ),
     ).toBeTruthy();
     // The startup command comes from the shared constant (never i18n-hardcoded).

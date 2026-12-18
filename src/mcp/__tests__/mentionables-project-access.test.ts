@@ -337,7 +337,7 @@ describe("chorus_search_mentionables central project gate", () => {
   }) => {
     const tool = register(auth(owner));
     expect(await tool.call({ query: "visible", entityType, entityUuid })).toEqual({
-      content: [{ type: "text", text: `${entityType[0].toUpperCase()}${entityType.slice(1)} not found` }],
+      content: [{ type: "text", text: `${entityType === "idea" ? "Feature" : entityType[0].toUpperCase() + entityType.slice(1)} not found` }],
       isError: true,
     });
     expect(tool.original).not.toHaveBeenCalled();

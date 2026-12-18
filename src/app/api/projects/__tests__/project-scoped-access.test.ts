@@ -433,7 +433,7 @@ describe("client-supplied references to hidden private entities", () => {
     expect(c.name).toBe("POST proposals");
     const res = await call(c, PUB);
     expect(res.status).toBe(404);
-    expect((await res.json()).error.message).toBe("Idea not found");
+    expect((await res.json()).error.message).toBe("Feature not found");
     const { createProposal } = await import("@/services/proposal.service");
     expect(createProposal).not.toHaveBeenCalled();
   });
@@ -466,7 +466,7 @@ describe("stored proposal inputs that became hidden", () => {
     const c: Case = { ...reads[9], params: { proposalUuid: "prop-stale" } };
     const res = await call(c, PUB);
     expect(res.status).toBe(404);
-    expect((await res.json()).error.message).toBe("Idea not found");
+    expect((await res.json()).error.message).toBe("Feature not found");
     const { validateProposal } = await import("@/services/proposal.service");
     expect(validateProposal).not.toHaveBeenCalled();
   });

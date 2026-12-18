@@ -72,7 +72,7 @@ function mountProject(accessLevel: "viewer" | "editor" = "editor", locale: "en" 
 async function selectProjectLead(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: "Hand off…" }));
   expect(screen.getByRole("button", { name: "Preview handoff" })).toBeDisabled();
-  expect(screen.queryByRole("button", { name: "Confirm Idea handoff" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Confirm Feature handoff" })).not.toBeInTheDocument();
   const trigger = await screen.findByRole("combobox", { name: "Choose a lead explicitly…" });
   trigger.focus();
   await user.keyboard("{Enter}");
@@ -272,7 +272,7 @@ describe("personal project team controls", () => {
     expect(JSON.parse(writes()[0][1].body)).toEqual({ templateUuid: null, overrides: { lead: [] } });
     await user.click(screen.getByRole("button", { name: "Unbind" }));
     const dialog = within(screen.getByRole("alertdialog"));
-    expect(dialog.getByText(/Existing Idea assignments and all Tasks remain unchanged/)).toBeInTheDocument();
+    expect(dialog.getByText(/Existing Feature assignments and all Tasks remain unchanged/)).toBeInTheDocument();
     expect(writes()).toHaveLength(1);
     await user.click(dialog.getByRole("button", { name: "Confirm unbind" }));
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith(en.projectTeam.unbound));
@@ -347,7 +347,7 @@ describe("personal project team controls", () => {
     await selectProjectLead(user);
     await user.click(screen.getByRole("button", { name: "Preview handoff" }));
     await screen.findByRole("link", { name: "Own unfinished idea" });
-    expect(screen.getByRole("button", { name: "Confirm Idea handoff" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Confirm Feature handoff" })).toBeEnabled();
     if (dismissal === "Escape") await user.keyboard("{Escape}");
     else await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -358,7 +358,7 @@ describe("personal project team controls", () => {
     expect(dialog.getByRole("combobox", { name: "Choose a lead explicitly…" })).not.toHaveTextContent("Alice");
     expect(dialog.queryByRole("region", { name: "Preview handoff" })).not.toBeInTheDocument();
     expect(dialog.queryByRole("link", { name: "Own unfinished idea" })).not.toBeInTheDocument();
-    expect(dialog.queryByRole("button", { name: "Confirm Idea handoff" })).not.toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: "Confirm Feature handoff" })).not.toBeInTheDocument();
     expect(dialog.getByRole("button", { name: "Preview handoff" })).toBeDisabled();
     expect(writes()).toHaveLength(1);
   });
@@ -375,7 +375,7 @@ describe("personal project team controls", () => {
     expect(writes()[0][0]).toBe("/api/projects/project-one/team/handoff");
     expect(writes()[0][1].method).toBe("POST");
     expect(toastSuccess).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Confirm Idea handoff" }));
+    await user.click(screen.getByRole("button", { name: "Confirm Feature handoff" }));
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith(en.projectTeam.handedOff));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(JSON.parse(writes()[1][1].body)).toEqual({ leadAgentUuid: capable.uuid, confirmationToken: "preview-token" });
@@ -387,14 +387,14 @@ describe("personal project team controls", () => {
     mountProject();
     await selectProjectLead(user);
     await user.click(screen.getByRole("button", { name: "Preview handoff" }));
-    await screen.findByRole("button", { name: "Confirm Idea handoff" });
+    await screen.findByRole("button", { name: "Confirm Feature handoff" });
     authFetch.mockResolvedValueOnce(fail("CONFLICT"));
-    await user.click(screen.getByRole("button", { name: "Confirm Idea handoff" }));
+    await user.click(screen.getByRole("button", { name: "Confirm Feature handoff" }));
     expect(await screen.findByText(/This preview is stale/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Confirm Idea handoff" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm Feature handoff" })).not.toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Choose a lead explicitly…" })).toHaveTextContent("Alice");
     await user.click(screen.getByRole("button", { name: "Preview handoff" }));
-    expect(await screen.findByRole("button", { name: "Confirm Idea handoff" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Confirm Feature handoff" })).toBeEnabled();
     expect(writes().map(([, init]) => JSON.parse(init.body))).toEqual([
       { leadAgentUuid: capable.uuid, preview: true },
       { leadAgentUuid: capable.uuid, confirmationToken: "preview-token" },
@@ -416,7 +416,7 @@ describe("personal project team controls", () => {
     await user.click(screen.getByRole("option", { name: /Alice/ }));
     await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: "Preview handoff" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Confirm Idea handoff" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm Feature handoff" })).not.toBeInTheDocument();
     expect(writes()).toHaveLength(0);
   });
 
@@ -430,7 +430,7 @@ describe("personal project team controls", () => {
     expect(screen.queryByRole("option")).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: "Preview handoff" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Confirm Idea handoff" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm Feature handoff" })).not.toBeInTheDocument();
     expect(writes()).toHaveLength(0);
   });
 
@@ -442,9 +442,9 @@ describe("personal project team controls", () => {
     await user.click(screen.getByRole("button", { name: "Preview handoff" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(en.projectTeam.failed);
     expect(screen.getByRole("combobox", { name: "Choose a lead explicitly…" })).toHaveTextContent("Alice");
-    expect(screen.queryByRole("button", { name: "Confirm Idea handoff" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm Feature handoff" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Preview handoff" }));
-    expect(await screen.findByRole("button", { name: "Confirm Idea handoff" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Confirm Feature handoff" })).toBeEnabled();
     expect(writes()).toHaveLength(2);
     expect(writes()[1][1].body).toBe(writes()[0][1].body);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

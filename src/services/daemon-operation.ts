@@ -58,7 +58,7 @@ export function validateOperationPayload(
     payload.ideaUuid !== anchor.directIdeaUuid ||
     !anchor.projectUuid ||
     (payload.kind === "idea_creation" && payload.projectUuid !== anchor.projectUuid)) {
-    throw new Error("Operation payload does not match its authorized session and Idea");
+    throw new Error("Operation payload does not match its authorized session and Feature");
   }
   return payload;
 }

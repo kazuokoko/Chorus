@@ -467,7 +467,7 @@ describe("chorus_create_tasks — ideaUuid", () => {
     mockProjectService.projectExists.mockResolvedValue(true);
     mockProposalService.getProposalByUuid.mockResolvedValue({ uuid: "prop-1" });
     mockTaskService.assertValidTaskIdeaLink.mockRejectedValue(
-      new ApiError("BAD_REQUEST", "A task linked to a proposal cannot also link to an idea directly", 400),
+      new ApiError("BAD_REQUEST", "A task linked to a proposal cannot also link to a feature directly", 400),
     );
 
     const result = await toolHandlers["chorus_create_tasks"]({
@@ -478,7 +478,7 @@ describe("chorus_create_tasks — ideaUuid", () => {
     }) as { isError?: boolean; content: { text: string }[] };
 
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain("cannot also link to an idea");
+    expect(result.content[0].text).toContain("cannot also link to a feature");
     expect(mockTaskService.assertValidTaskIdeaLink).toHaveBeenCalledWith("company-1", {
       projectUuid: "project-1", proposalUuid: "prop-1", ideaUuid: "idea-1",
     });
@@ -488,7 +488,7 @@ describe("chorus_create_tasks — ideaUuid", () => {
   it("rejects an invalid idea link (e.g. theme idea) before creating any task", async () => {
     mockProjectService.projectExists.mockResolvedValue(true);
     mockTaskService.assertValidTaskIdeaLink.mockRejectedValue(
-      new ApiError("BAD_REQUEST", "Theme ideas cannot have tasks; link a child idea", 400),
+      new ApiError("BAD_REQUEST", "Theme features cannot have tasks; link a child feature", 400),
     );
 
     const result = await toolHandlers["chorus_create_tasks"]({
@@ -498,7 +498,7 @@ describe("chorus_create_tasks — ideaUuid", () => {
     }) as { isError?: boolean; content: { text: string }[] };
 
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain("Theme ideas");
+    expect(result.content[0].text).toContain("Theme features");
     expect(mockTaskService.createTask).not.toHaveBeenCalled();
   });
 });

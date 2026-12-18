@@ -2,7 +2,7 @@
 
 ## What is Chorus
 
-Chorus is an AI Agent & Human collaboration platform implementing the **AI-DLC (AI-Driven Development Lifecycle)** workflow. AI Agents (with fine-grained, configurable permissions) and humans work together through a shared Idea → Proposal → Document + Task → Execute → Verify → Done pipeline.
+Chorus is an AI Agent & Human collaboration platform implementing the **AI-DLC (AI-Driven Development Lifecycle)** workflow. AI Agents (with fine-grained, configurable permissions) and humans work together through a shared Feature → Proposal → Document + Task → Execute → Verify → Done pipeline.
 
 Core philosophy: **"Reversed Conversation"** — AI proposes, humans verify (not human prompt → AI execute).
 
@@ -99,7 +99,7 @@ Agent auth carries `permissions: Permission[]` — the flat effective set derive
 
 ### Polymorphic Assignment
 
-Tasks and Ideas use `assigneeType` ("user" | "agent") + `assigneeUuid` for flexible assignment to either humans or AI agents.
+Tasks and Features use `assigneeType` ("user" | "agent") + `assigneeUuid` for flexible assignment to either humans or AI agents.
 
 ### MCP Server
 
@@ -130,7 +130,7 @@ Redis is used for SSE event propagation across multiple instances. If `REDIS_URL
 
 ## Database Notes
 
-- **21 Prisma models**: Company, User, Agent, ApiKey, ProjectGroup, Project, Idea, Document, Task, TaskDependency, AcceptanceCriterion, Proposal, Comment, Activity, AgentSession, SessionTaskCheckin, Notification, NotificationPreference, Mention, ElaborationRound, ElaborationQuestion
+- **21 Prisma models**: Company, User, Agent, ApiKey, ProjectGroup, Project, Idea (user-facing: Feature), Document, Task, TaskDependency, AcceptanceCriterion, Proposal, Comment, Activity, AgentSession, SessionTaskCheckin, Notification, NotificationPreference, Mention, ElaborationRound, ElaborationQuestion. See [docs/FEATURE_ALIAS.md](docs/FEATURE_ALIAS.md).
 - **relationMode = "prisma"**: Prisma handles relations in application code, not DB foreign keys
 - **Cascade deletes**: Configured at Prisma level (onDelete: Cascade)
 - **After schema changes**: Must run `npx prisma generate` to regenerate client, then restart the dev server to pick up new models. Forgetting this causes `prisma.newModel` to be `undefined` at runtime.

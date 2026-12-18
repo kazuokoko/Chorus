@@ -55,7 +55,7 @@ chorus agents run --name work --type codex -- resume # override the backend, the
   your own `--session-id` / `-r`/`--resume` / `-c`/`--continue` (or `--fork-session`,
   `--from-pr`, `--bg`, `-w`/`--worktree`) keeps the run visible but not continuable.
   Claude subcommands and `--version`/`--help` are not synced. `--idea <uuid>`
-  anchors the session to an Idea; `--no-sync` launches exactly as before with no
+  anchors the session to a Feature; `--no-sync` launches exactly as before with no
   Chorus session calls. Sync never blocks the launch: at most one warning line is
   printed before launch (e.g. *no daemon running here; session can be continued
   once a daemon runs in this directory*, or *server too old*) and one after exit if
@@ -405,50 +405,50 @@ per-wake detail.
 
 ### Backend session isolation
 
-The upgraded **CLI daemon** separates conversation purpose from Idea attribution.
+The upgraded **CLI daemon** separates conversation purpose from Feature attribution.
 The server chooses the conversation business anchor at wake creation and delivers
 it as `sessionId`; it is not the Agent Session `sessionUuid` used by check-in tools.
 
 | Purpose | Business anchor (`sessionId`) |
 | --- | --- |
-| Idea orchestration | Bare direct Idea UUID |
-| Development of an Idea-backed task | `task:<taskUuid>` |
+| Feature orchestration | Bare direct Feature UUID |
+| Development of a Feature-backed task | `task:<taskUuid>` |
 | Document-first workflow orchestration (run/document/proposal) | `document:<documentUuid>` |
 | Document-first task implementation (logical task assignee) | `task:<taskUuid>` |
 | Task review | `review:task:<taskUuid>` |
 | Proposal review | `review:proposal:<proposalUuid>` |
-| Whole-Idea code review | `review:idea:<ideaUuid>` |
-| Quick task without an Idea / ad-hoc conversation | Existing entity/session UUID, unchanged |
+| Whole-Feature code review | `review:idea:<ideaUuid>` |
+| Quick task without a Feature / ad-hoc conversation | Existing entity/session UUID, unchanged |
 
-**Document-first workflow wakes.** Document-first orchestration runs under the `document:<documentUuid>` anchor with no Idea session memory. The run's assignee (agent or owning agent of an `agent_instance`) is pinned as the wake recipient; task implementation wakes use `task:<taskUuid>` for the logical task assignee. The canonical turn trigger is `document_workflow` (in `TURN_TRIGGERS` and `cli/event-router.mjs`) and belongs to `RESIDUAL_CWD_UPGRADE_TRIGGERS`; `cli/prompts.mjs` `WAKE_ACTIONS` lists the eight agent-actionable `document_workflow_*` action literals (`document_workflow_survey_requested`, `document_workflow_elaboration_answered`, `document_workflow_survey_approved`, `document_workflow_changes_requested`, `document_workflow_proposal_rejected`, `document_workflow_proposal_revoked`, `document_workflow_proposal_closed`, `document_workflow_implementation_started`). The eight agent-actionable wake actions are:
+**Document-first workflow wakes.** Document-first orchestration runs under the `document:<documentUuid>` anchor with no Feature session memory. The run's assignee (agent or owning agent of an `agent_instance`) is pinned as the wake recipient; task implementation wakes use `task:<taskUuid>` for the logical task assignee. The canonical turn trigger is `document_workflow` (in `TURN_TRIGGERS` and `cli/event-router.mjs`) and belongs to `RESIDUAL_CWD_UPGRADE_TRIGGERS`; `cli/prompts.mjs` `WAKE_ACTIONS` lists the eight agent-actionable `document_workflow_*` action literals (`document_workflow_survey_requested`, `document_workflow_elaboration_answered`, `document_workflow_survey_approved`, `document_workflow_changes_requested`, `document_workflow_proposal_rejected`, `document_workflow_proposal_revoked`, `document_workflow_proposal_closed`, `document_workflow_implementation_started`). The eight agent-actionable wake actions are:
 
 | Notification action | Run transition / purpose |
 | --- | --- |
 | `document_workflow_survey_requested` | Run started; read run + bound `survey_input` snapshot, survey, record findings/report/attestation, elaborate or normalize |
-| `document_workflow_elaboration_answered` | Final required conflict answer saved and run auto-resumed `clarifying → surveying`; continue survey/normalization (not Idea validation) |
+| `document_workflow_elaboration_answered` | Final required conflict answer saved and run auto-resumed `clarifying → surveying`; continue survey/normalization (not Feature validation) |
 | `document_workflow_survey_approved` | Human approved survey (`planning`); read bound normalized snapshot and author linked document-input Proposal |
 | `document_workflow_changes_requested` | Human requested survey changes; run back in `surveying`, `revisionCount++`; address note and resubmit |
 | `document_workflow_proposal_rejected` | Linked proposal rejected to draft; run back in `planning`; revise the same draft proposal |
 | `document_workflow_proposal_revoked` | Approved linked proposal revoked; tasks closed, extra documents rolled back, run back in `planning`; revise same draft |
 | `document_workflow_proposal_closed` | Draft/pending linked proposal closed; run freed to `planning`; create a replacement proposal |
-| `document_workflow_implementation_started` | Proposal approved, tasks materialized, run `implementing`; single orchestrator wake to coordinate tasks in dependency order (no separate Start Development click, no Idea) |
+| `document_workflow_implementation_started` | Proposal approved, tasks materialized, run `implementing`; single orchestrator wake to coordinate tasks in dependency order (no separate Start Development click, no Feature) |
 
 Human notification-only actions — `document_workflow_elaboration_requested`, `document_workflow_survey_submitted`, `document_workflow_proposal_submitted`, `document_workflow_cancelled`, and `document_workflow_done` — are listener/notification-center only and never create a daemon turn. Generic `proposal_approved` / `proposal_rejected` agent wakes are suppressed for linked document-first proposals so only the document-workflow wakes fire. Offline policy: wake checks for `document_only` may be queued/backfilled per the existing reconnect policy (UI shows waiting/offline); `document_and_code` cannot start without an online resolved host+cwd target. Upgraded CLI daemons must be deployed to honor the `document_workflow` trigger and action-specific prompts; older daemons may fall back to legacy routing. See the `chorus` skill docs for the agent operating procedure and [ARCHITECTURE.md §7.5](./ARCHITECTURE.md#75-document-first-workflow-document--survey--proposal--tasks) for the lifecycle.
 
 Task assignment and reopening use the task anchor even when the developer is also
-the Idea orchestrator. Ordinary task mentions to its developer use the task anchor;
-ordinary mentions to the orchestrator stay in the Idea conversation. Only a
+the Feature orchestrator. Ordinary task mentions to its developer use the task anchor;
+ordinary mentions to the orchestrator stay in the Feature conversation. Only a
 structured `chorus_request_review` call selects a review anchor: the server validates
 the target, reviewer and round, posts the `Team review request — <kind>, round N`
 comment, and applies the review anchor to the named reviewer's wake alone, before
 task ownership routing (including when the developer is also the reviewer). Comment
 text never selects a review anchor, so a hand-written, quoted or example envelope in
-an ordinary comment keeps default routing. Re-review resumes the same review anchor. Idea-stage actions remain
-in the Idea session; ordinary non-owner notifications retain Idea routing. When the
-developer is also the Idea orchestrator, only task assignment and reopening use the
+an ordinary comment keeps default routing. Re-review resumes the same review anchor. Feature-stage actions remain
+in the Feature session; ordinary non-owner notifications retain Feature routing. When the
+developer is also the Feature orchestrator, only task assignment and reopening use the
 task anchor; its task comments, mentions, VERDICT replies and Team handoffs stay in
-the Idea session. Human instructions, operations (for example conversational Idea
-creation) and research requests always use the Idea session, so task and review child
+the Feature session. Human instructions, operations (for example conversational Feature
+creation) and research requests always use the Feature session, so task and review child
 conversations in the chat UI do not offer an instruction composer.
 
 Live SSE notifications and reconnect backfill carry the resolved `sessionId`.
@@ -461,46 +461,46 @@ sessionId)`, so development and review of the same task cannot overwrite each ot
 Legacy execution rows retain `sessionId=""`; a scoped interrupt never falls back to
 that legacy row or another purpose's execution.
 
-Task and review sessions have no Idea-session development memory. Fetch the task,
-proposal, source Ideas and comments explicitly. Review sessions are read-only.
-Orchestration keeps its Idea conversation. Session separation does **not** isolate
+Task and review sessions have no Feature-session development memory. Fetch the task,
+proposal, source Features and comments explicitly. Review sessions are read-only.
+Orchestration keeps its Feature conversation. Session separation does **not** isolate
 files: when sibling sessions share a cwd, create your own git worktree before editing.
-Direct/root Idea UUIDs remain attribution and grouping fields, not queue keys.
+Direct/root Feature UUIDs remain attribution and grouping fields, not queue keys.
 The native resume ID is separately reported as `backendSessionId`; use that value,
 not a business anchor, for takeover.
 
 **Compatibility boundary.** When `sessionId` is absent or empty (for example an old
-server), the upgraded CLI falls back to its existing direct-Idea/entity resolution.
-An old daemon ignores the new field and keeps its previous Idea-based queue/session
+server), the upgraded CLI falls back to its existing direct-Feature/entity resolution.
+An old daemon ignores the new field and keeps its previous Feature-based queue/session
 behavior; upgrading only the server does not provide purpose isolation. Existing
-Idea conversations remain intact, but newly scoped task/review conversations do not
+Feature conversations remain intact, but newly scoped task/review conversations do not
 import their transcripts. Native non-CLI consumers (including OpenClaw, Hermes and
 dsh integrations) are not upgraded by this change and may retain their previous
 session behavior. This documents CLI-host routing, not new non-CLI support or a
 reactivation of the de-listed dsh daemon backend.
 
 **Legacy report settlement.** A client without `turnUuid` may still report a bare
-Idea `sessionId` after the server creates a task/review turn. The server searches
-only that agent's, company-scoped direct-Idea family. Turn reports match the wake
+Feature `sessionId` after the server creates a task/review turn. The server searches
+only that agent's, company-scoped direct-Feature family. Turn reports match the wake
 entity and lifecycle edge (pending for running; running for ended/interrupted),
-prefer a matching scoped anchor, and fall back to the original Idea-session FIFO
-only when no scoped turn matches and the report is attributable to the Idea (the
-Idea entity itself or an entity-matching Idea wake). That fallback retains the
+prefer a matching scoped anchor, and fall back to the original Feature-session FIFO
+only when no scoped turn matches and the report is attributable to the Feature (the
+Feature entity itself or an entity-matching Feature wake). That fallback retains the
 existing research/operation protocol and origin filters: an unrelated scoped
 sibling must not skip a legacy research/operation turn or admit an isolated one.
 FIFO applies within a single matching conversation, not across purposes. When an
-Idea wake and `review:idea:I` both match entity idea/I, the scoped review wins;
-legacy reports cannot distinguish those two purposes, so an Idea mention can be
+Feature wake and `review:idea:I` both match entity idea/I, the scoped review wins;
+legacy reports cannot distinguish those two purposes, so a Feature mention can be
 attributed to review. Use exact-turn reporting to disambiguate. If both `task:T` and `review:task:T` match, the server returns the usual
 non-disclosing 404 and changes neither: entity T alone cannot identify the purpose.
 Reports missing the entity also fail closed when scoped conversations exist.
 
-Legacy transcript bodies have neither entity nor purpose. A bare-Idea upload goes
+Legacy transcript bodies have neither entity nor purpose. A bare-Feature upload goes
 to the **sole running conversation** in the same owned family; newer pending turns
 do not steal its output. A late flush with no running turn is accepted only if
 settled turns belong to one conversation, targeting its latest settled turn.
 Multiple running/settled conversations are ambiguous and return 404 without
-writing into the Idea conversation. Clients should use the `turnUuid` returned by
+writing into the Feature conversation. Clients should use the `turnUuid` returned by
 the running report (or upgrade to exact-turn reporting) for ambiguous uploads and
 reports. Exact-turn reports, explicit scoped keys, and families with no scoped
 sessions retain their existing behavior. Successfully settled scoped turns are no

@@ -1,5 +1,5 @@
 // src/services/yolo-request.service.ts
-// The `yolo_requested` stage-advance event: a human clicks 「Yolo」 on an Idea
+// The `yolo_requested` stage-advance event: a human clicks 「Yolo」 on a Feature
 // assigned to a daemon agent, and that agent is woken (session-origin-pinned,
 // dedicated `yolo_requested` trigger) to drive the WHOLE idea to done via the
 // yolo skill (full-auto AI-DLC pipeline), self-selecting the entry phase from
@@ -13,7 +13,7 @@
 //   2. There are no proposal/task precondition sub-codes — the only
 //      distinguishable precondition failure is "assignee is not an agent".
 //
-// The event is wake-only: it performs NO Idea state transition. Its offline
+// The event is wake-only: it performs NO Feature state transition. Its offline
 // policy is `require_online` (inherited from start_development): a human
 // clicking "Yolo" expects the run to start now or a clear agent-offline error,
 // not a silent queue.
@@ -38,7 +38,7 @@ const YOLO_REQUESTED_STAGE: StageAdvanceDefinition = {
     if (idea.assigneeType !== "agent" && idea.assigneeType !== "agent_instance") {
       throw new StageAdvanceError(
         "ASSIGNEE_NOT_AGENT",
-        "The Idea's assignee is not an agent — there is no daemon to wake"
+        "The Feature's assignee is not an agent — there is no daemon to wake"
       );
     }
 

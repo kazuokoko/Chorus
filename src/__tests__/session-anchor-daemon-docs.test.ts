@@ -10,7 +10,7 @@ describe("daemon session-anchor documentation", () => {
     "review:task:<taskUuid>",
     "review:proposal:<proposalUuid>",
     "review:idea:<ideaUuid>",
-    "Bare direct Idea UUID",
+    "Bare direct Feature UUID",
     "Live SSE notifications and reconnect backfill carry the resolved `sessionId`",
     'Legacy execution rows retain `sessionId=""`',
     "An old daemon ignores the new field",

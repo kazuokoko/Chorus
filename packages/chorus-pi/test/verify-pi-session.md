@@ -108,8 +108,8 @@ D4. Reviewer agent runs end to end.
 E1. Full-auto pipeline.
     - Run: `/skill:yolo` then a one-line feature request, e.g.
       "Add a GET /hello endpoint returning {\"message\":\"hello\"}."
-    - Assert: Idea → Proposal (with reviewer VERDICT) → Tasks → code → verify
-      (with reviewer VERDICTs) → Idea closed, all within the yolo skill flow.
+    - Assert: Feature → Proposal (with reviewer VERDICT) → Tasks → code → verify
+      (with reviewer VERDICTs) → Feature closed, all within the yolo skill flow.
     - This exercises every extension event and every skill.
 
 ## Report

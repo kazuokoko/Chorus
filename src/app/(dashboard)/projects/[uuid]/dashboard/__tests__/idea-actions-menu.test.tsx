@@ -214,8 +214,8 @@ describe("Tracker Actions — real Radix interactions", { timeout: 20_000 }, () 
     const user = userEvent.setup(); render(<Harness />); await open(user);
     expect(screen.getAllByRole("menuitem")).toHaveLength(11);
     expect(screen.getByRole("menuitem", { name: /^Research$/ })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "Delete Idea" }).getAttribute("data-variant")).toBe("destructive");
-    expect(screen.getByRole("menuitem", { name: "Delete Idea" }).previousElementSibling?.getAttribute("role")).toBe("separator");
+    expect(screen.getByRole("menuitem", { name: "Delete Feature" }).getAttribute("data-variant")).toBe("destructive");
+    expect(screen.getByRole("menuitem", { name: "Delete Feature" }).previousElementSibling?.getAttribute("role")).toBe("separator");
     expect(document.querySelector("button button")).toBeNull();
     await user.keyboard("{Escape}");
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Actions" }));
@@ -236,7 +236,7 @@ describe("Tracker Actions — real Radix interactions", { timeout: 20_000 }, () 
     expect(mocks.start).not.toHaveBeenCalled();
     expect(mocks.reassign).not.toHaveBeenCalled();
     expect(screen.getByRole("menu")).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "Edit Idea" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("menuitem", { name: "Edit Feature" }).getAttribute("aria-disabled")).toBe("true");
   });
 
   it("closes the menu and restores trigger focus when Escape dismisses a disabled-item tooltip", async () => {
@@ -336,7 +336,7 @@ describe("Tracker Actions — real Radix interactions", { timeout: 20_000 }, () 
     expect(mocks.reassign).not.toHaveBeenCalled(); expect(mocks.start).not.toHaveBeenCalled(); expect(mocks.yolo).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Actions" }));
     await open(user);
-    for (const name of ["Start Development", "Yolo", "Delete Idea"]) {
+    for (const name of ["Start Development", "Yolo", "Delete Feature"]) {
       expect(screen.getByRole("menuitem", { name }).getAttribute("aria-disabled")).toBe("false");
     }
     await user.click(screen.getByRole("menuitem", { name: label }));
@@ -373,7 +373,7 @@ describe("Tracker Actions — real Radix interactions", { timeout: 20_000 }, () 
     await user.click(screen.getByRole("menuitem", { name: "Start Development" }));
     await waitFor(() => expect(mocks.start).toHaveBeenCalledOnce());
     await open(user);
-    for (const name of ["Start Development", "Yolo", "Verify Elaborate", "Delete Idea", "Edit Idea"]) {
+    for (const name of ["Start Development", "Yolo", "Verify Elaborate", "Delete Feature", "Edit Feature"]) {
       const item = screen.getByRole("menuitem", { name });
       expect(item.getAttribute("aria-disabled")).toBe("true");
       await user.click(item);
@@ -409,7 +409,7 @@ describe("Tracker Actions — real Radix interactions", { timeout: 20_000 }, () 
       expect(screen.queryByRole("dialog")).toBeNull();
       await open(user);
       const assertLocked = async () => {
-        for (const name of ["Start Development", "Yolo", "Verify Elaborate", "Delete Idea", "Edit Idea", en.ideaTracker.lineage.deriveIdea, en.ideas.actions.move]) {
+        for (const name of ["Start Development", "Yolo", "Verify Elaborate", "Delete Feature", "Edit Feature", en.ideaTracker.lineage.deriveIdea, en.ideas.actions.move]) {
           const item = screen.getByRole("menuitem", { name });
           expect(item.getAttribute("aria-disabled")).toBe("true");
           await user.click(item);
@@ -438,7 +438,7 @@ describe("Tracker Actions — real Radix interactions", { timeout: 20_000 }, () 
         else wake.resolve({ success: result === "success" });
       });
       expect(action).toHaveBeenCalledOnce();
-      expect(screen.getByRole("menuitem", { name: "Delete Idea" }).getAttribute("aria-disabled")).toBe("false");
+      expect(screen.getByRole("menuitem", { name: "Delete Feature" }).getAttribute("aria-disabled")).toBe("false");
       if (result !== "success") {
         expect(mocks.error).toHaveBeenCalledWith(label === "Yolo" ? en.yolo.errorGeneric : en.startDevelopment.errorGeneric);
         expect(mocks.success).not.toHaveBeenCalled();

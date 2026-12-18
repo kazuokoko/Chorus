@@ -50,7 +50,7 @@ import {
 } from "@/lib/acceptance-criteria";
 
 export const PER_TASK_IDEA_UUID_ERROR =
-  "ideaUuid is not supported inside tasks[]; set the top-level ideaUuid to link every task in the batch to the Idea (Quick Task mode, no proposalUuid)";
+  "ideaUuid is not supported inside tasks[]; set the top-level ideaUuid to link every task in the batch to the Feature (Quick Task mode, no proposalUuid)";
 
 export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
   server = enforceToolClassification(server);
@@ -156,17 +156,17 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
   }));
 
   registerPermissionedTool(server, auth, "idea:read", "chorus_get_idea_team_context", {
-    description: "Read an Idea's Team state: managed/paused/unmanaged, its orchestrator (the Idea's current assignee) and whether a human requested YOLO. The private routing roster (Team roles, product delegate) is returned only to the Team owner and the owner's agents. The Team only decides who does which work; approvals follow the normal workflow. Never claim an unassigned Idea because a Team exists.",
-    inputSchema: z.object({ ideaUuid: z.string().uuid().describe("Idea UUID") }),
+    description: "Read a Feature's Team state: managed/paused/unmanaged, its orchestrator (the Feature's current assignee) and whether a human requested YOLO. The private routing roster (Team roles, product delegate) is returned only to the Team owner and the owner's agents. The Team only decides who does which work; approvals follow the normal workflow. Never claim an unassigned Feature because a Team exists.",
+    inputSchema: z.object({ ideaUuid: z.string().uuid().describe("Feature UUID") }),
     annotations: { readOnlyHint: true },
   }, async ({ ideaUuid }) => ({
     content: [{ type: "text", text: JSON.stringify(await getIdeaTeamContext(auth, ideaUuid), null, 2) }],
   }));
 
   registerPermissionedTool(server, auth, "idea:read", "chorus_recommend_team_agent", {
-    description: "Recommend a product, development or review agent for a Team-managed Idea from live eligibility, online status, load and affinity. Review prefers the previous reviewer and falls back to the orchestrator's sub-agent when no eligible reviewer is online. Owner-private; does not assign or wake anyone. Follow recommended / lead_decision / manual / paused. Optional taskUuid or proposalUuid must belong to the Idea; supply at most one. Review without a target reviews the whole Idea.",
+    description: "Recommend a product, development or review agent for a Team-managed Feature from live eligibility, online status, load and affinity. Review prefers the previous reviewer and falls back to the orchestrator's sub-agent when no eligible reviewer is online. Owner-private; does not assign or wake anyone. Follow recommended / lead_decision / manual / paused. Optional taskUuid or proposalUuid must belong to the Feature; supply at most one. Review without a target reviews the whole Feature.",
     inputSchema: z.object({
-      ideaUuid: z.string().uuid().describe("Idea UUID"),
+      ideaUuid: z.string().uuid().describe("Feature UUID"),
       role: z.enum(["product", "development", "review"]),
       taskUuid: z.string().uuid().optional().describe("Related Task UUID for development affinity or task review"),
       proposalUuid: z.string().uuid().optional().describe("Related Proposal UUID for proposal review"),
@@ -177,9 +177,9 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
   }));
 
   registerPermissionedTool(server, auth, "idea:write", "chorus_delegate_team_product", {
-    description: "The current assignee of an active Team-managed Idea delegates elaboration and proposal authoring to an eligible product agent of the owner's Team, and @mentions it. The assignee stays the Idea's sole owner. Grants no permissions; the delegate cannot resolve elaboration, approve proposals or verify tasks.",
+    description: "The current assignee of an active Team-managed Feature delegates elaboration and proposal authoring to an eligible product agent of the owner's Team, and @mentions it. The assignee stays the Feature's sole owner. Grants no permissions; the delegate cannot resolve elaboration, approve proposals or verify tasks.",
     inputSchema: z.object({
-      ideaUuid: z.string().uuid().describe("Idea UUID"),
+      ideaUuid: z.string().uuid().describe("Feature UUID"),
       agentUuid: z.string().uuid().describe("Eligible product agent UUID"),
     }),
   }, async ({ ideaUuid, agentUuid }) => ({
@@ -220,11 +220,11 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_get_ideas - Get Ideas list
+  // chorus_get_ideas - Get Features list
   server.registerTool(
     "chorus_get_ideas",
     collectionToolConfig({
-      description: "Get compact Idea summaries for a project. Use chorus_get_idea for full details.",
+      description: "Get compact Feature summaries for a project. Use chorus_get_idea for full details.",
       inputSchema: z.object({
         projectUuid: z.string().describe("Project UUID"),
         status: z.enum(["open", "elaborating", "elaborated"]).optional().describe("Filter by status"),
@@ -459,7 +459,7 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
         status: z.enum(["open", "assigned", "in_progress", "to_verify", "done", "closed"]).optional().describe("Filter by status"),
         priority: z.enum(["low", "medium", "high"]).optional().describe("Filter by priority"),
         proposalUuids: zArray(z.string()).optional().describe("Filter tasks by proposal UUIDs"),
-        ideaUuid: z.string().optional().describe("Filter to Quick Tasks directly linked to this Idea"),
+        ideaUuid: z.string().optional().describe("Filter to Quick Tasks directly linked to this Feature"),
         page: collectionPageSchema,
         pageSize: collectionPageSizeSchema,
       }),
@@ -544,7 +544,7 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
   server.registerTool(
     "chorus_add_comment",
     {
-      description: "Add a comment to an Idea/Proposal/Task/Document",
+      description: "Add a comment to a Feature/Proposal/Task/Document",
       inputSchema: z.object({
         targetType: z.enum(["idea", "proposal", "task", "document"]).describe("Target type"),
         targetUuid: z.string().describe("Target UUID"),
@@ -592,9 +592,9 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
   server.registerTool(
     "chorus_request_review",
     {
-      description: "Request a Team review from one reviewer agent. Posts the review request comment on the target and wakes ONLY that reviewer in an isolated review session (review:<type>:<uuid>; a re-review of the same target resumes it). Use this instead of a hand-written review comment: plain comments never start a review session. targetType idea = whole-Idea code review.",
+      description: "Request a Team review from one reviewer agent. Posts the review request comment on the target and wakes ONLY that reviewer in an isolated review session (review:<type>:<uuid>; a re-review of the same target resumes it). Use this instead of a hand-written review comment: plain comments never start a review session. targetType idea = whole-Feature code review.",
       inputSchema: z.object({
-        targetType: z.enum(["task", "proposal", "idea"]).describe("Review target: task, proposal, or idea (whole-Idea code review)"),
+        targetType: z.enum(["task", "proposal", "idea"]).describe("Review target: task, proposal, or idea (whole-Feature code review)"),
         targetUuid: z.string().describe("Target UUID"),
         reviewerUuid: z.string().describe("Reviewer agent UUID (must differ from the caller)"),
         round: z.number().int().min(1).max(3).describe("Current review round (1-3)"),
@@ -622,7 +622,7 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
     "chorus_checkin",
     collectionToolConfig({
       description:
-        "Agent check-in. Returns agent identity, activeProjects (project name + active-idea count, NOT an idea list), projectTeams (owner-private Team context for active/request-scoped projects), and up to 5 unread notifications (auto-marked read). Use chorus_get_project_team for another project and chorus_get_my_assignments for the full idea/task list.",
+        "Agent check-in. Returns agent identity, activeProjects (project name + active-feature count, NOT a feature list), projectTeams (owner-private Team context for active/request-scoped projects), and up to 5 unread notifications (auto-marked read). Use chorus_get_project_team for another project and chorus_get_my_assignments for the full feature/task list.",
       inputSchema: z.object({}),
     }),
     async () => {
@@ -633,7 +633,7 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_get_my_assignments - Get own claimed Ideas + Tasks
+  // chorus_get_my_assignments - Get own claimed Features + Tasks
   server.registerTool(
     "chorus_get_my_assignments",
     collectionToolConfig({
@@ -663,11 +663,11 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_get_available_ideas - Get claimable Ideas
+  // chorus_get_available_ideas - Get claimable Features
   server.registerTool(
     "chorus_get_available_ideas",
     collectionToolConfig({
-      description: "Get up to 50 compact Idea summaries available to claim in a project (status=open). This is a bounded discovery result, so total equals the returned candidate count.",
+      description: "Get up to 50 compact Feature summaries available to claim in a project (status=open). This is a bounded discovery result, so total equals the returned candidate count.",
       inputSchema: z.object({
         projectUuid: z.string().describe("Project UUID"),
       }),
@@ -746,13 +746,13 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_get_idea - Get single Idea details
+  // chorus_get_idea - Get single Feature details
   server.registerTool(
     "chorus_get_idea",
     {
-      description: "Get detailed information for a single Idea. Includes `derivedStatus` / `badgeHint` (server-computed lifecycle status: union of approved-proposal and directly linked Quick Tasks; themes roll up from children) and `reports[]` — full content of the idea's completion reports, newest first.",
+      description: "Get detailed information for a single Feature. Includes `derivedStatus` / `badgeHint` (server-computed lifecycle status: union of approved-proposal and directly linked Quick Tasks; themes roll up from children) and `reports[]` — full content of the feature's completion reports, newest first.",
       inputSchema: z.object({
-        ideaUuid: z.string().describe("Idea UUID"),
+        ideaUuid: z.string().describe("Feature UUID"),
       }),
     },
     async ({ ideaUuid }) => {
@@ -761,9 +761,9 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
       // `derivedStatus` instead of re-deriving completion client-side.
       const idea = await ideaService.getIdeaWithDerivedStatus(auth.companyUuid, ideaUuid);
       if (!idea) {
-        return { content: [{ type: "text", text: "Idea not found" }], isError: true };
+        return { content: [{ type: "text", text: "Feature not found" }], isError: true };
       }
-      // Inline reference read path (q6=a): surface the idea's linked reference
+      // Inline reference read path (q6=a): surface the feature's linked reference
       // artifacts so an authoring/review agent sees the evidence on the same
       // call. Additive + backward-compatible; mirrors get_task / get_proposal.
       const references = await referenceArtifactService.listReferences({
@@ -978,9 +978,9 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
   server.registerTool(
     "chorus_answer_elaboration",
     {
-      description: "Answer elaboration questions for an Idea. Submits answers for an elaboration round. When roundUuid is omitted, the Idea's single active (pending_answers) round is located automatically. When all required questions are answered, the round moves to validation. Also use this to record decisions made outside the formal elaboration flow — if the user clarified requirements in conversation, capture those decisions here as answers so they are persisted to the Idea as an audit trail.",
+      description: "Answer elaboration questions for a Feature. Submits answers for an elaboration round. When roundUuid is omitted, the Feature's single active (pending_answers) round is located automatically. When all required questions are answered, the round moves to validation. Also use this to record decisions made outside the formal elaboration flow — if the user clarified requirements in conversation, capture those decisions here as answers so they are persisted to the Feature as an audit trail.",
       inputSchema: z.object({
-        ideaUuid: z.string().describe("Idea UUID"),
+        ideaUuid: z.string().describe("Feature UUID"),
         roundUuid: z.string().optional().describe("Elaboration round UUID (optional; when omitted, the active round is located automatically)"),
         answers: zArray(z.object({
           questionId: z.string().describe("Question ID to answer"),
@@ -1012,13 +1012,13 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_get_elaboration - Get elaboration status and rounds for an Idea
+  // chorus_get_elaboration - Get elaboration status and rounds for a Feature
   server.registerTool(
     "chorus_get_elaboration",
     {
-      description: "Get the full elaboration state for an Idea, including all rounds, questions, answers, and a summary of progress.",
+      description: "Get the full elaboration state for a Feature, including all rounds, questions, answers, and a summary of progress.",
       inputSchema: z.object({
-        ideaUuid: z.string().describe("Idea UUID"),
+        ideaUuid: z.string().describe("Feature UUID"),
       }),
     },
     async ({ ideaUuid }) => {
@@ -1100,7 +1100,7 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
   server.registerTool(
     "chorus_get_group_dashboard",
     collectionToolConfig({
-      description: "Get aggregated dashboard stats for a project group (project count, tasks, completion rate, ideas, proposals, activity stream).",
+      description: "Get aggregated dashboard stats for a project group (project count, tasks, completion rate, features, proposals, activity stream).",
       inputSchema: z.object({
         groupUuid: z.string().describe("Project Group UUID"),
       }),
@@ -1159,7 +1159,7 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
   server.registerTool(
     "chorus_search",
     collectionToolConfig({
-      description: "Search compact summaries across tasks, ideas, proposals, documents, projects, and project groups. A canonical UUID query performs tenant-scoped exact lookup first; text search is the fallback. Prefer this tool for discovery, use paginated list tools only for browsing, and call the entity's single-resource get tool for full details.",
+      description: "Search compact summaries across tasks, features, proposals, documents, projects, and project groups. A canonical UUID query performs tenant-scoped exact lookup first; text search is the fallback. Prefer this tool for discovery, use paginated list tools only for browsing, and call the entity's single-resource get tool for full details.",
       inputSchema: z.object({
         query: z.string().describe("Canonical entity UUID for exact lookup, or text matching title, description, and content"),
         scope: z.enum(["global", "group", "project"]).optional().default("global").describe("Search scope"),
@@ -1221,7 +1221,7 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
         "Batch-create tasks in a project — either Quick Task mode (omit proposalUuid) or linked to an approved proposal (pass proposalUuid). Every task must include at least one acceptance criterion, or the whole batch is rejected.",
       inputSchema: z.object({
         projectUuid: z.string().describe("Project UUID"),
-        ideaUuid: z.string().optional().describe("Quick Task mode only: link every task in the batch to this Idea (same project, not a theme). Rejected with proposalUuid."),
+        ideaUuid: z.string().optional().describe("Quick Task mode only: link every task in the batch to this Feature (same project, not a theme). Rejected with proposalUuid."),
         proposalUuid: z.string().optional().describe("Associated Proposal UUID. Omit for Quick Task mode (bug fixes, small features, post-delivery patches; flow: create → claim → execute → verify → done); pass it to link to an approved proposal in the traditional AI-DLC flow. Intra-batch dependencies use draftUuid + dependsOnDraftUuids; dependencies on existing tasks use dependsOnTaskUuids."),
         tasks: zArray(z.object({
           title: z.string().describe("Task title"),
@@ -1238,7 +1238,7 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
           references: zArray(referenceInlineItemSchema).optional().describe("Optional reference artifacts to attach to this task (fail-soft per item)"),
           // A per-task ideaUuid would otherwise be stripped silently by zod, leaving
           // the task unlinked. Reject it and point to the top-level field instead.
-          ideaUuid: z.never({ error: PER_TASK_IDEA_UUID_ERROR }).optional().describe("Not supported per task — set the top-level ideaUuid to link the whole batch to an Idea"),
+          ideaUuid: z.never({ error: PER_TASK_IDEA_UUID_ERROR }).optional().describe("Not supported per task — set the top-level ideaUuid to link the whole batch to a Feature"),
         })).describe("Task list"),
       }),
     },
@@ -1247,7 +1247,7 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
         return { content: [{ type: "text", text: "Project not found" }], isError: true };
       }
 
-      // Direct Idea link is Quick Task mode only (proposal tasks reach their Idea
+      // Direct Feature link is Quick Task mode only (proposal tasks reach their Feature
       // via the proposal). Validate once up front so the batch is all-or-nothing.
       if (ideaUuid) {
         try {
@@ -1409,7 +1409,7 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
         })).optional().describe("Replace the task's acceptance criteria with this non-empty set. Omit to leave AC unchanged; cannot be used to clear AC (empty/all-blank is rejected). Replacing discards any prior dev/admin verification marks on the old criteria."),
         addDependsOn: zArray(z.string()).optional().describe("Task UUIDs to add as dependencies (incremental)"),
         removeDependsOn: zArray(z.string()).optional().describe("Task UUIDs to remove from dependencies (incremental)"),
-        ideaUuid: z.string().nullable().optional().describe("Quick Tasks only: link to an Idea (same project, not a theme); null clears the link"),
+        ideaUuid: z.string().nullable().optional().describe("Quick Tasks only: link to a Feature (same project, not a theme); null clears the link"),
       }),
     },
     async ({ taskUuid, status, sessionUuid, title, description, priority, storyPoints, acceptanceCriteriaItems, addDependsOn, removeDependsOn, ideaUuid }) => {
@@ -1499,7 +1499,7 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
           });
           updatedStatus = updated.status;
         } catch (error) {
-          // Idea-link validation (task.service assertValidTaskIdeaLink) → isError.
+          // Feature-link validation (task.service assertValidTaskIdeaLink) → isError.
           if (error instanceof ApiError) {
             return { content: [{ type: "text", text: error.message }], isError: true };
           }
@@ -1593,15 +1593,15 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
     "chorus_create_report",
     {
       description:
-        "Persist an idea-completion summary as a Document (type=\"report\") under the given Proposal, once every Task in the Proposal is complete. Keep it short — a summary, not a write-up.",
+        "Persist a feature-completion summary as a Document (type=\"report\") under the given Proposal, once every Task in the Proposal is complete. Keep it short — a summary, not a write-up.",
       inputSchema: z.object({
         proposalUuid: z.string().uuid().describe("Proposal UUID whose tasks have all reached a terminal state"),
-        title: z.string().min(1).max(200).describe("Report title (e.g. 'Idea X — completion report')"),
+        title: z.string().min(1).max(200).describe("Report title (e.g. 'Feature X — completion report')"),
         content: z.string().min(1).describe(
           "Markdown body. MUST use these three top-level headers verbatim, in this order:\n" +
           "## Summary — 1-3 sentences on what shipped (plain prose, no bullets).\n" +
           "## Decisions — terse bullets: the key calls made during elaboration / proposal review and why this option not the alternative; skip trivial ones.\n" +
-          "## Follow-ups — what's still open (link a new Idea / blog / doc-update if tracked elsewhere); write \"None\" if there are none.\n" +
+          "## Follow-ups — what's still open (link a new Feature / blog / doc-update if tracked elsewhere); write \"None\" if there are none.\n" +
           "Section bodies are free-form Markdown (links and inline code fine); the three headers are the contract."
         ),
         force: z

@@ -1900,7 +1900,7 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
         depth: "minimal",
         questions: [questions[0]] as never,
       }),
-    ).rejects.toThrow(/Idea not found/i);
+    ).rejects.toThrow(/Feature not found/i);
 
     await expect(
       elaborationService.answerElaboration({
@@ -1927,7 +1927,7 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
         actorType: "user",
         answers: [],
       }),
-    ).rejects.toThrow(/Idea not found/i);
+    ).rejects.toThrow(/Feature not found/i);
 
     await expect(
       elaborationService.skipElaboration({
@@ -1937,7 +1937,7 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
         actorType: "user",
         reason: "x",
       }),
-    ).rejects.toThrow(/Idea not found/i);
+    ).rejects.toThrow(/Feature not found/i);
 
     await expect(
       elaborationService.getElaboration({
@@ -1955,7 +1955,7 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
       elaborationService.getElaboration({
         companyUuid: fx.companyUuid,
       }),
-    ).rejects.toThrow(/Idea not found/i);
+    ).rejects.toThrow(/Feature not found/i);
 
     const delegated = await elaborationService.getElaboration({
       companyUuid: fx.companyUuid,
