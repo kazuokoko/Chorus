@@ -324,10 +324,14 @@ model Project {
   documentVersions     DocumentVersion[]
   documentWorkflowRuns DocumentWorkflowRun[]
 
-  // Document-first workflow defaults (tech design §D2): `defaultWorkflowType` is a
-  // preselect only — never a capability allowlist. `documentFirstEnabled` is the gate.
-  defaultWorkflowType  String  @default("idea_first") // idea_first | document_first
-  documentFirstEnabled Boolean @default(false)
+  // DEPRECATED (kept for backwards compatibility — do not drop in this phase;
+  // no new migration). Document-first is always available according to the
+  // caller's existing permissions; workflow preselect is remembered per user
+  // in the UI. These legacy columns are accepted-and-ignored on API/MCP input
+  // and are no longer read as an effective gate or default.
+  // / Deprecated: giữ cột để tương thích ngược, không còn đọc làm gate/config.
+  defaultWorkflowType  String  @default("idea_first") // deprecated: idea_first | document_first
+  documentFirstEnabled Boolean @default(false) // deprecated: always-on by permission
 
   @@index([companyUuid])
   @@index([groupUuid])

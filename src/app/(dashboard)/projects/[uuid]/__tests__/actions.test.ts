@@ -59,6 +59,7 @@ describe("updateProjectAction", () => {
         name: "Updated", description: null, agentCwds: { upserts: [], clears: [] },
         auth: untrustedAuth, companyUuid: "other-company", userUuid: "other-admin",
         projectUuid: "other-project", visibility: "public",
+        documentFirstEnabled: false, defaultWorkflowType: "document_first",
       };
       expect((await updateProjectAction("project-1", payload)).success).toBe(true);
       expect(mocks.update).toHaveBeenCalledWith({

@@ -20,11 +20,6 @@ import { ApiError } from "@/lib/api-handler";
 import { requireGroupOperation } from "@/services/project-group-access.service";
 import { lockGroups } from "@/services/project-group-mutation.service";
 import { lockProjectAccess } from "@/services/project-access-preview.service";
-import {
-  WORKFLOW_TYPES,
-  resolveWorkflowSettingsUpdate,
-  type WorkflowType,
-} from "@/lib/workflow-settings";
 
 export interface ProjectListParams {
   companyUuid: string;
@@ -128,14 +123,21 @@ export async function logProjectCreated(
   return publish;
 }
 
-export { WORKFLOW_TYPES, resolveWorkflowSettingsUpdate };
-export type { WorkflowType };
-
 export interface ProjectUpdateParams {
   name?: string;
   description?: string | null;
+  /**
+   * @deprecated Document-first is always available by permission. Accepted for
+   * backward compatibility and ignored (never persisted as effective config).
+   * / Deprecated: document-first luôn khả dụng theo quyền; chỉ nhận và bỏ qua.
+   */
   documentFirstEnabled?: boolean;
-  defaultWorkflowType?: WorkflowType | string;
+  /**
+   * @deprecated Workflow preselect is remembered per user in the UI; accepted
+   * for backward compatibility and ignored.
+   * / Deprecated: preselect workflow do UI nhớ theo user; chỉ nhận và bỏ qua.
+   */
+  defaultWorkflowType?: string;
 }
 
 // List projects query
@@ -182,8 +184,6 @@ export async function getProject(companyUuid: string, uuid: string) {
       name: true,
       description: true,
       groupUuid: true,
-      documentFirstEnabled: true,
-      defaultWorkflowType: true,
       createdAt: true,
       updatedAt: true,
       _count: {
@@ -252,8 +252,6 @@ export async function createProject({
         description: true,
         groupUuid: true,
         visibility: true,
-        documentFirstEnabled: true,
-        defaultWorkflowType: true,
         createdAt: true,
         updatedAt: true,
       },
@@ -282,7 +280,28 @@ export async function createProject({
   return project;
 }
 
-// Update project (scoped by companyUuid for multi-tenancy defense-in-depth)
+/**
+ * Update a project's editable settings (name/description), scoped by
+ * companyUuid for multi-tenancy defense-in-depth.
+ *
+ * Legacy workflow fields (`documentFirstEnabled`, `defaultWorkflowType`) are
+ * accepted-but-ignored: they are never persisted nor used as effective config.
+ * project-level workflow defaults are deprecated because document_first is now
+ * always available according to permissions.
+ *
+ * @param companyUuid - Owning company UUID.
+ * @param uuid - Project UUID.
+ * @param data - Settings update; deprecated workflow fields are ignored.
+ * @param auth - Optional caller context for management access checks.
+ * @returns Updated project row (or existing row when only ignored fields were
+ * sent), or null when the project does not exist in the company.
+ * @throws ProjectNotFoundError / ProjectAccessDeniedError from lockProjectManagement.
+ *
+ * ---
+ * Cập nhật cài đặt project (name/description), scope theo company.
+ * Hai field workflow cũ (`documentFirstEnabled`, `defaultWorkflowType`) được
+ * nhận nhưng bỏ qua hoàn toàn (không persist, không đọc làm config hiệu lực).
+ */
 export async function updateProject(companyUuid: string, uuid: string, data: ProjectUpdateParams, auth?: AuthContext) {
   const project = await prisma.project.findFirst({
     where: { uuid, companyUuid },
@@ -290,38 +309,31 @@ export async function updateProject(companyUuid: string, uuid: string, data: Pro
   });
   if (!project) return null;
 
-  const { documentFirstEnabled, defaultWorkflowType, ...rest } = data;
-  const hasWorkflowSettings =
-    documentFirstEnabled !== undefined || defaultWorkflowType !== undefined;
+  // Explicit allowlist: never spread `data` directly so deprecated workflow
+  // fields cannot leak into Prisma writes.
+  const updateData: { name?: string; description?: string | null } = {};
+  if (data.name !== undefined) updateData.name = data.name;
+  if (data.description !== undefined) updateData.description = data.description;
+  const selection = {
+    uuid: true,
+    name: true,
+    description: true,
+    createdAt: true,
+    updatedAt: true,
+  } as const;
 
   return prisma.$transaction(async (tx) => {
     await lockProjectManagement(tx, companyUuid, uuid, auth);
-    let workflowSettings: { documentFirstEnabled?: boolean; defaultWorkflowType?: string } = {};
-    if (hasWorkflowSettings) {
-      const current = await tx.project.findFirst({
+    if (Object.keys(updateData).length === 0) {
+      return tx.project.findFirst({
         where: { uuid: project.uuid, companyUuid },
-        select: { documentFirstEnabled: true, defaultWorkflowType: true },
+        select: selection,
       });
-      workflowSettings = resolveWorkflowSettingsUpdate(
-        {
-          documentFirstEnabled: current?.documentFirstEnabled ?? false,
-          defaultWorkflowType: current?.defaultWorkflowType ?? "idea_first",
-        },
-        { documentFirstEnabled, defaultWorkflowType },
-      );
     }
     return tx.project.update({
       where: { uuid: project.uuid },
-      data: { ...rest, ...workflowSettings },
-      select: {
-        uuid: true,
-        name: true,
-        description: true,
-        documentFirstEnabled: true,
-        defaultWorkflowType: true,
-        createdAt: true,
-        updatedAt: true,
-      },
+      data: updateData,
+      select: selection,
     });
   });
 }

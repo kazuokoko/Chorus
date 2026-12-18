@@ -472,13 +472,29 @@ export async function resolveDocumentWorkflowAssigneeView(
 }
 
 /**
- * Validate the full start policy inside the caller's transaction:
- * - project exists and documentFirstEnabled is true;
- * - assignee is an agent/agent_instance with the required capability set and
- *   project access;
+ * Validate the full start policy inside the caller's transaction.
+ *
+ * The legacy project-level `documentFirstEnabled` capability gate is removed:
+ * document-first runs are available to any project for actors holding the
+ * existing document/project permissions (permission-based availability).
+ * - project exists in the caller's company;
+ * - assignee is an agent/agent_instance with the required 7 orchestrator
+ *   capabilities and project editor access;
  * - document_and_code resolves a HARD execution target (explicit registered
  *   instance or project-fixed cwd) that is ready with host+cwd non-null — an
  *   `unconfigured` online-first connection is never accepted.
+ *
+ * ---
+ * Kiểm tra toàn bộ policy bắt đầu run trong transaction của caller.
+ *
+ * Gate capability cấp project `documentFirstEnabled` đã được gỡ bỏ: run
+ * document-first khả dụng với mọi project nếu actor có quyền document/project
+ * hiện có (khả dụng theo quyền).
+ * - Project tồn tại trong cùng company;
+ * - Assignee là agent/agent_instance có đủ 7 quyền orchestrator bắt buộc và
+ *   quyền project editor;
+ * - `document_and_code` phải resolve được execution target cứng (instance đã
+ *   đăng ký hoặc cwd cố định của project) ở trạng thái ready với host+cwd.
  */
 async function validateStartPolicy(
   tx: DocumentWorkflowDb,
@@ -492,19 +508,14 @@ async function validateStartPolicy(
 }> {
   const projectUuid = params.projectUuid ?? document.projectUuid;
 
+  // Deprecated `Project.documentFirstEnabled` is intentionally not selected:
+  // it is no longer a start gate (kept in DB only for schema compatibility).
   const project = await tx.project.findFirst({
     where: { uuid: projectUuid, companyUuid: params.companyUuid },
-    select: { uuid: true, documentFirstEnabled: true },
+    select: { uuid: true },
   });
   if (!project) {
     throw new ApiError("NOT_FOUND", "Project not found", 404);
-  }
-  if (!project.documentFirstEnabled) {
-    throw new ApiError(
-      "VALIDATION_ERROR",
-      "Document-first workflow is disabled for this project",
-      400,
-    );
   }
 
   const assignee = await resolveWorkflowAssignee(
@@ -589,8 +600,13 @@ async function validateStartPolicy(
  * snapshot and references it as the run's immutable input (tech design §D4).
  *
  * When called with `projectUuid` / `auth` / `validateStartPolicy` the full
- * start policy (enablement, orchestrator capabilities, project access, cwd
- * resolution) is validated inside the same transaction.
+ * start policy (orchestrator capabilities, project access, cwd resolution) is
+ * validated before the transaction; project-level enablement is always on.
+ *
+ * ---
+ * Bắt đầu run document-first cho một document. Không còn kiểm tra
+ * `Project.documentFirstEnabled`; quyền và policy orchestrator vẫn được
+ * enforce đầy đủ.
  */
 export async function startDocumentWorkflowRun(
   params: StartDocumentWorkflowRunParams,

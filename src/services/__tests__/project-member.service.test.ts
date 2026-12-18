@@ -529,3 +529,36 @@ describe("Inherited Admin under the transaction lock", () => {
     expect(state.groupMembers[0].role).toBe("admin");
   });
 });
+
+describe("PATCH /api/projects/[uuid] backward compatibility", () => {
+  it("accepts and ignores deprecated workflow fields without 400/validation error", async () => {
+    const now = new Date("2026-01-01T00:00:00.000Z");
+    mockProjectService.updateProject.mockResolvedValueOnce({
+      uuid: P,
+      name: "Updated project",
+      description: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const response = await PATCH(new NextRequest(`http://localhost/api/projects/${P}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Updated project",
+        documentFirstEnabled: "not-a-boolean",
+        defaultWorkflowType: "anything",
+      }),
+    }), { params: Promise.resolve({ uuid: P }) });
+
+    expect(response.status).toBe(200);
+    const json = await response.json();
+    expect(json.data).not.toHaveProperty("documentFirstEnabled");
+    expect(json.data).not.toHaveProperty("defaultWorkflowType");
+    expect(mockProjectService.updateProject).toHaveBeenCalledWith(
+      C,
+      P,
+      { name: "Updated project" },
+      expect.objectContaining({ type: "user", companyUuid: C, actorUuid: "u-a1" }),
+    );
+  });
+});
