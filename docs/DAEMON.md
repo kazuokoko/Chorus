@@ -629,10 +629,30 @@ oldest events (no data-mutating migration). Older daemons that send only
 | `claude-code` | Yes | Stream-json `tool_use` (input + `running`) and `tool_result` (output + `completed`/`error`), paired by `tool_use_id` → `callId`. |
 | `codex` | Yes | App Server `item/started` + `item/completed` items `commandExecution`, `fileChange`, and `mcpToolCall`, normalized to `command_execution`, `file_change`, and `mcp_tool_call`. The legacy `codex exec --json` `command_execution` / `file_change` frames are accepted by the same extractor. |
 | `trae` | Yes (Codex-family path) | Uses the same Codex App Server event bridge; availability depends on the TRAE CLI emitting equivalent item notifications. |
-| `acp` (`opencode`, `devin`, `agy`, `myagent`) | No (follow-up) | `acp-spawner.mjs` currently flattens `tool_call` / `tool_call_update` into `[tool] …` transcript text; a follow-up task will emit `toolEvents` through the same server storage/redaction/cap/trim. |
+| `acp` (`opencode`, `devin`, `agy`, `myagent`) | Yes | `session/update` `tool_call` + `tool_call_update` frames forwarded by `acp-spawner.mjs` and paired on `toolCallId` → `callId` into the same `DaemonToolEvent` schema; input from `rawInput`, output from `rawOutput` (or serialized `content`), statuses `pending`/`in_progress` → `running`, `completed`, `failed` → `error`; uses the same server redact/cap and 500-event session trim. See limitations below. |
 | `dsh` | No | Committed session-event frames are text-only; no tool-event normalization yet. |
 | `pi` | No | Only `message_end` assistant text is uploaded; `tool_execution_end` / tool-result events are not captured. |
 | `kiro` | No | Transcript ingestion keeps assistant text blocks only. |
+
+**ACP tool-call limitations.** The ACP protocol makes several tool-call fields optional and
+this daemon advertises `terminal: false` in `clientCapabilities`:
+
+- **Input** is persisted only when the agent sends `rawInput`. ACP marks `rawInput` optional
+  and also uses `null`/omitted on `tool_call_update` to mean "unchanged", so a call or
+  update without it leaves the stored input `null` rather than inventing arguments from
+  the title or locations.
+- **Output** prefers `rawOutput`; otherwise the tool-call `content` array is flattened
+  (text content blocks become text, `diff`/`terminal`/`session` items are stored as compact
+  JSON). ACP `terminal` content carries only a `terminalId` — because the daemon does not
+  expose terminal client capabilities there is no live stdout stream, so terminal output is
+  captured only if the agent also includes it in `rawOutput` or a text content block.
+- **Name** uses the ACP programmatic `name` when present, falling back to `title` then
+  `kind` on the initial `tool_call` only; updates change the name only when they carry
+  `name`, so a title tweak cannot overwrite it. `locations`, `kind`, and plan/thought/
+  usage updates are not stored as tool events.
+- **Status** maps `pending`/`in_progress` → `running`, `completed` → `completed`, and
+  `failed` → `error`. An update without `status` leaves the stored status unchanged.
+- Frames missing `toolCallId` are ignored (no row can be upserted without a stable key).
 
 ---
 

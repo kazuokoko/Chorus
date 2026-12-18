@@ -4,10 +4,12 @@
 //
 // One JSON-RPC 2.0 (NDJSON) child per wake, mirroring CodexSpawner's shape:
 //   initialize → session/load (resume) | session/new → session/prompt → exit.
-// ACP `session/update` notifications are translated into the Claude Code
-// stream-json envelope shape ({type:"user"|"assistant", message:{content:[…]}})
-// that the daemon transcript hook (upload-hooks.mjs) already understands, so
-// transcript upload works unchanged.
+// ACP `session/update` notifications are translated into envelopes the daemon
+// transcript hook (upload-hooks.mjs) understands: text chunks become Claude Code
+// stream-json envelopes ({type:"user"|"assistant", message:{content:[…]}}), while
+// `tool_call` / `tool_call_update` become `acp.tool_call` / `acp.tool_call_update`
+// frames extracted into the SAME per-turn tool-event schema (callId/name/input/
+// output/status) as Claude Code and Codex — never flattened into assistant text.
 //
 // Verified live against opencode 2.3.2 (`opencode acp`): initialize returns
 // agentCapabilities.loadSession=true and sessionCapabilities.resume; session/load
@@ -318,7 +320,6 @@ class UpdateTranslator {
     this.onMessage = onMessage;
     this.sessionId = sessionId;
     this.buffers = new Map(); // messageId -> {role, parts:[]}
-    this.toolSeen = new Set();
   }
 
   envelope(role, parts) {
@@ -373,20 +374,15 @@ class UpdateTranslator {
       const t = content?.type === "text" ? content.text : content?.thinking;
       if (t) this.#emit("assistant", update.messageId, { type: "thinking", thinking: t });
     } else if (kind === "tool_call" || kind === "tool_call_update") {
-      const id = update.toolCallId ?? update.tool_call_id;
-      const title = update.title ?? update.kind ?? "tool";
-      const status = update.status;
-      const key = `tool:${id ?? title}`;
-      const terminal = status === "completed" || status === "failed";
-      if (!this.toolSeen.has(key) || terminal) {
-        this.toolSeen.add(key);
-        const text = terminal ? `[tool] ${title}: ${status}` : `[tool] ${title}`;
-        this.onMessage?.({
-          type: "assistant",
-          session_id: this.sessionId,
-          message: { role: "assistant", content: [{ type: "text", text }] },
-        });
-      }
+      // Forward the raw ACP update (paired by `toolCallId`) to the shared tool-event
+      // extractor; do NOT flatten it into assistant text. `extractToolEvents` in
+      // upload-hooks.mjs maps input/output/status into the same schema as Claude
+      // Code and Codex, then the server applies redact/cap/trim.
+      this.onMessage?.({
+        type: kind === "tool_call" ? "acp.tool_call" : "acp.tool_call_update",
+        session_id: this.sessionId,
+        update,
+      });
     }
     // plan / usage_update / available_commands_update / current_mode_update:
     // no transcript text — ignored.
