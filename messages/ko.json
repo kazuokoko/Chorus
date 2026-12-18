@@ -482,19 +482,6 @@
         "offline": "호스트 오프라인",
         "invalid": "디렉터리 사용 불가"
       }
-    },
-    "workflow": {
-      "title": "Document-first workflow",
-      "description": "Control whether projects can start document-first workflow runs, and which workflow type is preselected for new sessions.",
-      "enableLabel": "Enable document-first workflow",
-      "enableDescription": "Allowlist for the Implement document action and document-first run APIs. Disabling hides new entrypoints but does not corrupt in-flight runs.",
-      "defaultLabel": "Default workflow type",
-      "defaultDescription": "Preselect only. It never enables document-first by itself, and changing it does not change existing runs or proposals.",
-      "defaultIdeaFirst": "Idea-first",
-      "defaultDocumentFirst": "Document-first",
-      "disabledResetNote": "Document-first is disabled, so the default is atomically reset to Idea-first. Enable the capability first to choose Document-first as the default.",
-      "invariantError": "Document-first must be enabled before it can be the default workflow type.",
-      "saveFailed": "Failed to save workflow settings"
     }
   },
   "fixedCwdAnchor": {
@@ -1242,7 +1229,12 @@
     "documentsSubtext": "PRD, 명세서, 메모",
     "proposalsSubtext": "검토 대기 {pending}개",
     "deleteProject": "프로젝트 삭제",
-    "deleteProjectConfirm": "\"{name}\"을(를) 삭제하시겠습니까? 이 작업은 되돌릴 수 없으며 연결된 모든 아이디어, 제안, 작업, 문서, 활동이 영구적으로 삭제됩니다."
+    "deleteProjectConfirm": "\"{name}\"을(를) 삭제하시겠습니까? 이 작업은 되돌릴 수 없으며 연결된 모든 아이디어, 제안, 작업, 문서, 활동이 영구적으로 삭제됩니다.",
+    "workflowRuns": {
+      "title": "문서 워크플로 실행",
+      "untitledDocument": "제목 없는 문서",
+      "openRun": "워크플로 실행 열기"
+    }
   },
   "personas": {
     "devPm": "개발 중심 PM",

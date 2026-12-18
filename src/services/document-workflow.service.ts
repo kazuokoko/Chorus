@@ -25,6 +25,7 @@ import {
 } from "@/services/project-access.service";
 import { resolveProjectAgentCwdTarget } from "@/services/project-agent-cwd.service";
 import { listConnectionsForAgent } from "@/services/daemon-connection.service";
+import { ACTIVE_RUN_STATUSES, isTerminalRunStatus } from "@/lib/workflow-run-status";
 
 // A client shaped like the extended `prisma` (and like the transaction client
 // Prisma passes to a `$transaction` callback) — see research-eligibility.service.
@@ -33,24 +34,15 @@ export type DocumentWorkflowDb = Omit<
   "$connect" | "$disconnect" | "$on" | "$transaction" | "$extends"
 >;
 
-// Non-terminal statuses — exactly the set the partial unique index considers
-// "active" (a second non-terminal run for the same document is rejected).
-export const ACTIVE_RUN_STATUSES = [
-  "surveying",
-  "clarifying",
-  "survey_review",
-  "planning",
-  "proposal_review",
-  "implementing",
-  "verifying",
-] as const;
-
-// Terminal statuses — a done/cancelled run does NOT block a new run.
-export const TERMINAL_RUN_STATUSES = ["done", "cancelled"] as const;
-
-export type DocumentWorkflowRunStatus =
-  | (typeof ACTIVE_RUN_STATUSES)[number]
-  | (typeof TERMINAL_RUN_STATUSES)[number];
+// Status constants are re-exported from the client-safe workflow-run-status
+// module so UI badges share the exact service classification.
+export {
+  ACTIVE_RUN_STATUSES,
+  TERMINAL_RUN_STATUSES,
+  isActiveRunStatus,
+  isTerminalRunStatus,
+  type DocumentWorkflowRunStatus,
+} from "@/lib/workflow-run-status";
 
 export const DOCUMENT_WORKFLOW_TYPE = "document_first";
 export const SURVEY_SCOPES = ["document_only", "document_and_code"] as const;
@@ -71,16 +63,6 @@ export const REQUIRED_ORCHESTRATOR_PERMISSIONS = [
   "task:write",
   "project:read",
 ] as const;
-
-/** True when `status` is a non-terminal (active) run status. */
-export function isActiveRunStatus(status: string): boolean {
-  return (ACTIVE_RUN_STATUSES as readonly string[]).includes(status);
-}
-
-/** True when `status` is a terminal run status. */
-export function isTerminalRunStatus(status: string): boolean {
-  return (TERMINAL_RUN_STATUSES as readonly string[]).includes(status);
-}
 
 /** SHA-256 hex of the exact stored UTF-8 content (null → empty string). */
 export function computeContentHash(content: string | null | undefined): string {
@@ -1025,6 +1007,66 @@ export async function listDocumentWorkflowRuns(params: {
       ...(params.status ? { status: params.status } : {}),
     },
     orderBy: { createdAt: "desc" },
+  });
+}
+
+export interface ActiveDocumentWorkflowRunSummary {
+  uuid: string;
+  projectUuid: string;
+  documentUuid: string;
+  documentTitle: string | null;
+  documentType: string | null;
+  status: string;
+  surveyScope: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/**
+ * List active (non-terminal) document workflow runs for a project, newest
+ * updated first, enriched with the current document title/type for overview
+ * cards. Returns an empty list when the project has no active runs.
+ */
+export async function listActiveRunsByProject(params: {
+  companyUuid: string;
+  projectUuid: string;
+}): Promise<ActiveDocumentWorkflowRunSummary[]> {
+  const runs = await prisma.documentWorkflowRun.findMany({
+    where: {
+      companyUuid: params.companyUuid,
+      projectUuid: params.projectUuid,
+      status: { in: [...ACTIVE_RUN_STATUSES] },
+    },
+    orderBy: { updatedAt: "desc" },
+    select: {
+      uuid: true,
+      projectUuid: true,
+      documentUuid: true,
+      status: true,
+      surveyScope: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
+  if (runs.length === 0) return [];
+
+  const documentUuids = [...new Set(runs.map((run) => run.documentUuid))];
+  const documents = await prisma.document.findMany({
+    where: {
+      companyUuid: params.companyUuid,
+      projectUuid: params.projectUuid,
+      uuid: { in: documentUuids },
+    },
+    select: { uuid: true, title: true, type: true },
+  });
+  const byUuid = new Map(documents.map((doc) => [doc.uuid, doc]));
+  return runs.map((run) => {
+    const doc = byUuid.get(run.documentUuid);
+    return {
+      ...run,
+      documentTitle: doc?.title ?? null,
+      documentType: doc?.type ?? null,
+    };
   });
 }
 

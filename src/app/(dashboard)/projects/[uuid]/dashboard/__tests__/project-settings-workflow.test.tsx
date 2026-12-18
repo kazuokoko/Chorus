@@ -33,7 +33,7 @@ vi.mock("../project-access-tab", () => ({
 
 import { ProjectSettingsModal } from "../project-settings-modal";
 
-describe("ProjectSettingsModal workflow settings", () => {
+describe("ProjectSettingsModal without workflow settings", () => {
   beforeEach(() => {
     refresh.mockReset();
     updateProjectAction.mockReset();
@@ -56,78 +56,39 @@ describe("ProjectSettingsModal workflow settings", () => {
     vi.unstubAllGlobals();
   });
 
-  it("atomically resets the default workflow to idea_first when document-first is disabled", async () => {
+  it("does not render workflow controls and omits workflow fields when saving general settings", async () => {
     render(
       <ProjectSettingsModal
         projectUuid="project-1"
         projectName="Project One"
         projectDescription={null}
-        documentFirstEnabled
-        defaultWorkflowType="document_first"
       />,
     );
 
-    const enabledSwitch = await screen.findByRole("switch", {
-      name: "projectSettings.workflow.enableLabel",
-    });
-    expect(enabledSwitch).toBeChecked();
-    expect(screen.queryByTestId("workflow-disabled-reset-note")).toBeNull();
-
-    fireEvent.click(enabledSwitch);
-    expect(enabledSwitch).not.toBeChecked();
-    expect(screen.getByTestId("workflow-disabled-reset-note")).toHaveTextContent(
-      "projectSettings.workflow.disabledResetNote",
-    );
-
-    const save = screen.getByRole("button", { name: "projectSettings.saveChanges" });
+    const save = await screen.findByRole("button", { name: "projectSettings.saveChanges" });
     await waitFor(() => expect(save).toBeEnabled());
-    fireEvent.click(save);
 
-    await waitFor(() => expect(updateProjectAction).toHaveBeenCalledTimes(1));
-    expect(updateProjectAction).toHaveBeenCalledWith(
-      "project-1",
-      expect.objectContaining({
-        documentFirstEnabled: false,
-        defaultWorkflowType: "idea_first",
-      }),
-    );
-  });
-
-  it("resets unsaved workflow changes when the dialog is closed and reopened", async () => {
-    render(
-      <ProjectSettingsModal
-        projectUuid="project-1"
-        projectName="Project One"
-        projectDescription={null}
-        documentFirstEnabled
-        defaultWorkflowType="document_first"
-      />,
-    );
-    const enabledSwitch = await screen.findByRole("switch", {
-      name: "projectSettings.workflow.enableLabel",
-    });
-    expect(enabledSwitch).toBeChecked();
-    fireEvent.click(enabledSwitch);
-    expect(enabledSwitch).not.toBeChecked();
-    expect(screen.getByTestId("workflow-disabled-reset-note")).toBeInTheDocument();
-
-    fireEvent.keyDown(document, { key: "Escape" });
-    await waitFor(() =>
-      expect(screen.queryByRole("switch", { name: "projectSettings.workflow.enableLabel" })).toBeNull(),
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "dashboard.settings" }));
-    const reopenedSwitch = await screen.findByRole("switch", {
-      name: "projectSettings.workflow.enableLabel",
-    });
-    expect(reopenedSwitch).toBeChecked();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(document.querySelector("#document-first-enabled")).toBeNull();
+    expect(document.querySelector("#default-workflow-type")).toBeNull();
     expect(screen.queryByTestId("workflow-disabled-reset-note")).toBeNull();
+    expect(screen.queryByText(/projectSettings\.workflow/i)).toBeNull();
+
+    fireEvent.click(save);
+    await waitFor(() => expect(updateProjectAction).toHaveBeenCalledTimes(1));
+    const [, payload] = updateProjectAction.mock.calls[0];
+    expect(payload).toEqual(expect.objectContaining({
+      name: "Project One",
+      description: null,
+    }));
+    expect(payload).not.toHaveProperty("documentFirstEnabled");
+    expect(payload).not.toHaveProperty("defaultWorkflowType");
   });
 
   it("surfaces a general save error without closing the dialog", async () => {
     updateProjectAction.mockResolvedValue({
       success: false,
-      error: { code: "VALIDATION_ERROR", message: "Cannot enable invalid state" },
+      error: { code: "VALIDATION_ERROR", message: "Cannot update project" },
     });
     render(
       <ProjectSettingsModal
@@ -140,7 +101,27 @@ describe("ProjectSettingsModal workflow settings", () => {
     await waitFor(() => expect(save).toBeEnabled());
     fireEvent.click(save);
     expect(await screen.findByTestId("settings-general-error")).toHaveTextContent(
-      "Cannot enable invalid state",
+      "Cannot update project",
+    );
+  });
+
+  it("uses the general save-failed message when the error has no message", async () => {
+    updateProjectAction.mockResolvedValue({
+      success: false,
+      error: { code: "INTERNAL_ERROR", message: "" },
+    });
+    render(
+      <ProjectSettingsModal
+        projectUuid="project-1"
+        projectName="Project One"
+        projectDescription={null}
+      />,
+    );
+    const save = await screen.findByRole("button", { name: "projectSettings.saveChanges" });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    expect(await screen.findByTestId("settings-general-error")).toHaveTextContent(
+      "projectSettings.saveFailed",
     );
   });
 });

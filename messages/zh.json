@@ -482,19 +482,6 @@
         "offline": "主机离线",
         "invalid": "目录不可用"
       }
-    },
-    "workflow": {
-      "title": "文档优先工作流",
-      "description": "控制项目是否可以启动文档优先工作流运行，以及新会话默认预选的工作流类型。",
-      "enableLabel": "启用文档优先工作流",
-      "enableDescription": "“实现文档”操作和文档优先运行 API 的白名单。关闭会隐藏新入口，但不会破坏进行中的运行。",
-      "defaultLabel": "默认工作流类型",
-      "defaultDescription": "仅用于预选，本身不会启用文档优先；更改它不会修改已有运行或提案。",
-      "defaultIdeaFirst": "想法优先",
-      "defaultDocumentFirst": "文档优先",
-      "disabledResetNote": "文档优先已关闭，因此默认值会在同一事务中重置为想法优先。请先启用该能力，再选择文档优先作为默认值。",
-      "invariantError": "必须启用文档优先，才能将其设为默认工作流类型。",
-      "saveFailed": "保存工作流设置失败"
     }
   },
   "fixedCwdAnchor": {
@@ -1242,7 +1229,12 @@
     "documentsSubtext": "PRD、规格说明、笔记",
     "proposalsSubtext": "{pending} 待审核",
     "deleteProject": "删除项目",
-    "deleteProjectConfirm": "确定要删除「{name}」吗？此操作无法撤销，将永久删除所有关联的想法、提案、任务、文档和动态。"
+    "deleteProjectConfirm": "确定要删除「{name}」吗？此操作无法撤销，将永久删除所有关联的想法、提案、任务、文档和动态。",
+    "workflowRuns": {
+      "title": "文档工作流运行",
+      "untitledDocument": "未命名文档",
+      "openRun": "打开工作流运行"
+    }
   },
   "personas": {
     "devPm": "开发导向产品经理",
