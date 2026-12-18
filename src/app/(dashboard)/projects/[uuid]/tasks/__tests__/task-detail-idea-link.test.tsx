@@ -117,7 +117,10 @@ describe("TaskDetailPanel — Quick Task Idea link", () => {
   });
 
   it("detail view shows the linked Idea as a source link to the idea panel", async () => {
+    const user = userEvent.setup();
     renderPanel(quickTask);
+    const trigger = await screen.findByRole("button", { name: en.tasks.ideaLink.sourceLabel });
+    await user.click(trigger);
     const link = await screen.findByRole("link", { name: /Login idea/ });
     expect(link.getAttribute("href")).toBe(`/projects/${PROJECT}/dashboard?panel=idea-1`);
     expect(mocks.ideaSource).toHaveBeenCalledWith("idea-1");
@@ -154,6 +157,8 @@ describe("TaskDetailPanel — Quick Task Idea link", () => {
   it("proposal tasks get no Idea Select and no idea source link", async () => {
     const user = userEvent.setup();
     renderPanel({ ...quickTask, proposalUuid: "prop-1", ideaUuid: null });
+    const sourceTrigger = await screen.findByRole("button", { name: en.common.source });
+    await user.click(sourceTrigger);
     expect(await screen.findByRole("link", { name: /Proposal one/ })).toBeTruthy();
     expect(mocks.ideaSource).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: en.common.edit }));
