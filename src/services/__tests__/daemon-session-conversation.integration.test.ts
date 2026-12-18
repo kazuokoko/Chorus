@@ -54,6 +54,7 @@ function makeStore() {
     daemonSession: [] as Row[],
     daemonSessionTurn: [] as Row[],
     daemonTranscriptMessage: [] as Row[],
+    daemonToolEvent: [] as Row[],
     daemonConnection: [] as Row[],
     daemonExecution: [] as Row[],
     notification: [] as Row[],
@@ -154,7 +155,7 @@ function matchWhere(store: Store, model: keyof Store["data"], row: Row, where: R
       if (!matchWhere(store, "daemonSession", session, cond as Row)) return false;
       continue;
     }
-    if (key === "turn" && model === "daemonTranscriptMessage") {
+    if (key === "turn" && (model === "daemonTranscriptMessage" || model === "daemonToolEvent")) {
       const turn = store.data.daemonSessionTurn.find((t) => t.uuid === row.turnUuid);
       if (!turn) return false;
       if (!matchWhere(store, "daemonSessionTurn", turn, cond as Row)) return false;
@@ -413,6 +414,53 @@ function buildPrismaFake(store: Store) {
           matchWhere(store, "daemonTranscriptMessage", r, where),
         );
         store.data.daemonTranscriptMessage = store.data.daemonTranscriptMessage.filter(
+          (r) => !toDelete.includes(r),
+        );
+        return { count: toDelete.length };
+      }),
+    },
+    daemonToolEvent: {
+      findFirst: vi.fn(async (args: Row) => findFirst("daemonToolEvent", args)),
+      findMany: vi.fn(async (args: Row) => findMany("daemonToolEvent", args)),
+      findUnique: vi.fn(async (args: Row) => {
+        const where = (args.where as Row) ?? {};
+        const composite = where.turnUuid_callId as Row | undefined;
+        if (composite) {
+          const row = store.data.daemonToolEvent.find(
+            (candidate) =>
+              candidate.turnUuid === composite.turnUuid && candidate.callId === composite.callId,
+          );
+          return row ? projectSelect(store, "daemonToolEvent", { ...row }, args.select as Row | undefined) : null;
+        }
+        return findFirst("daemonToolEvent", args);
+      }),
+      create: vi.fn(async (args: Row) => {
+        const row: Row = {
+          id: store.nextId(),
+          uuid: store.nextUuid("tool"),
+          input: null,
+          output: null,
+          status: "running",
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          ...(args.data as Row),
+        };
+        store.data.daemonToolEvent.push(row);
+        return { ...row };
+      }),
+      update: vi.fn(async (args: Row) => {
+        const row = store.data.daemonToolEvent.find((candidate) => candidate.uuid === (args.where as Row).uuid);
+        if (!row) throw new Error("tool event not found for update");
+        Object.assign(row, args.data as Row, { updatedAt: new Date() });
+        return { ...row };
+      }),
+      count: vi.fn(async (args: Row) => count("daemonToolEvent", args)),
+      deleteMany: vi.fn(async (args: Row) => {
+        const where = (args.where as Row) ?? {};
+        const toDelete = store.data.daemonToolEvent.filter((r) =>
+          matchWhere(store, "daemonToolEvent", r, where),
+        );
+        store.data.daemonToolEvent = store.data.daemonToolEvent.filter(
           (r) => !toDelete.includes(r),
         );
         return { count: toDelete.length };
@@ -875,6 +923,66 @@ describe("integration: per-turn transcript ingest (append, text-only, rolling-wi
     expect(appended).toHaveLength(1);
     expect(appended[0].sessionUuid).toBe(sessionUuid);
     expect(appended[0].companyUuid).toBe(COMPANY);
+  });
+
+  it("upserts tool events by (turnUuid, callId), redacts secrets server-side, and keeps legacy text-only bodies working", async () => {
+    await notificationService.create({ ...baseNotif, action: "task_assigned", message: "Task assigned" });
+    const sessionUuid = store.data.daemonSession[0].uuid as string;
+
+    const first = await transcriptPOST(
+      postReq("/api/daemon/transcript", {
+        sessionId: IDEA,
+        toolEvents: [
+          {
+            callId: "toolu_1",
+            name: "Bash",
+            input: '{"command":"echo AKIAIOSFODNN7EXAMPLE"}',
+            status: "running",
+          },
+        ],
+      }),
+    );
+    expect(first.status).toBe(200);
+    expect(store.data.daemonToolEvent).toHaveLength(1);
+    const created = store.data.daemonToolEvent[0];
+    expect(created.turnUuid).toBe(store.data.daemonSessionTurn[0].uuid);
+    expect(created.input).toBe('{"command":"echo [redacted]"}');
+    expect(created.status).toBe("running");
+
+    const second = await transcriptPOST(
+      postReq("/api/daemon/transcript", {
+        sessionId: IDEA,
+        toolEvents: [
+          {
+            callId: "toolu_1",
+            output: "token ghp_" + "a".repeat(36),
+            status: "completed",
+          },
+        ],
+      }),
+    );
+    expect(second.status).toBe(200);
+    expect(store.data.daemonToolEvent).toHaveLength(1);
+    expect(store.data.daemonToolEvent[0].uuid).toBe(created.uuid);
+    expect(store.data.daemonToolEvent[0].output).toBe("token [redacted]");
+    expect(store.data.daemonToolEvent[0].status).toBe("completed");
+    expect(store.data.daemonToolEvent[0].input).toBe('{"command":"echo [redacted]"}');
+    expect(store.data.daemonSession[0].uuid).toBe(sessionUuid);
+  });
+
+  it("accepts an old daemon body that sends only text (no toolEvents field)", async () => {
+    await notificationService.create({ ...baseNotif, action: "task_assigned", message: "Task assigned" });
+    const res = await transcriptPOST(
+      postReq("/api/daemon/transcript", {
+        sessionId: IDEA,
+        messages: [{ role: "assistant", text: "legacy reply" }],
+      }),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.toolEvents).toEqual([]);
+    expect(body.data.appended).toBe(1);
+    expect(store.data.daemonToolEvent).toHaveLength(0);
   });
 
   it("rejects a transcript upload for another agent's session without disclosure (404)", async () => {

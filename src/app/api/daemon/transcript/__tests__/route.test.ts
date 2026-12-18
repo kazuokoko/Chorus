@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 // ===== Mocks =====
 const mockGetAuthContext = vi.fn();
 const mockAppendTranscriptMessages = vi.fn();
+const mockAppendTranscriptToolEvents = vi.fn();
 
 vi.mock("@/lib/auth", () => ({
   getAuthContext: (...args: unknown[]) => mockGetAuthContext(...args),
@@ -14,6 +15,7 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/services/daemon-session.service", () => ({
   TRANSCRIPT_ROLES: ["user", "assistant"],
   appendTranscriptMessages: (...args: unknown[]) => mockAppendTranscriptMessages(...args),
+  appendTranscriptToolEvents: (...args: unknown[]) => mockAppendTranscriptToolEvents(...args),
 }));
 
 import { POST } from "@/app/api/daemon/transcript/route";
@@ -56,10 +58,24 @@ const okResult = {
   ],
 };
 
+const toolView = {
+  uuid: "t1",
+  turnUuid,
+  callId: "toolu_1",
+  name: "Read",
+  input: "{}",
+  output: null,
+  status: "running",
+  seq: 3,
+  createdAt: "2026-06-15T03:00:02.000Z",
+  updatedAt: "2026-06-15T03:00:02.000Z",
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockGetAuthContext.mockResolvedValue(agentAuth);
   mockAppendTranscriptMessages.mockResolvedValue(okResult);
+  mockAppendTranscriptToolEvents.mockResolvedValue({ ok: true, stored: 1, events: [toolView] });
 });
 
 describe("POST /api/daemon/transcript", () => {
@@ -79,7 +95,13 @@ describe("POST /api/daemon/transcript", () => {
     expect(res.status).toBe(200);
     expect(body).toEqual({
       success: true,
-      data: { appended: 2, stored: 2, messages: okResult.messages },
+      data: {
+        appended: 2,
+        stored: 2,
+        messages: okResult.messages,
+        toolEvents: [],
+        toolEventStored: 0,
+      },
       meta: undefined,
     });
 
@@ -92,6 +114,7 @@ describe("POST /api/daemon/transcript", () => {
     expect(arg.turnUuid).toBe(turnUuid);
     expect(arg.sessionId).toBeNull();
     expect(arg.messages).toEqual(validBody.messages);
+    expect(mockAppendTranscriptToolEvents).not.toHaveBeenCalled();
   });
 
   it("accepts the sessionId (business-key) path and passes a null turnUuid", async () => {
@@ -152,10 +175,91 @@ describe("POST /api/daemon/transcript", () => {
     expect(mockAppendTranscriptMessages).not.toHaveBeenCalled();
   });
 
-  it("rejects a missing messages array with a validation error", async () => {
-    const res = await POST(postRequest({ turnUuid }), emptyCtx);
+  it("accepts an omitted messages array as empty (legacy/tool-only compatibility)", async () => {
+    mockAppendTranscriptMessages.mockResolvedValueOnce({
+      ok: true,
+      appended: 0,
+      stored: 0,
+      messages: [],
+    });
+    const res = await POST(
+      postRequest({ turnUuid, toolEvents: [{ callId: "t1", name: "Read" }] }),
+      emptyCtx,
+    );
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.data.toolEventStored).toBe(1);
+    expect(mockAppendTranscriptMessages.mock.calls[0][0].messages).toEqual([]);
+  });
+
+  it("accepts messages + toolEvents and passes authenticated identity to both services", async () => {
+    const toolEvent = { callId: "toolu_1", name: "Read", input: "{}", status: "running" };
+    const res = await POST(
+      postRequest({ turnUuid, messages: validBody.messages, toolEvents: [toolEvent] }),
+      emptyCtx,
+    );
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.data.toolEventStored).toBe(1);
+    expect(body.data.toolEvents).toEqual([toolView]);
+    expect(mockAppendTranscriptToolEvents).toHaveBeenCalledWith({
+      companyUuid,
+      agentUuid,
+      turnUuid,
+      sessionId: null,
+      toolEvents: [toolEvent],
+    });
+  });
+
+  it("accepts a tool-only body (messages omitted) and passes an empty messages array", async () => {
+    mockAppendTranscriptMessages.mockResolvedValueOnce({
+      ok: true,
+      appended: 0,
+      stored: 0,
+      messages: [],
+    });
+    const res = await POST(
+      postRequest({
+        sessionId,
+        toolEvents: [{ callId: "t1", output: "done", status: "completed" }],
+      }),
+      emptyCtx,
+    );
+    expect(res.status).toBe(200);
+    expect(mockAppendTranscriptMessages.mock.calls[0][0].messages).toEqual([]);
+    expect(mockAppendTranscriptToolEvents.mock.calls[0][0]).toMatchObject({
+      sessionId,
+      turnUuid: null,
+      toolEvents: [{ callId: "t1", output: "done", status: "completed" }],
+    });
+  });
+
+  it("rejects malformed tool events (missing callId) with 422", async () => {
+    const res = await POST(
+      postRequest({ turnUuid, toolEvents: [{ name: "Read" }] }),
+      emptyCtx,
+    );
     expect(res.status).toBe(422);
     expect(mockAppendTranscriptMessages).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 and skips tool ingest when the target turn is not owned", async () => {
+    mockAppendTranscriptMessages.mockResolvedValueOnce({ ok: false, reason: "not_found" });
+    const res = await POST(
+      postRequest({ turnUuid, toolEvents: [{ callId: "t1", name: "Read" }] }),
+      emptyCtx,
+    );
+    expect(res.status).toBe(404);
+    expect(mockAppendTranscriptToolEvents).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when tool ingest alone finds the turn missing", async () => {
+    mockAppendTranscriptToolEvents.mockResolvedValueOnce({ ok: false, reason: "not_found" });
+    const res = await POST(
+      postRequest({ turnUuid, toolEvents: [{ callId: "t1", name: "Read" }] }),
+      emptyCtx,
+    );
+    expect(res.status).toBe(404);
   });
 
   it("rejects a malformed (non-JSON) body with 400", async () => {

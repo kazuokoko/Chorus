@@ -607,6 +607,33 @@ prompts interactively, or takes `--agent` / `CHORUS_AGENT` non-interactively), s
 an installed boot service picks it up from `daemon.json` — the unit itself carries
 no `--agent`.
 
+### Conversation tool events (backend availability)
+
+Daemon wakes upload tool activity alongside the user/assistant transcript on
+`POST /api/daemon/transcript` (`toolEvents[]`). Each event is stored in
+`DaemonToolEvent` keyed by `(turnUuid, callId)`: the call frame creates the row
+with the tool name/input and `running` status, and the matching result frame
+upserts the same row with output and terminal status. `seq` is shared with
+`DaemonTranscriptMessage` so text and tool activity form one per-turn timeline.
+
+The server is the authoritative safety boundary: it redacts recognized secrets
+(`AKIA…`, `ghp_…`/GitHub tokens, `sk-…`, PEM private keys, `cho_…`, bearer tokens)
+and caps every input/output field at 64 KiB with a `[truncated]` marker before
+writing. The daemon also caps each field at 64 KiB before sending. Retained rows
+are bounded to **500 tool events per session** by application-code trim of the
+oldest events (no data-mutating migration). Older daemons that send only
+`messages` remain compatible.
+
+| Backend | Tool events | Source / limitation |
+|---|---|---|
+| `claude-code` | Yes | Stream-json `tool_use` (input + `running`) and `tool_result` (output + `completed`/`error`), paired by `tool_use_id` → `callId`. |
+| `codex` | Yes | App Server `item/started` + `item/completed` items `commandExecution`, `fileChange`, and `mcpToolCall`, normalized to `command_execution`, `file_change`, and `mcp_tool_call`. The legacy `codex exec --json` `command_execution` / `file_change` frames are accepted by the same extractor. |
+| `trae` | Yes (Codex-family path) | Uses the same Codex App Server event bridge; availability depends on the TRAE CLI emitting equivalent item notifications. |
+| `acp` (`opencode`, `devin`, `agy`, `myagent`) | No (follow-up) | `acp-spawner.mjs` currently flattens `tool_call` / `tool_call_update` into `[tool] …` transcript text; a follow-up task will emit `toolEvents` through the same server storage/redaction/cap/trim. |
+| `dsh` | No | Committed session-event frames are text-only; no tool-event normalization yet. |
+| `pi` | No | Only `message_end` assistant text is uploaded; `tool_execution_end` / tool-result events are not captured. |
+| `kiro` | No | Transcript ingestion keeps assistant text blocks only. |
+
 ---
 
 ## Multiple agents in one daemon (`agents[]`)

@@ -29,6 +29,10 @@
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { normalizeWakeError, type WakeError } from "@/lib/daemon-wake-error";
+import {
+  TOOL_EVENT_TEXT_LIMIT_BYTES,
+  normalizeToolEventText,
+} from "@/lib/tool-event-text";
 import { parseWakeContext, type WakeContext } from "@/services/daemon-wake-context";
 import { recheckResearchTurn, getResearchEligibility, lockResearchProject } from "@/services/research-eligibility.service";
 import { canActorAccessProject, resolveEntityProjectUuid } from "@/services/project-access.service";
@@ -202,6 +206,23 @@ export interface TokenUsage {
 // constant so the bound is single-sourced and adjustable without touching call sites.
 export const MAX_TRANSCRIPT_MESSAGES_PER_SESSION = 200;
 
+// Tool-event status lifecycle. A tool call is created `running` by its call frame and
+// upserted to `completed`/`error` by the matching result frame (Claude tool_result,
+// Codex item.completed). Values outside this set are normalized to `completed` at the
+// service boundary so a drifted CLI cannot persist an arbitrary status.
+export const TOOL_EVENT_STATUSES = ["running", "completed", "error"] as const;
+export type ToolEventStatus = (typeof TOOL_EVENT_STATUSES)[number];
+
+// Rolling-window cap for tool events, mirroring the transcript's 200-message bound:
+// the maximum number of tool events RETAINED per session across all turns. The oldest
+// overflow is trimmed in application code (no data-mutating migration). 500 covers many
+// turns of ordinary tool use while keeping one conversation's activity bounded.
+export const MAX_TOOL_EVENTS_PER_SESSION = 500;
+
+// Re-export the server-side 64 KiB per-field cap so callers/tests can assert the exact
+// boundary without importing the leaf module directly.
+export { TOOL_EVENT_TEXT_LIMIT_BYTES };
+
 // Conversation-naming helpers live in the dependency-light `daemon-session-naming`
 // leaf module (so the execution service can reuse them without dragging in the
 // notification/mention import graph). Re-exported here for callers that already import
@@ -310,6 +331,10 @@ export interface TranscriptEvent {
   // For `turn_created` / `turn_status_changed` (no messages changed) it is an empty
   // array, so the field is always present and a consumer never branches on undefined.
   messages: TranscriptMessageView[];
+  // The appended/updated tool-event tail, carried on `transcript_appended` when the
+  // ingest wrote tool activity. Optional so every existing producer/consumer keeps
+  // compiling; absent and empty mean the same thing (no tool change on this event).
+  toolEvents?: ToolEventView[];
 }
 
 // Subset of the DaemonSession row the mapper reads. Kept structural (not the Prisma
@@ -2151,6 +2176,44 @@ export type AppendTranscriptResult =
   | { ok: true; appended: number; stored: number; messages: TranscriptMessageView[] }
   | { ok: false; reason: "not_found" };
 
+/**
+ * One inbound tool event from the daemon, keyed by the provider's `callId`.
+ * `input`/`output`/`status` are all OPTIONAL: a tool CALL frame carries input + status
+ * `running`; the matching RESULT frame carries output + a terminal status and is merged
+ * into the SAME row by `(turnUuid, callId)` upsert. `name` is optional on an update so
+ * a result frame that cannot name the tool does not overwrite the call frame's name.
+ */
+export interface InboundToolEvent {
+  callId: string;
+  name?: string | null;
+  input?: string | null;
+  output?: string | null;
+  status?: string | null;
+}
+
+/**
+ * Read projection of a persisted `DaemonToolEvent`, ordered within a turn by the shared
+ * `seq`. Echoed back from ingest so the daemon can confirm what landed and usable by the
+ * timeline split-view without a second shape.
+ */
+export interface ToolEventView {
+  uuid: string;
+  turnUuid: string;
+  callId: string;
+  name: string;
+  input: string | null;
+  output: string | null;
+  status: string; // running | completed | error
+  seq: number;
+  createdAt: string; // ISO-8601
+  updatedAt: string; // ISO-8601
+}
+
+/** Outcome of an attempted tool-event append (mirrors `AppendTranscriptResult`). */
+export type AppendToolEventsResult =
+  | { ok: true; stored: number; events: ToolEventView[] }
+  | { ok: false; reason: "not_found" };
+
 // Keep only persistable messages: a recognized `user`/`assistant` role AND non-blank
 // text. Tool-call / tool-result / thinking entries (any other role) are dropped, as is
 // an empty/whitespace-only body — text-only, no empty rows. The route's zod schema
@@ -2254,6 +2317,119 @@ async function resolveLegacyIdeaTurn(params: {
 }
 
 /**
+ * Resolve the turn a transcript/tool-event upload targets, under the caller's ownership
+ * scope. / Xác định turn đích cho upload transcript/tool event trong phạm vi sở hữu của
+ * bên gọi. Shared by `appendTranscriptMessages` and `appendTranscriptToolEvents` so both
+ * ingest surfaces apply the exact same rules:
+ *  - `turnUuid` targets that specific turn (daemon's normal path: it knows the turn it
+ *    is executing) after verifying the turn's session belongs to the agent in its
+ *    company via a single relation-fenced query; or
+ *  - `sessionId` (the conversation business key — `directIdeaUuid` or the ad-hoc uuid,
+ *    NOT the session's `uuid`) resolves the agent's `(agentUuid, sessionId)` session and
+ *    targets its `running` turn, falling back to its most-recent turn for a late flush.
+ *    Bare Idea keys with scoped conversations use `resolveLegacyIdeaTurn` first.
+ * Every negative case (unknown turn/session, foreign agent, cross-company, a session with
+ * no turn yet) yields the SAME `null` so callers return one non-disclosing 404.
+ */
+async function resolveOwnedTranscriptTurn(params: {
+  companyUuid: string;
+  agentUuid: string;
+  turnUuid?: string | null;
+  sessionId?: string | null;
+  connectionUuid?: string;
+  status?: TurnStatus;
+  entityType?: string | null;
+  entityUuid?: string | null;
+}): Promise<{ uuid: string; sessionUuid: string } | null> {
+  if (!params.turnUuid && params.sessionId) {
+    const resolved = await resolveLegacyIdeaTurn({ ...params, sessionId: params.sessionId });
+    if (resolved.handled) {
+      if (!resolved.turnUuid) return null;
+      return resolveOwnedTranscriptTurn({
+        ...params,
+        turnUuid: resolved.turnUuid,
+        sessionId: null,
+      });
+    }
+  }
+
+  if (params.turnUuid) {
+    // turnUuid path: the turn must exist AND its session must belong to this agent in
+    // this company. A single owner-scoped query over the relation enforces both.
+    return prisma.daemonSessionTurn.findFirst({
+      where: {
+        uuid: params.turnUuid,
+        session: { agentUuid: params.agentUuid, companyUuid: params.companyUuid },
+      },
+      select: { uuid: true, sessionUuid: true },
+    });
+  }
+
+  if (!params.sessionId) return null;
+
+  // sessionId path: resolve the agent's own session by the (agentUuid, sessionId)
+  // business key, then target its most-recent turn.
+  const session = await prisma.daemonSession.findFirst({
+    where: {
+      agentUuid: params.agentUuid,
+      companyUuid: params.companyUuid,
+      sessionId: params.sessionId,
+    },
+    select: { uuid: true },
+  });
+  if (!session) return null;
+
+  // Attach transcript to the turn actively producing output — the `running` turn —
+  // rather than the highest-seq turn. Under the per-session WakeQueue at most one turn
+  // runs at a time, so this is unambiguous; targeting most-recent seq could mis-attach a
+  // running turn's output to a newer `pending` turn created mid-run (the transcript
+  // variant of the advanceTurnForWake fix). Fall back to the most-recent turn when none
+  // is `running` (e.g. a late flush just after the turn ended), so trailing lines still
+  // land on the turn they belong to.
+  // D8: business-key attribution is the daemon's path; a foreground CLI turn (which the
+  // CLI addresses by exact `turnUuid`) is excluded so daemon output never lands on it.
+  const running = await prisma.daemonSessionTurn.findFirst({
+    where: { sessionUuid: session.uuid, status: "running", ...DAEMON_OWNED_TURN },
+    orderBy: { seq: "asc" },
+    select: { uuid: true, sessionUuid: true },
+  });
+  if (running) return running;
+
+  return prisma.daemonSessionTurn.findFirst({
+    where: { sessionUuid: session.uuid, ...DAEMON_OWNED_TURN },
+    orderBy: { seq: "desc" },
+    select: { uuid: true, sessionUuid: true },
+  });
+}
+
+/**
+ * Next per-turn ordering slot, SHARED between `DaemonTranscriptMessage` and
+ * `DaemonToolEvent` so a turn's text and tool activity form one ordered timeline. Reads
+ * the current max `seq` from BOTH tables and returns max + 1. Per-turn `seq` restarts at
+ * 1 for each turn, so no cross-turn arithmetic is involved.
+ * / Số thứ tự kế tiếp dùng chung giữa tin nhắn và tool event trong một turn (max cả hai
+ * bảng + 1), giúp timeline văn bản và hoạt động tool có thứ tự thống nhất.
+ *
+ * @param turnUuid The turn to read the current maximum from. / Turn cần đọc seq lớn nhất.
+ * @returns The next free integer slot (1 for an empty turn). / Slot kế tiếp (1 nếu turn rỗng).
+ */
+async function nextTurnSeq(turnUuid: string): Promise<number> {
+  const [lastMessage, lastToolEvent] = await Promise.all([
+    prisma.daemonTranscriptMessage.findFirst({
+      where: { turnUuid },
+      orderBy: { seq: "desc" },
+      select: { seq: true },
+    }),
+    prisma.daemonToolEvent.findFirst({
+      where: { turnUuid },
+      orderBy: { seq: "desc" },
+      select: { seq: true },
+    }),
+  ]);
+  return Math.max(lastMessage?.seq ?? 0, lastToolEvent?.seq ?? 0) + 1;
+}
+
+/**
  * Append transcript messages to one turn of a session the authenticated agent owns.
  *
  * Resolution: EXACTLY one of `turnUuid` / `sessionId` identifies the target turn —
@@ -2289,65 +2465,7 @@ export async function appendTranscriptMessages(params: {
   sessionId?: string | null;
   messages: InboundTranscriptMessage[];
 }): Promise<AppendTranscriptResult> {
-  if (!params.turnUuid && params.sessionId) {
-    const resolved = await resolveLegacyIdeaTurn({ ...params, sessionId: params.sessionId });
-    if (resolved.handled) {
-      if (!resolved.turnUuid) return { ok: false, reason: "not_found" };
-      return appendTranscriptMessages({ ...params, turnUuid: resolved.turnUuid });
-    }
-  }
-  // Resolve the target turn under the caller's ownership scope. Both paths fence on
-  // the authenticated company + agent so a turn/session of another agent (or another
-  // company) is indistinguishable from a non-existent one.
-  let turn: { uuid: string; sessionUuid: string } | null = null;
-
-  if (params.turnUuid) {
-    // turnUuid path: the turn must exist AND its session must belong to this agent in
-    // this company. A single owner-scoped query over the relation enforces both.
-    const row = await prisma.daemonSessionTurn.findFirst({
-      where: {
-        uuid: params.turnUuid,
-        session: { agentUuid: params.agentUuid, companyUuid: params.companyUuid },
-      },
-      select: { uuid: true, sessionUuid: true },
-    });
-    turn = row;
-  } else if (params.sessionId) {
-    // sessionId path: resolve the agent's own session by the (agentUuid, sessionId)
-    // business key, then target its most-recent turn.
-    const session = await prisma.daemonSession.findFirst({
-      where: {
-        agentUuid: params.agentUuid,
-        companyUuid: params.companyUuid,
-        sessionId: params.sessionId,
-      },
-      select: { uuid: true },
-    });
-    if (session) {
-      // Attach transcript to the turn actively producing output — the `running` turn —
-      // rather than the highest-seq turn. Under the per-session WakeQueue at most one
-      // turn runs at a time, so this is unambiguous; targeting most-recent seq could
-      // mis-attach a running turn's output to a newer `pending` turn created mid-run
-      // (the transcript variant of the advanceTurnForWake fix). Fall back to the most-
-      // recent turn when none is `running` (e.g. a late flush just after the turn ended),
-      // so trailing lines still land on the turn they belong to.
-      // D8: business-key attribution is the daemon's path; a foreground CLI turn (which the
-      // CLI addresses by exact `turnUuid`) is excluded so daemon output never lands on it.
-      const running = await prisma.daemonSessionTurn.findFirst({
-        where: { sessionUuid: session.uuid, status: "running", ...DAEMON_OWNED_TURN },
-        orderBy: { seq: "asc" },
-        select: { uuid: true, sessionUuid: true },
-      });
-      turn =
-        running ??
-        (await prisma.daemonSessionTurn.findFirst({
-          where: { sessionUuid: session.uuid, ...DAEMON_OWNED_TURN },
-          orderBy: { seq: "desc" },
-          select: { uuid: true, sessionUuid: true },
-        }));
-    }
-  }
-
+  const turn = await resolveOwnedTranscriptTurn(params);
   if (!turn) return { ok: false, reason: "not_found" }; // non-disclosure 404
 
   const sessionUuid = turn.sessionUuid;
@@ -2358,14 +2476,10 @@ export async function appendTranscriptMessages(params: {
 
   let appendedViews: TranscriptMessageView[] = [];
   if (persistable.length > 0) {
-    // Monotonic per-turn seq = max(existing) + 1, then increment per message so a
-    // multi-message batch keeps insertion order within the turn.
-    const last = await prisma.daemonTranscriptMessage.findFirst({
-      where: { turnUuid: turn.uuid },
-      orderBy: { seq: "desc" },
-      select: { seq: true },
-    });
-    let nextSeq = (last?.seq ?? 0) + 1;
+    // Monotonic per-turn seq shared with tool events (max over BOTH tables) + 1, then
+    // increment per message so a multi-message batch keeps insertion order within the
+    // turn and interleaves correctly with tool events captured in the same turn.
+    let nextSeq = await nextTurnSeq(turn.uuid);
 
     const created: DaemonTranscriptMessageRow[] = [];
     for (const msg of persistable) {
@@ -2451,6 +2565,251 @@ async function trimSessionTranscript(sessionUuid: string): Promise<void> {
   if (oldest.length === 0) return;
   await prisma.daemonTranscriptMessage.deleteMany({
     where: { uuid: { in: oldest.map((m) => m.uuid) } },
+  });
+}
+
+// ===== Tool-event ingest (upsert by (turnUuid, callId), redacted + capped) =====
+//
+// The per-turn companion to transcript ingest: where that one stores only user/assistant
+// TEXT, this stores the tool ACTIVITY a turn produced — one row per `(turnUuid, callId)`
+// so the tool CALL frame (input, status `running`) and its RESULT frame (output, terminal
+// status) collapse into one event instead of two timeline entries. Each field is
+// REDACTED and capped at 64 KiB in the service BEFORE it is written (never trusted from
+// the daemon), and retained rows are bounded by a per-session rolling window trimmed in
+// application code. Backend availability (Claude Code, Codex; ACP follow-up, dsh/pi text
+// only) is documented in docs/DAEMON.md.
+//
+// Semantics: an upsert is IDEMPOTENT per callId (a retried batch cannot duplicate a
+// tool), and a frame that carries only SOME fields merges them into the existing row
+// (absent remains absent — never overwritten with null). `seq` is assigned on CREATE from
+// the shared per-turn counter and is STABLE across updates, so an event keeps its
+// position when its result lands later.
+
+// Tool ids/names are short provider identifiers; cap them so a malformed stream cannot
+// write an unbounded value into an indexed/timeline column.
+const MAX_TOOL_EVENT_ID_LENGTH = 200;
+const MAX_TOOL_EVENT_NAME_LENGTH = 200;
+
+interface DaemonToolEventRow {
+  uuid: string;
+  turnUuid: string;
+  callId: string;
+  name: string;
+  input: string | null;
+  output: string | null;
+  status: string;
+  seq: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/**
+ * Map a persisted tool-event row to the public API view.
+ * / Ánh xạ row tool event trong DB sang dạng view trả cho API.
+ */
+function toToolEventView(row: DaemonToolEventRow): ToolEventView {
+  return {
+    uuid: row.uuid,
+    turnUuid: row.turnUuid,
+    callId: row.callId,
+    name: row.name,
+    input: row.input,
+    output: row.output,
+    status: row.status,
+    seq: row.seq,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/**
+ * Normalize a status to the persisted enum; an absent/invalid value is `undefined`
+ * on an update (leave the row alone) and defaults to `running` on a create.
+ * / Chuẩn hóa trạng thái về enum đã lưu; giá trị thiếu/sai trả `undefined`.
+ */
+function normalizeToolEventStatus(status: string | null | undefined): ToolEventStatus | undefined {
+  return (TOOL_EVENT_STATUSES as readonly string[]).includes(status ?? "")
+    ? (status as ToolEventStatus)
+    : undefined;
+}
+
+interface NormalizedToolEvent {
+  callId: string;
+  name: string | null; // null → do not overwrite on update / default on create
+  input: string | null;
+  hasInput: boolean;
+  output: string | null;
+  hasOutput: boolean;
+  status: ToolEventStatus | undefined;
+}
+
+/**
+ * Apply the inbound filter + the redact/cap guard to a daemon tool-event batch.
+ * Drops entries without a usable `callId` (cannot upsert without a key). Every kept
+ * `input`/`output` is passed through `normalizeToolEventText` — redact secrets, then cap
+ * at 64 KiB with `[truncated]` — so the service, not the daemon, is the authoritative
+ * boundary.
+ * / Lọc và áp guard che secret + cắt 64 KiB cho lô tool event đầu vào; service là
+ * ranh giới tin cậy chứ không phải daemon.
+ */
+function normalizeInboundToolEvents(events: InboundToolEvent[]): NormalizedToolEvent[] {
+  const normalized: NormalizedToolEvent[] = [];
+  for (const event of events) {
+    const callId = typeof event?.callId === "string"
+      ? event.callId.trim().slice(0, MAX_TOOL_EVENT_ID_LENGTH)
+      : "";
+    if (!callId) continue;
+    const name = typeof event.name === "string"
+      ? event.name.trim().slice(0, MAX_TOOL_EVENT_NAME_LENGTH) || null
+      : null;
+    const hasInput = typeof event.input === "string";
+    const hasOutput = typeof event.output === "string";
+    normalized.push({
+      callId,
+      name,
+      input: hasInput ? normalizeToolEventText(event.input) : null,
+      hasInput,
+      output: hasOutput ? normalizeToolEventText(event.output) : null,
+      hasOutput,
+      status: normalizeToolEventStatus(event.status),
+    });
+  }
+  return normalized;
+}
+
+/**
+ * Upsert tool events onto one turn of a session the authenticated agent owns.
+ * / Upsert tool event vào một turn thuộc session của agent đã xác thực; ghép theo
+ * `(turnUuid, callId)`, che secret + cắt 64 KiB trước khi ghi DB và trim cửa sổ 500 event.
+ *
+ * Resolution reuses `resolveOwnedTranscriptTurn` (exactly one of `turnUuid`/`sessionId`;
+ * every negative case → the same non-disclosing `not_found`).
+ *
+ * For each event: look up `(turnUuid, callId)`. An existing row is UPDATED with only the
+ * fields this frame actually carries (name/input/output/status), keeping its `seq`; a new
+ * one is CREATED with the next shared per-turn `seq`, status `running` unless the frame
+ * already reports a terminal status, and the name defaulting to `"tool"`. Input/output
+ * are redacted + capped by `normalizeInboundToolEvents` before they reach the DB.
+ *
+ * After the batch, the session's oldest tool events beyond `MAX_TOOL_EVENTS_PER_SESSION`
+ * are trimmed in application code (no migration). A changed batch publishes the
+ * `transcript_appended` trigger on `transcript:{sessionUuid}` carrying the tool-event
+ * tail. Query/write failures propagate (no silent swallow).
+ */
+export async function appendTranscriptToolEvents(params: {
+  companyUuid: string;
+  agentUuid: string;
+  turnUuid?: string | null;
+  sessionId?: string | null;
+  toolEvents: InboundToolEvent[];
+}): Promise<AppendToolEventsResult> {
+  const turn = await resolveOwnedTranscriptTurn(params);
+  if (!turn) return { ok: false, reason: "not_found" }; // non-disclosure 404
+
+  const sessionUuid = turn.sessionUuid;
+  const persistable = normalizeInboundToolEvents(params.toolEvents);
+
+  const changed: ToolEventView[] = [];
+  if (persistable.length > 0) {
+    let nextSeq = await nextTurnSeq(turn.uuid);
+    for (const event of persistable) {
+      const existing = await prisma.daemonToolEvent.findUnique({
+        where: { turnUuid_callId: { turnUuid: turn.uuid, callId: event.callId } },
+        select: { uuid: true },
+      });
+
+      if (existing) {
+        // Merge ONLY the fields this frame carried; `seq`/status/name stay untouched
+        // when absent so a late result frame cannot erase the call frame's metadata.
+        const data: {
+          name?: string;
+          input?: string | null;
+          output?: string | null;
+          status?: ToolEventStatus;
+        } = {};
+        if (event.name) data.name = event.name;
+        if (event.hasInput) data.input = event.input;
+        if (event.hasOutput) data.output = event.output;
+        if (event.status) data.status = event.status;
+        if (Object.keys(data).length === 0) continue;
+        const row = await prisma.daemonToolEvent.update({
+          where: { uuid: existing.uuid },
+          data,
+        });
+        changed.push(toToolEventView(row));
+        continue;
+      }
+
+      const row = await prisma.daemonToolEvent.create({
+        data: {
+          turnUuid: turn.uuid,
+          callId: event.callId,
+          name: event.name ?? "tool",
+          input: event.input,
+          output: event.output,
+          status: event.status ?? "running",
+          seq: nextSeq,
+        },
+      });
+      nextSeq += 1;
+      changed.push(toToolEventView(row));
+    }
+
+    if (changed.length > 0) await trimSessionToolEvents(sessionUuid);
+  }
+
+  const stored = await prisma.daemonToolEvent.count({
+    where: { turn: { sessionUuid } },
+  });
+
+  if (changed.length > 0) {
+    const turnRow = await prisma.daemonSessionTurn.findUnique({
+      where: { uuid: turn.uuid },
+    });
+    const session = await prisma.daemonSession.findUnique({
+      where: { uuid: sessionUuid },
+      select: { companyUuid: true },
+    });
+    if (turnRow) {
+      publishTranscriptEvent({
+        companyUuid: session?.companyUuid ?? params.companyUuid,
+        sessionUuid,
+        trigger: "transcript_appended",
+        turn: toTurnView(turnRow),
+        messages: [],
+        toolEvents: changed,
+      });
+    }
+  }
+
+  return { ok: true, stored, events: changed };
+}
+
+/**
+ * Trim a session's retained tool events to `MAX_TOOL_EVENTS_PER_SESSION`, oldest first.
+ * Mirrors `trimSessionTranscript`: count across ALL of the session's turns, then delete
+ * exactly the overflow ordered by `createdAt` asc with the globally-monotonic `id` as a
+ * deterministic cross-turn tiebreak. Application-code trim — no data-mutating migration.
+ * A no-op within the cap; a query/write failure propagates.
+ * / Xóa các tool event cũ nhất vượt ngưỡng 500 event/session ở tầng ứng dụng (không
+ * migration sửa dữ liệu); lỗi truy vấn/ghi được ném ra ngoài.
+ */
+async function trimSessionToolEvents(sessionUuid: string): Promise<void> {
+  const total = await prisma.daemonToolEvent.count({
+    where: { turn: { sessionUuid } },
+  });
+  const overflow = total - MAX_TOOL_EVENTS_PER_SESSION;
+  if (overflow <= 0) return;
+
+  const oldest = await prisma.daemonToolEvent.findMany({
+    where: { turn: { sessionUuid } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: overflow,
+    select: { uuid: true },
+  });
+  if (oldest.length === 0) return;
+  await prisma.daemonToolEvent.deleteMany({
+    where: { uuid: { in: oldest.map((event) => event.uuid) } },
   });
 }
 
