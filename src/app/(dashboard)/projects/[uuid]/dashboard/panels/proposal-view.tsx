@@ -18,7 +18,13 @@ import { usePresence, injectPresence } from "@/hooks/use-presence";
 import { useRealtimeEntityTypeEvent } from "@/contexts/realtime-context";
 import { MarkdownContent } from "@/components/markdown-content";
 import { TaskDag, type TaskDagTask, type TaskDagEdge } from "@/components/task-dag";
-import { normalizeNewlines, DOC_TYPE_I18N_KEYS } from "./utils";
+import { normalizeNewlines } from "./utils";
+import { useDocumentTypes } from "@/contexts/document-types-context";
+import {
+  documentTypeLabel,
+  resolveDocumentTypePresentation,
+  type ProjectDocumentType,
+} from "@/lib/document-types";
 import { getProposalsForIdeaAction, getTasksForProposalAction } from "./actions";
 import type { IdeaResponse } from "@/services/idea.service";
 import { clientLogger } from "@/lib/logger-client";
@@ -61,10 +67,11 @@ interface ProposalViewProps {
   onTaskClick?: (taskUuid: string) => void;
   onDocClick?: (doc: { title: string; type: string; content: string }) => void;
   initialProposals?: ProposalData[];
+  customTypes?: ProjectDocumentType[];
 }
 
 
-export function ProposalView({ idea, projectUuid, onTaskClick, onDocClick, initialProposals }: ProposalViewProps) {
+export function ProposalView({ idea, projectUuid, onTaskClick, onDocClick, initialProposals, customTypes }: ProposalViewProps) {
   const t = useTranslations("ideaTracker");
 
   const [proposals, setProposals] = useState<ProposalData[]>(initialProposals ?? []);
@@ -158,6 +165,7 @@ export function ProposalView({ idea, projectUuid, onTaskClick, onDocClick, initi
           projectUuid={projectUuid}
           onTaskClick={onTaskClick}
           onDocClick={onDocClick}
+          customTypes={customTypes}
         />
       ))}
     </div>
@@ -184,17 +192,21 @@ function ProposalContent({
   projectUuid,
   onTaskClick,
   onDocClick,
+  customTypes,
 }: {
   proposal: ProposalData;
   projectUuid: string;
   onTaskClick?: (taskUuid: string) => void;
   onDocClick?: (doc: { title: string; type: string; content: string }) => void;
+  customTypes?: ProjectDocumentType[];
 }) {
   const t = useTranslations("ideaTracker");
   const tRoot = useTranslations();
   const tProposals = useTranslations("proposals");
   const tTasks = useTranslations("tasks");
-  const tDocs = useTranslations("documents");
+  const tDocsRoot = useTranslations();
+  const context = useDocumentTypes();
+  const catalogTypes = customTypes ?? context.customTypes;
 
   const docDrafts = proposal.documentDrafts || [];
   const taskDrafts = proposal.taskDrafts || [];
@@ -312,9 +324,9 @@ function ProposalContent({
                   <ChevronLeft className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   <Badge
                     variant="outline"
-                    className="shrink-0 text-[10px] font-medium border-border text-muted-foreground bg-secondary px-2 py-0.5 font-mono"
+                    className={`shrink-0 text-[10px] font-medium border-border px-2 py-0.5 font-mono ${resolveDocumentTypePresentation(doc.type, catalogTypes).colorClass}`}
                   >
-                    {tDocs(DOC_TYPE_I18N_KEYS[doc.type] || "typeOther")}
+                    {documentTypeLabel(resolveDocumentTypePresentation(doc.type, catalogTypes), tDocsRoot)}
                   </Badge>
                   <span className="flex-1 min-w-0 text-left text-[13px] text-foreground truncate">
                     {doc.title}

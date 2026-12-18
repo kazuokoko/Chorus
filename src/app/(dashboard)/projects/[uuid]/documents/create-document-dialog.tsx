@@ -24,15 +24,30 @@ import {
 } from "@/components/ui/select";
 import { createDocumentAction } from "./actions";
 import { useCanEditProject } from "@/contexts/project-access-context";
+import { useDocumentTypes } from "@/contexts/document-types-context";
+import { DocTypeIcon } from "@/components/documents/doc-type-icon";
+import {
+  DOCUMENT_TYPE_CHOICES_BY_SURFACE,
+  documentTypeLabel,
+  getDocumentTypeChoices,
+  type ProjectDocumentType,
+} from "@/lib/document-types";
 
 interface CreateDocumentDialogProps {
   projectUuid: string;
   trigger?: React.ReactNode;
+  customTypes?: ProjectDocumentType[];
 }
 
-export function CreateDocumentDialog({ projectUuid, trigger }: CreateDocumentDialogProps) {
+export function CreateDocumentDialog({ projectUuid, trigger, customTypes }: CreateDocumentDialogProps) {
   const t = useTranslations();
   const canEdit = useCanEditProject();
+  const context = useDocumentTypes();
+  const catalogTypes = customTypes ?? context.customTypes;
+  const typeChoices = getDocumentTypeChoices(
+    catalogTypes,
+    DOCUMENT_TYPE_CHOICES_BY_SURFACE.create,
+  );
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -43,6 +58,7 @@ export function CreateDocumentDialog({ projectUuid, trigger }: CreateDocumentDia
   const [fileContent, setFileContent] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const selectedChoice = typeChoices.find((choice) => choice.key === type);
 
   const resetForm = () => {
     setTitle("");
@@ -149,17 +165,23 @@ export function CreateDocumentDialog({ projectUuid, trigger }: CreateDocumentDia
               {t("documents.typeLabel")}
             </Label>
             <Select value={type} onValueChange={setType}>
-              <SelectTrigger className="border-border focus:ring-primary">
+              <SelectTrigger id="doc-type" className="border-border focus:ring-primary">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="prd">PRD</SelectItem>
-                <SelectItem value="spec">Spec</SelectItem>
-                <SelectItem value="design">Design</SelectItem>
-                <SelectItem value="note">Note</SelectItem>
-                <SelectItem value="other">Other</SelectItem>
+                {typeChoices.map((choice) => (
+                  <SelectItem key={choice.key} value={choice.key}>
+                    {documentTypeLabel(choice, t)}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
+            {selectedChoice && selectedChoice.purpose && (
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <DocTypeIcon icon={selectedChoice.icon} className="h-3 w-3 shrink-0" />
+                <span>{selectedChoice.purpose}</span>
+              </p>
+            )}
           </div>
 
           <div className="space-y-2">
