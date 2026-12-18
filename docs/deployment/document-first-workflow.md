@@ -112,7 +112,7 @@ The resolved owning agent must hold the minimum orchestrator capabilities `docum
 Upgrade the server first, then CLI daemons/agents, **before enabling document-first on any project**:
 
 - New wake routing uses the canonical `document_workflow` trigger and `document:<documentUuid>` session anchor, with action-specific prompts for the eight agent-actionable `document_workflow_*` actions. The updated CLI (`cli/event-router.mjs`, `cli/prompts.mjs`, `cli/session-anchor.mjs`) recognizes these.
-- An older daemon ignores the server-delivered `sessionId` field and falls back to legacy Idea/entity routing, and does not know the `document_workflow` trigger/action prompts; wake delivery/interpretation may be degraded for document-first runs. Agents on old CLI builds should stay on idea-first until upgraded.
+- An older daemon ignores the server-delivered `sessionId` field and falls back to legacy Feature/entity routing, and does not know the `document_workflow` trigger/action prompts; wake delivery/interpretation may be degraded for document-first runs. Agents on old CLI builds should stay on idea-first until upgraded.
 - The agent-facing operating instructions are shipped in the core `chorus` skill on every host surface (`public/skill/`, `public/chorus-plugin/skills/`, Codex/OpenClaw/Kiro/Pi/dsh/Hermes ports); refresh installed skills so agents read the document-first section (snapshot binding, tool split, no input-document duplication, post-approval orchestration).
 - Server-side compatibility: generic `proposal_approved` / `proposal_rejected` agent wakes are suppressed for linked document-first proposals in favor of document-workflow-specific actions; idea-first proposal wakes are unchanged.
 - Existing CLI daemons that were already deployed with session-anchor support retain their behavior for idea-first; reinstall/update CLI clients to get document-workflow support.
@@ -135,5 +135,5 @@ Treat this migration as forward-only in production:
 - [ ] Partial unique index `document_workflow_run_one_active` present on `DocumentWorkflowRun`.
 - [ ] Legacy elaboration rounds have `targetType='idea'` and `targetUuid=ideaUuid`; no `ElaborationRound` row has a null `targetUuid`.
 - [ ] Project defaults: `documentFirstEnabled=false`, `defaultWorkflowType='idea_first'` for all pre-existing projects; disabling capability resets default; invalid combinations rejected.
-- [ ] Idea-first regression suites still pass and document-first tests pass (`npx vitest run src/services/__tests__/document-workflow.integration-checkpoint.test.ts --maxWorkers=1`).
+- [ ] Feature-first regression suites still pass and document-first tests pass (`npx vitest run src/services/__tests__/document-workflow.integration-checkpoint.test.ts --maxWorkers=1`).
 - [ ] CLI daemons upgraded before enabling document-first on a project; run a smoke start/import in a test project and confirm the assignee agent receives `document_workflow_survey_requested` under the `document:<documentUuid>` session anchor.

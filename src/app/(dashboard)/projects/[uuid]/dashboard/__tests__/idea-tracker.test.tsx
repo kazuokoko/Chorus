@@ -165,7 +165,7 @@ describe("IdeaTracker — emptiness tracks the live list (regression #1)", () =>
     render(<IdeaTracker {...baseProps} initialTrackerData={emptyTracker} />);
 
     // Empty state: the list's centered CTA is shown; no populated groups yet.
-    expect(screen.getByText("No ideas yet")).toBeTruthy();
+    expect(screen.getByText("No features yet")).toBeTruthy();
     expect(screen.queryByTestId("status-group")).toBeNull();
 
     // A new idea is created elsewhere → SSE fires → the list refetches.
@@ -177,7 +177,7 @@ describe("IdeaTracker — emptiness tracks the live list (regression #1)", () =>
     await waitFor(() => {
       expect(screen.getByTestId("status-group")).toBeTruthy();
     });
-    expect(screen.queryByText("No ideas yet")).toBeNull();
+    expect(screen.queryByText("No features yet")).toBeNull();
     expect(screen.getByRole("button", { name: "Start A Feature" })).toBeTruthy();
   });
 });
@@ -215,7 +215,7 @@ describe("IdeaTracker — adaptive default & stored override (regression #2)", (
     expect(screen.queryByTestId("stats-view")).toBeNull();
   });
 
-  it("defaults to the flat Ideas list for a project without derivation", () => {
+  it("defaults to the flat Features list for a project without derivation", () => {
     render(<IdeaTracker {...baseProps} initialTrackerData={flatTracker} />);
     expect(screen.getByTestId("status-group")).toBeTruthy();
     expect(screen.queryByTestId("lineage-tree")).toBeNull();
@@ -225,7 +225,7 @@ describe("IdeaTracker — adaptive default & stored override (regression #2)", (
 describe("IdeaTracker — switch stays reachable at zero ideas", () => {
   it("renders all three view options even when the project is empty", () => {
     render(<IdeaTracker {...baseProps} initialTrackerData={emptyTracker} />);
-    expect(screen.getByRole("button", { name: /Ideas/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Features/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Lineage/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Stats/ })).toBeTruthy();
   });
@@ -248,7 +248,7 @@ describe("IdeaTracker — project Viewer mode", () => {
         <IdeaTracker {...baseProps} initialTrackerData={emptyTracker} />
       </ProjectAccessProvider>,
     );
-    expect(screen.getByText("No ideas yet")).toBeTruthy();
+    expect(screen.getByText("No features yet")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Start A Feature" })).toBeNull();
   });
 

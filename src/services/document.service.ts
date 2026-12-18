@@ -199,7 +199,7 @@ export async function listDocuments({
 }
 
 // List Documents tied to one or more Proposals (e.g. all reports across an
-// Idea's approved Proposals). Returned with content so callers can render
+// Feature's approved Proposals). Returned with content so callers can render
 // Markdown without a follow-up `getDocument` per row.
 export async function listDocumentsByProposalUuids(
   companyUuid: string,
@@ -509,7 +509,7 @@ export async function importExternalDocument(
 // Encapsulates the report-only fan-out: document/created event, idea/updated
 // event, and the report_created Activity. Each step has its own try/catch so a
 // later failure cannot suppress an earlier success (and vice versa). Resolving
-// the parent Idea is gated on (a) the proposal being idea-rooted and (b) a
+// the parent Feature is gated on (a) the proposal being idea-rooted and (b) a
 // non-empty inputUuids array — anything else skips the idea-scoped events
 // without being treated as an error.
 async function emitReportSideEffects(
@@ -549,7 +549,7 @@ async function emitReportSideEffects(
   } catch (err) {
     docLogger.warn(
       { err, reportUuid, proposalUuid: params.proposalUuid },
-      "Failed to resolve parent Idea for report side effects",
+      "Failed to resolve parent Feature for report side effects",
     );
     return;
   }

@@ -26,7 +26,7 @@ const event = (overrides: Record<string, unknown> = {}) => ({
   actorType: "agent", actorUuid: "developer", action: "submitted", ...overrides,
 });
 
-describe("Idea Team lifecycle handoff", () => {
+describe("Feature Team lifecycle handoff", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.orchestrators.mockResolvedValue([{ ideaUuid: "idea", agentUuid: "orchestrator" }]);
@@ -52,9 +52,9 @@ describe("Idea Team lifecycle handoff", () => {
     const message = mocks.createBatch.mock.calls[0][0][0].message;
     expect(message).toContain("chorus_recommend_team_agent({ideaUuid, role:'review', proposalUuid:'proposal'})");
     expect(message).toContain("A human approves");
-    expect(message).toContain("only under human-requested YOLO for this Idea");
+    expect(message).toContain("only under human-requested YOLO for this Feature");
     expect(message).toContain("current-round PASS or PASS WITH NOTES VERDICT");
-    expect(message).not.toContain("whole-Idea code review");
+    expect(message).not.toContain("whole-Feature code review");
     expect(mocks.prisma.task.count).not.toHaveBeenCalled();
     expect(mocks.prisma.proposal.findMany).not.toHaveBeenCalled();
   });
@@ -63,12 +63,12 @@ describe("Idea Team lifecycle handoff", () => {
     {},
     { action: "status_changed", value: { status: "to_verify" } },
     { action: "status_changed", value: { to: "to_verify" } },
-  ])("routes task review and starts whole-Idea review when all other tasks are ready: %o", async (overrides) => {
+  ])("routes task review and starts whole-Feature review when all other tasks are ready: %o", async (overrides) => {
     await notifyIdeaTeamHandoff(event(overrides));
     const message = mocks.createBatch.mock.calls[0][0][0].message;
     expect(message).toContain("chorus_recommend_team_agent({ideaUuid, role:'review', taskUuid:'task'})");
     expect(message).toContain("verify only after a current-round PASS or PASS WITH NOTES VERDICT");
-    expect(message).toContain("whole-Idea code review via chorus_recommend_team_agent({ideaUuid, role:'review'}) without a taskUuid or proposalUuid target");
+    expect(message).toContain("whole-Feature code review via chorus_recommend_team_agent({ideaUuid, role:'review'}) without a taskUuid or proposalUuid target");
     expect(message).toContain("in parallel with task reviews");
     expect(message).toContain("not individual task verification");
     expect(mocks.prisma.proposal.findMany).toHaveBeenCalledWith({
@@ -82,12 +82,12 @@ describe("Idea Team lifecycle handoff", () => {
     });
   });
 
-  it("does not start whole-Idea review while another source proposal still has work", async () => {
+  it("does not start whole-Feature review while another source proposal still has work", async () => {
     mocks.prisma.task.count.mockResolvedValue(1);
     await notifyIdeaTeamHandoff(event());
     const message = mocks.createBatch.mock.calls[0][0][0].message;
     expect(message).toContain("Route the task review");
-    expect(message).not.toContain("whole-Idea code review");
+    expect(message).not.toContain("whole-Feature code review");
   });
 
   it("includes document-input source proposals and their fix tasks without repeating cycles", async () => {
@@ -107,7 +107,7 @@ describe("Idea Team lifecycle handoff", () => {
     });
   });
 
-  describe("Quick Tasks linked directly to the Idea (task.ideaUuid)", () => {
+  describe("Quick Tasks linked directly to the Feature (task.ideaUuid)", () => {
     type Row = { uuid: string; status: string; proposalUuid: string | null; ideaUuid: string | null };
     type Where = { uuid: { not: string }; status: { notIn: string[] }; OR: [{ proposalUuid: { in: string[] } }, { ideaUuid: string }] };
     // Evaluate the listener's count query against an in-memory task table so the
@@ -117,7 +117,7 @@ describe("Idea Team lifecycle handoff", () => {
       ((row.proposalUuid !== null && where.OR[0].proposalUuid.in.includes(row.proposalUuid)) || row.ideaUuid === where.OR[1].ideaUuid),
     ).length;
 
-    it("fires the whole-Idea handoff for a proposal-less Idea when its last linked task is submitted", async () => {
+    it("fires the whole-Feature handoff for a proposal-less Feature when its last linked task is submitted", async () => {
       mocks.prisma.proposal.findMany.mockResolvedValue([]);
       mocks.prisma.task.count.mockImplementation(countOver([
         { uuid: "task", status: "in_progress", proposalUuid: null, ideaUuid: "idea" },
@@ -131,7 +131,7 @@ describe("Idea Team lifecycle handoff", () => {
           OR: [{ proposalUuid: { in: [] } }, { ideaUuid: "idea" }],
         },
       });
-      expect(mocks.createBatch.mock.calls[0][0][0].message).toContain("For Idea(s) idea, also start the whole-Idea code review");
+      expect(mocks.createBatch.mock.calls[0][0][0].message).toContain("For Feature(s) idea, also start the whole-Feature code review");
     });
 
     it("does not fire early while another linked Quick Task is still open", async () => {
@@ -141,23 +141,23 @@ describe("Idea Team lifecycle handoff", () => {
         { uuid: "open-quick", status: "open", proposalUuid: null, ideaUuid: "idea" },
       ]));
       await notifyIdeaTeamHandoff(event());
-      expect(mocks.createBatch.mock.calls[0][0][0].message).not.toContain("whole-Idea code review");
+      expect(mocks.createBatch.mock.calls[0][0][0].message).not.toContain("whole-Feature code review");
     });
 
     it.each([
       ["a proposal task is submitted while a linked Quick Task is open", "proposal", { uuid: "open-quick", status: "in_progress", proposalUuid: null, ideaUuid: "idea" }],
       ["a linked Quick Task is submitted while a proposal task is open", null, { uuid: "open-proposal-task", status: "assigned", proposalUuid: "proposal", ideaUuid: null }],
-    ])("does not fire early for a mixed Idea when %s", async (_label, submittedProposal, other) => {
+    ])("does not fire early for a mixed Feature when %s", async (_label, submittedProposal, other) => {
       mocks.prisma.proposal.findMany.mockResolvedValue([{ uuid: "proposal" }]);
       mocks.prisma.task.count.mockImplementation(countOver([
         { uuid: "task", status: "in_progress", proposalUuid: submittedProposal, ideaUuid: submittedProposal ? null : "idea" },
         other as Row,
       ]));
       await notifyIdeaTeamHandoff(event());
-      expect(mocks.createBatch.mock.calls[0][0][0].message).not.toContain("whole-Idea code review");
+      expect(mocks.createBatch.mock.calls[0][0][0].message).not.toContain("whole-Feature code review");
     });
 
-    it("fires for a mixed Idea once proposal and linked tasks are all terminal", async () => {
+    it("fires for a mixed Feature once proposal and linked tasks are all terminal", async () => {
       mocks.prisma.proposal.findMany.mockResolvedValue([{ uuid: "proposal" }]);
       mocks.prisma.task.count.mockImplementation(countOver([
         { uuid: "task", status: "in_progress", proposalUuid: null, ideaUuid: "idea" },
@@ -165,29 +165,29 @@ describe("Idea Team lifecycle handoff", () => {
         { uuid: "other-quick", status: "to_verify", proposalUuid: null, ideaUuid: "idea" },
       ]));
       await notifyIdeaTeamHandoff(event());
-      expect(mocks.createBatch.mock.calls[0][0][0].message).toContain("For Idea(s) idea, also start the whole-Idea code review");
+      expect(mocks.createBatch.mock.calls[0][0][0].message).toContain("For Feature(s) idea, also start the whole-Feature code review");
     });
   });
 
-  it("checks each linked Idea separately", async () => {
+  it("checks each linked Feature separately", async () => {
     mocks.orchestrators.mockResolvedValue([{ ideaUuid: "idea", agentUuid: "orchestrator" }, { ideaUuid: "idea-2", agentUuid: "orchestrator" }]);
     mocks.prisma.task.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
     await notifyIdeaTeamHandoff(event());
     const message = mocks.createBatch.mock.calls[0][0][0].message;
-    expect(message).toContain("For Idea(s) idea, also start");
-    expect(message).not.toContain("For Idea(s) idea, idea-2, also start");
+    expect(message).toContain("For Feature(s) idea, also start");
+    expect(message).not.toContain("For Feature(s) idea, idea-2, also start");
     expect(mocks.prisma.task.count).toHaveBeenCalledTimes(2);
   });
 
-  it("only sends each orchestrator the whole-review instructions for their own Ideas", async () => {
+  it("only sends each orchestrator the whole-review instructions for their own Features", async () => {
     mocks.orchestrators.mockResolvedValue([{ ideaUuid: "idea", agentUuid: "orchestrator" }, { ideaUuid: "idea-2", agentUuid: "other-orchestrator" }]);
     mocks.prisma.task.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
     await notifyIdeaTeamHandoff(event());
     const notifications = mocks.createBatch.mock.calls[0][0];
-    expect(notifications[0].message).toContain("Team-managed Idea(s) idea:");
-    expect(notifications[0].message).toContain("For Idea(s) idea, also start");
-    expect(notifications[1].message).toContain("Team-managed Idea(s) idea-2:");
-    expect(notifications[1].message).not.toContain("whole-Idea code review");
+    expect(notifications[0].message).toContain("Team-managed Feature(s) idea:");
+    expect(notifications[0].message).toContain("For Feature(s) idea, also start");
+    expect(notifications[1].message).toContain("Team-managed Feature(s) idea-2:");
+    expect(notifications[1].message).not.toContain("whole-Feature code review");
   });
 
   it("leaves proposal approval development routing unchanged", async () => {

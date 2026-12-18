@@ -12,7 +12,7 @@
 
 OpenClaw plugin for [Chorus](https://github.com/Chorus-AIDLC/Chorus) — the AI-DLC (AI-Driven Development Lifecycle) collaboration platform.
 
-This plugin lets an OpenClaw agent participate in the full Chorus Idea → Proposal → Task → Execute → Verify workflow. It does two things at activation:
+This plugin lets an OpenClaw agent participate in the full Chorus Feature → Proposal → Task → Execute → Verify workflow. It does two things at activation:
 
 1. **Auto-registers the Chorus MCP server** in your OpenClaw config so the agent gains native `chorus__*` tools (no hand-wrapped tools — OpenClaw connects to Chorus over MCP directly).
 2. **Opens a persistent SSE connection** to Chorus and wakes the agent in-process (runs an embedded agent turn via `runEmbeddedAgent`) the moment a task is assigned, you are @mentioned, a proposal is approved/rejected, and more.
@@ -188,7 +188,7 @@ Skills are bundled under `skills/` and auto-discovered by OpenClaw. On OpenClaw 
 | `brainstorm` | `/brainstorm` | Optional divergent-then-convergent dialogue for fuzzy ideas (prelude to elaboration) |
 | `proposal` | `/proposal` | Create proposals with document + task drafts, manage the dependency DAG, validate and submit |
 | `develop` | `/develop` | Claim tasks, report work, manage sessions, and run wave-based execution |
-| `quick-dev` | `/quick-dev` | Skip Idea→Proposal — create tasks directly, execute, and verify |
+| `quick-dev` | `/quick-dev` | Skip Feature→Proposal — create tasks directly, execute, and verify |
 | `review` | `/review` | Approve/reject proposals, verify tasks, and manage project governance |
 | `yolo` | `/yolo` | Full-auto AI-DLC pipeline — from prompt to done |
 | `openspec-aware` | `/openspec-aware` | OpenSpec-mode authoring for PM workflows — the default whenever OpenSpec is usable (`openspec/` + CLI present, not disabled) |

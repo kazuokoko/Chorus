@@ -174,7 +174,7 @@ describe("MoveIdeaDialog", () => {
     // Wait for the target-project Select to render after projects load.
     const trigger = await findSelectTrigger();
     expect(trigger).toBeTruthy();
-    expect(screen.getByText("Move idea to a different project")).toBeTruthy();
+    expect(screen.getByText("Move feature to a different project")).toBeTruthy();
     // Confirm is disabled before any project selection.
     const confirm = screen.getByRole("button", { name: "Confirm move" }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
@@ -195,7 +195,7 @@ describe("MoveIdeaDialog", () => {
     // Counts surface in the preview block.
     await waitFor(() => {
       expect(
-        screen.getByText("Will move: 1 ideas (incl. derived), 2 proposals, 1 documents, 3 tasks, 7 activities."),
+        screen.getByText("Will move: 1 features (incl. derived), 2 proposals, 1 documents, 3 tasks, 7 activities."),
       ).toBeTruthy();
     });
     expect(screen.getByText("This action cannot be undone.")).toBeTruthy();
@@ -225,7 +225,7 @@ describe("MoveIdeaDialog", () => {
 
     await waitFor(() => {
       expect(toastSuccess).toHaveBeenCalledWith(
-        "Moved 1 ideas — 2 proposals, 1 documents, 3 tasks, 7 activities updated.",
+        "Moved 1 features — 2 proposals, 1 documents, 3 tasks, 7 activities updated.",
         expect.objectContaining({
           action: expect.objectContaining({
             label: "View",
@@ -331,17 +331,17 @@ describe("MoveIdeaDialog", () => {
       const warning = await screen.findByTestId("move-blocked-assignees");
       expect(warning.textContent).toContain("Some assignees don't have access to the target project");
       expect(warning.textContent).toContain("Bob");
-      expect(warning.textContent).toContain("(0 ideas, 2 tasks)");
+      expect(warning.textContent).toContain("(0 features, 2 tasks)");
       expect(warning.textContent).toContain("Wire the API");
       expect(warning.textContent).toContain("Write the tests");
       expect(warning.textContent).toContain("Leo");
-      expect(warning.textContent).toContain("(1 ideas, 0 tasks)");
+      expect(warning.textContent).toContain("(1 features, 0 tasks)");
       expect(warning.textContent).toContain("Root idea");
       expect(warning.textContent).toContain("Reassign or release these items first");
 
       // Counts still render, but Confirm stays disabled.
       expect(
-        screen.getByText("Will move: 1 ideas (incl. derived), 2 proposals, 1 documents, 3 tasks, 7 activities."),
+        screen.getByText("Will move: 1 features (incl. derived), 2 proposals, 1 documents, 3 tasks, 7 activities."),
       ).toBeTruthy();
       const confirm = screen.getByRole("button", { name: "Confirm move" }) as HTMLButtonElement;
       expect(confirm.disabled).toBe(true);

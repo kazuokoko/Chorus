@@ -348,7 +348,7 @@ const CASES: RouteCase[] = [
     run: (w) => h(ideaReleaseRoute.POST)(req("POST", `/api/ideas/${id("idea", w)}/release`), ctx({ uuid: id("idea", w) })) },
   { name: "PATCH /ideas/[uuid]/parent", level: "editor", service: svc.setIdeaParent,
     // The parent route reports every lookup failure as 400; a hidden idea matches it.
-    hidden: { status: 400, check: (j) => expect(JSON.stringify(j)).toContain("Idea not found") },
+    hidden: { status: 400, check: (j) => expect(JSON.stringify(j)).toContain("Feature not found") },
     run: (w) => h(ideaParentRoute.PATCH)(
       req("PATCH", `/api/ideas/${id("idea", w)}/parent`, { parentUuid: id("idea", w, 2) }), ctx({ uuid: id("idea", w) })) },
   { name: "PATCH /ideas/[uuid]/move", level: "editor", service: svc.moveIdea,

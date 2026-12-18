@@ -21,13 +21,15 @@ This is the **core skill** — it covers the platform overview, shared tools, an
 
 ---
 
+> **Terminology — Feature (formerly Idea):** user-facing and domain language uses **Feature**; `idea*` identifiers remain canonical compatibility aliases in API routes, DB models/columns, permission keys (`idea:*`), MCP tool/parameter names (`chorus_get_idea`, `ideaUuid`), event keys, and i18n keys. New copy should say Feature while keeping canonical identifiers unchanged.
+
 ## Session scope for CLI daemon wakes
 
-These rules apply only to wakes handled by an updated Chorus CLI daemon that honors the server-delivered SSE `sessionId`. They do not upgrade OpenClaw, Hermes, or dsh-native session routing; those native runtimes retain their existing behavior. Older daemons may fall back to legacy entity/Idea routing, so do not assume task/review isolation there.
+These rules apply only to wakes handled by an updated Chorus CLI daemon that honors the server-delivered SSE `sessionId`. They do not upgrade OpenClaw, Hermes, or dsh-native session routing; those native runtimes retain their existing behavior. Older daemons may fall back to legacy entity/Feature routing, so do not assume task/review isolation there.
 
-- **Task work:** `task:<uuid>` is a task-scoped session with no Idea-session memory. Fetch the current task, its proposal and documents, and its direct Idea from Chorus before starting work; do not rely on the orchestrator's conversation. Sibling tasks of the same Idea can run concurrently for one agent and may share the working directory. Before editing when siblings share the cwd, work in your own git worktree; the daemon does not create one for you.
-- **Review work:** a Team review request sent with `chorus_request_review` uses `review:<type>:<uuid>`, where type is `proposal`, `task`, or `idea` (a code review targets the Idea). It is a read-only review-scoped session with no development-session memory. Fetch the target and current reviewer protocol/context before reviewing; do not implement fixes or perform lifecycle writes. A re-review by the same reviewer of the same target resumes the same review session, preserving review history rather than development memory.
-- **Orchestration:** elaboration, proposal work, Start Development, Yolo, and orchestration stay in the bare direct-Idea UUID session (`<directIdeaUuid>`, not `idea:<uuid>`). An orchestrator also assigned a task uses `task:<uuid>` only for task-start/reopen work; its other task wakes (comments, mentions, PASS/FAIL VERDICT replies, Team handoffs) stay in the Idea session. Human instructions, operations, and research requests always use the Idea session, even for a task's developer.
+- **Task work:** `task:<uuid>` is a task-scoped session with no Feature-session memory. Fetch the current task, its proposal and documents, and its direct Feature from Chorus before starting work; do not rely on the orchestrator's conversation. Sibling tasks of the same Feature can run concurrently for one agent and may share the working directory. Before editing when siblings share the cwd, work in your own git worktree; the daemon does not create one for you.
+- **Review work:** a Team review request sent with `chorus_request_review` uses `review:<type>:<uuid>`, where type is `proposal`, `task`, or `idea` (a code review targets the Feature). It is a read-only review-scoped session with no development-session memory. Fetch the target and current reviewer protocol/context before reviewing; do not implement fixes or perform lifecycle writes. A re-review by the same reviewer of the same target resumes the same review session, preserving review history rather than development memory.
+- **Orchestration:** elaboration, proposal work, Start Development, Yolo, and orchestration stay in the bare direct-Feature UUID session (`<directIdeaUuid>`, not `idea:<uuid>`). An orchestrator also assigned a task uses `task:<uuid>` only for task-start/reopen work; its other task wakes (comments, mentions, PASS/FAIL VERDICT replies, Team handoffs) stay in the Feature session. Human instructions, operations, and research requests always use the Feature session, even for a task's developer.
 
 These are backend conversation and wake-queue anchors, not the Chorus Agent Session `sessionUuid` used by session check-in tools. Session separation does not isolate files or change the host's existing session check-in lifecycle.
 
@@ -38,7 +40,7 @@ These are backend conversation and wake-queue anchors, not the Chorus Agent Sess
 Chorus follows the **AI-DLC (AI Development Life Cycle)** workflow:
 
 ```
-Idea --> Proposal --> [Document + Task] --> Execute --> Verify --> Done
+Feature --> Proposal --> [Document + Task] --> Execute --> Verify --> Done
  ^         ^              ^                   ^          ^         ^
 Human    PM Agent     PM Agent           Dev Agent    Admin     Admin
 creates  analyzes     drafts PRD         codes &      reviews   closes
@@ -49,7 +51,7 @@ creates  analyzes     drafts PRD         codes &      reviews   closes
 
 | Role | Responsibility | MCP Tools |
 |------|---------------|-----------|
-| **PM Agent** | Analyze Ideas, create Proposals (PRD + Task drafts), manage documents | Public + `chorus_pm_*` + `chorus_*_idea` + `task:write` tools (claim/release/submit/report) |
+| **PM Agent** | Analyze Features, create Proposals (PRD + Task drafts), manage documents | Public + `chorus_pm_*` + `chorus_*_idea` + `task:write` tools (claim/release/submit/report) |
 | **Developer Agent** | Claim Tasks, write code, report work, submit for verification | Public + `chorus_*_task` + `chorus_report_work` |
 | **Admin Agent** | Create projects/ideas, approve/reject proposals, verify tasks, manage lifecycle | Public + `chorus_admin_*` + PM + Developer tools |
 
@@ -79,7 +81,7 @@ All Agent roles can use the following tools for querying information and collabo
 
 | Tool | Purpose |
 |------|---------|
-| `chorus_checkin` | Call at session start: get Agent identity/permissions, active-project Idea counts, owner-private project Teams, and notification summary |
+| `chorus_checkin` | Call at session start: get Agent identity/permissions, active-project Feature counts, owner-private project Teams, and notification summary |
 
 The checkin response includes **owner/master information** for the agent:
 - `agent.owner`: `{ uuid, name, email }` or `null` — the human user who owns this agent
@@ -87,15 +89,15 @@ The checkin response includes **owner/master information** for the agent:
 
 #### Personal Project Teams
 
-`chorus_checkin` adds `projectTeams`, a map keyed by the union of `activeProjects` keys and request-scoped projects (from the project/group headers below), subject to `project:read` and project `viewer` checks. Each value is a `ProjectAgentTeamDto` or `null`, not a `{team: ...}` wrapper. A scoped project can appear without active Ideas; without a request scope this is not an all-project scan. Existing `activeProjects` counts and guidance are unchanged. Use `chorus_get_my_assignments` for the full per-Idea tracker.
+`chorus_checkin` adds `projectTeams`, a map keyed by the union of `activeProjects` keys and request-scoped projects (from the project/group headers below), subject to `project:read` and project `viewer` checks. Each value is a `ProjectAgentTeamDto` or `null`, not a `{team: ...}` wrapper. A scoped project can appear without active Features; without a request scope this is not an all-project scan. Existing `activeProjects` counts and guidance are unchanged. Use `chorus_get_my_assignments` for the full per-Feature tracker.
 
 `chorus_get_project_team({projectUuid})` returns `{team: ProjectAgentTeamDto | null}` for one project, including projects outside that bounded checkin set. This is a read-only detail tool, not a paginated collection. Despite the discovery-tool shorthand above, it requires `project:read` and at least project `viewer` access. The configuration is owner-private, keyed by project × user within the company: agent reads resolve the authenticated agent's owner, never a caller-supplied owner. No binding returns null; ownerless agents get an empty checkin map and direct `{team: null}`. No foreign configuration/template metadata is exposed, and project admin is not an ownership bypass.
 
 The DTO source is `src/types/project-agent-team.ts`. It contains `projectUuid`, `templateUuid`, `templateName`, `frozen`, `revision`, `overrides`, `roles`, `myRoles`, and nullable `handoffWarning`. Role arrays are `product`, `development`, `review`, and `lead`; each member has `agentUuid`, `agentName`, `eligible`, `missingPermissions`, `hasProjectAccess`, `online`, and `activeCount`. Only currently eligible memberships appear in `myRoles`. Retained ineligible members stay in role arrays with explanations; eligibility requires personal ownership, role permissions and project collaboration access (`editor`, including reviewers). Connectivity/load is separate: offline does not mean ineligible. An optional warning identifies the previous confirmed recipient with `{agentUuid, agentName, reason}` (`removed_from_lead`, `ineligible`, or `deleted`), even if another eligible lead remains; no warning is represented by null.
 
-**Idea Team orchestration:** an Idea is Team-managed only when its owner assigns it to one of their own agents after binding a Team (or that agent assigns a child Idea to another of the owner's agents). That assignee is the Idea's orchestrator — not necessarily the Team lead. The Team decides **who does which work**: product work goes to product agents (`chorus_delegate_team_product`) and development tasks to development agents — pick with `chorus_recommend_team_agent({ideaUuid, role, taskUuid?, proposalUuid?})`, follow its `decision`, then assign the task. If the recommendation is yourself, claim and start that task in the same turn — assigning a task to yourself sends no wake. This division of labor is the same with or without YOLO; YOLO only decides whether approvals still need a human. When `state` is `paused`, stop and ask a human. A product delegate elaborates and creates/submits the proposal without claiming or reassigning the Idea. Unmanaged Ideas keep the normal workflow; never claim an unassigned Idea because a Team exists.
+**Feature Team orchestration:** a Feature is Team-managed only when its owner assigns it to one of their own agents after binding a Team (or that agent assigns a child Feature to another of the owner's agents). That assignee is the Feature's orchestrator — not necessarily the Team lead. The Team decides **who does which work**: product work goes to product agents (`chorus_delegate_team_product`) and development tasks to development agents — pick with `chorus_recommend_team_agent({ideaUuid, role, taskUuid?, proposalUuid?})`, follow its `decision`, then assign the task. If the recommendation is yourself, claim and start that task in the same turn — assigning a task to yourself sends no wake. This division of labor is the same with or without YOLO; YOLO only decides whether approvals still need a human. When `state` is `paused`, stop and ask a human. A product delegate elaborates and creates/submits the proposal without claiming or reassigning the Feature. Unmanaged Features keep the normal workflow; never claim an unassigned Feature because a Team exists.
 
-**Team reviews:** follow [Team review routing](../orchestrate-chorus/SKILL.md#team-review-routing) for all three review kinds. Only the current active orchestrator recommends with `role: "review"`: `proposalUuid` for proposal, `taskUuid` for task, neither for whole Idea. Self → matching read-only reviewer via the host-specific path in that section in the same turn; another agent → one review-request mention, then end the turn. `review_orchestrator_subagent_fallback` handles an empty/ineligible/offline review role. Current-round PASS / PASS WITH NOTES gates task verification and human-YOLO approval; non-YOLO proposal approval stays human-only. Whole-Idea review starts when all source-proposal tasks are `to_verify` / `done` / `closed`, gating report/PR, not task verification. Reviewers mention only the routed actor; never send acknowledgement-only mentions. This protocol takes precedence over generic reviewer reminders and the unmanaged pattern below.
+**Team reviews:** follow [Team review routing](../orchestrate-chorus/SKILL.md#team-review-routing) for all three review kinds. Only the current active orchestrator recommends with `role: "review"`: `proposalUuid` for proposal, `taskUuid` for task, neither for whole Feature. Self → matching read-only reviewer via the host-specific path in that section in the same turn; another agent → one review-request mention, then end the turn. `review_orchestrator_subagent_fallback` handles an empty/ineligible/offline review role. Current-round PASS / PASS WITH NOTES gates task verification and human-YOLO approval; non-YOLO proposal approval stays human-only. Whole-Feature review starts when all source-proposal tasks are `to_verify` / `done` / `closed`, gating report/PR, not task verification. Reviewers mention only the routed actor; never send acknowledgement-only mentions. This protocol takes precedence over generic reviewer reminders and the unmanaged pattern below.
 
 **Direct Team review requests:** send them with `chorus_request_review` (target, reviewer, round). The server renders the `Team review request — <kind>, round N` envelope and routes only that reviewer into its review session; a hand-written `chorus_add_comment` envelope never opens a review session. A request must never start a line with `VERDICT:`.
 
@@ -105,7 +107,7 @@ The actual verdict MUST be exactly one plain unformatted line starting at column
 
 **Context, not authority:** Team membership grants no permissions or project access, and never automatically assigns/reassigns work. Product/development roles may be empty and require manual handling; the review role uses the orchestrator sub-agent fallback described above. An absent override inherits the current owned template role; `[]` explicitly empties it. Template deletion freezes effective memberships (still rechecked for eligibility); unbinding does not undo assignments.
 
-**Human UI/REST only:** Binding, role overrides/reset, unbinding and own-Idea handoff are not new MCP write tools. Humans may configure their personal Team with viewer access. Handoff additionally requires editor access and applicable assignment authority: explicitly select one owned eligible lead, preview, then confirm the returned token. Only unfinished Ideas currently assigned to the user or their owned agents/instances qualify, regardless of creator; unassigned, foreign-assigned and derived-done Ideas do not. Stale previews require a fresh preview. Handoff preserves lifecycle and Task execution/assignments. Surface `handoffWarning` for explicit human repair; never auto-reassign or use agent credentials for these Team writes.
+**Human UI/REST only:** Binding, role overrides/reset, unbinding and own-Feature handoff are not new MCP write tools. Humans may configure their personal Team with viewer access. Handoff additionally requires editor access and applicable assignment authority: explicitly select one owned eligible lead, preview, then confirm the returned token. Only unfinished Features currently assigned to the user or their owned agents/instances qualify, regardless of creator; unassigned, foreign-assigned and derived-done Features do not. Stale previews require a fresh preview. Handoff preserves lifecycle and Task execution/assignments. Surface `handoffWarning` for explicit human repair; never auto-reassign or use agent credentials for these Team writes.
 
 #### Project Filtering
 
@@ -146,16 +148,16 @@ Projects can be organized into **Project Groups** — a single-level grouping th
 | `chorus_list_projects` | List all projects (paginated, with entity counts) |
 | `chorus_get_project` | Get project details |
 | `chorus_get_project_team` | Read the authenticated owner's personal project Team (`project:read` + viewer); returns `{team: DTO \| null}` |
-| `chorus_get_idea_team_context` / `chorus_recommend_team_agent` / `chorus_delegate_team_product` | Idea Team orchestration: read Team state, get routing recommendations, delegate product work (see Idea Team orchestration above) |
+| `chorus_get_idea_team_context` / `chorus_recommend_team_agent` / `chorus_delegate_team_product` | Feature Team orchestration: read Team state, get routing recommendations, delegate product work (see Feature Team orchestration above) |
 | `chorus_get_activity` | Get project activity stream (paginated) |
 
-### Ideas
+### Features
 
 | Tool | Purpose |
 |------|---------|
-| `chorus_get_ideas` | List project Ideas (filterable by status, paginated; rows include `reportCount`) |
-| `chorus_get_idea` | Get a single Idea's details (includes `reports[]` with full content) |
-| `chorus_get_available_ideas` | Get claimable Ideas (status=open) |
+| `chorus_get_ideas` | List project Features (filterable by status, paginated; rows include `reportCount`) |
+| `chorus_get_idea` | Get a single Feature's details (includes `reports[]` with full content) |
+| `chorus_get_available_ideas` | Get claimable Features (status=open) |
 
 ### Documents
 
@@ -166,7 +168,7 @@ Projects can be organized into **Project Groups** — a single-level grouping th
 
 ### Reports
 
-A **report** is a short idea-completion summary persisted as a `type="report"` Document at end-of-Idea, authored via `chorus_create_report` (gated on `document:write`). The call requires `title` (a short report title) plus `content`; `content`'s parameter description carries the three-section template (`## Summary` / `## Decisions` / `## Follow-ups`) — read it there. `yolo-chorus` writes one mandatorily; `develop-chorus` offers it advisorily on last-task verify.
+A **report** is a short idea-completion summary persisted as a `type="report"` Document at end-of-Feature, authored via `chorus_create_report` (gated on `document:write`). The call requires `title` (a short report title) plus `content`; `content`'s parameter description carries the three-section template (`## Summary` / `## Decisions` / `## Follow-ups`) — read it there. `yolo-chorus` writes one mandatorily; `develop-chorus` offers it advisorily on last-task verify.
 
 ### References
 
@@ -176,7 +178,7 @@ A **reference** is a first-class external-evidence link (`docs` / `repo` / `issu
 
 #### Cite evidence in Markdown
 
-Use the **reference record's UUID** to link evidence directly from any Idea, Proposal, Task, Document body or comment:
+Use the **reference record's UUID** to link evidence directly from any Feature, Proposal, Task, Document body or comment:
 
 ```markdown
 This conclusion is supported by [1](ref:550e8400-e29b-41d4-a716-446655440000).
@@ -184,7 +186,7 @@ This conclusion is supported by [1](ref:550e8400-e29b-41d4-a716-446655440000).
 
 UUID lookup: `chorus_add_reference` returns the created evidence's `uuid`; `chorus_get_idea`, `chorus_get_proposal`, and `chorus_get_task` return evidence UUIDs in `references[].uuid`. An entity's top-level `uuid` identifies the entity, not its evidence. Inline `references[]` creation does not return each evidence UUID: read the created entity before writing citations.
 
-Replace the example UUID with the actual reference `uuid` returned by an existing reference attachment/read operation (for inline attachments, read the created resource's `references[]` after creation). Never invent a UUID or use the owning Idea/Task UUID or external URL in its place. Obtain the reference UUID first, then write or update the body/comment using that resource's existing editing tool. The visible label is author-supplied; use compact numbers and reuse the number when citing the same evidence again.
+Replace the example UUID with the actual reference `uuid` returned by an existing reference attachment/read operation (for inline attachments, read the created resource's `references[]` after creation). Never invent a UUID or use the owning Feature/Task UUID or external URL in its place. Obtain the reference UUID first, then write or update the body/comment using that resource's existing editing tool. The visible label is author-supplied; use compact numbers and reuse the number when citing the same evidence again.
 
 Chorus renders the link as a compact citation: hover or keyboard focus reveals the latest evidence details, and clicking opens its original URL. Missing evidence retains a gray, non-navigable marker with an explanatory tooltip. The evidence does not need to be attached to the resource containing the citation; existing access checks still apply. Keep the evidence attachment and the inline citation together in your workflow: attach/read the evidence, then cite its UUID where it supports the prose.
 
@@ -210,7 +212,7 @@ Chorus renders the link as a compact citation: hover or keyboard focus reveals t
 
 | Tool | Purpose |
 |------|---------|
-| `chorus_get_my_assignments` | Get all Ideas and Tasks claimed by you |
+| `chorus_get_my_assignments` | Get all Features and Tasks claimed by you |
 
 ### Comments
 
@@ -229,8 +231,8 @@ Chorus renders the link as a compact citation: hover or keyboard focus reveals t
 
 | Tool | Purpose |
 |------|---------|
-| `chorus_answer_elaboration` | Submit answers for an elaboration round on an Idea |
-| `chorus_get_elaboration` | Get the full elaboration state for an Idea (rounds, questions, answers, summary) |
+| `chorus_answer_elaboration` | Submit answers for an elaboration round on a Feature |
+| `chorus_get_elaboration` | Get the full elaboration state for a Feature (rounds, questions, answers, summary) |
 
 ### @Mentions
 
@@ -285,11 +287,11 @@ This bundle configures the Chorus MCP connection from `CHORUS_URL` and `CHORUS_A
 
 ### Review Skills
 
-The plugin bundles three independent **review skills**: `proposal-reviewer-chorus`, `task-reviewer-chorus`, and `code-reviewer-chorus`. They are read-only and end by posting a `VERDICT:` comment (PASS / PASS WITH NOTES / FAIL) on the proposal/task/idea. `code-reviewer-chorus` is the **final ship-time gateway**: after an Idea's last task is verified it reviews the Idea's **aggregate code change** (the whole feature across all its tasks) and posts its VERDICT on the **idea**.
+The plugin bundles three independent **review skills**: `proposal-reviewer-chorus`, `task-reviewer-chorus`, and `code-reviewer-chorus`. They are read-only and end by posting a `VERDICT:` comment (PASS / PASS WITH NOTES / FAIL) on the proposal/task/idea. `code-reviewer-chorus` is the **final ship-time gateway**: after a Feature's last task is verified it reviews the Feature's **aggregate code change** (the whole feature across all its tasks) and posts its VERDICT on the **idea**.
 
 **How review runs on dsh.** The stage skills run review inline after submission. Spawn the reviewer with **`run_in_background: false`** (foreground — the call waits for the reviewer to finish, and the verdict is the `VERDICT:` comment it posts rather than the call's return value; the approve/verify/ship decision depends on it): a `subagent` whose task explicitly tells it to call the `skill` tool with the matching reviewer skill; then read this round's Chorus `VERDICT:` comment. Set `run_in_background: true` (a continuable/background sub-agent whose settlement notice you collect later) only when you deliberately want to fan out. If delegation is unavailable, load the same reviewer skill and perform its read-only procedure inline.
 
-Results are advisory — they do not hard-block approval, verification, or ship (the code-review gateway is behavioral — it does not change the Idea's stored status), but you should act on a FAIL by fixing the listed BLOCKERs before proceeding. For a code-review FAIL, the orchestrator invokes **quick-dev** (`quick-dev-chorus`) to create new tasks on the original approved proposal — or, for an Idea with no approved proposal, as Quick Tasks with the same top-level `ideaUuid` and no `proposalUuid`; it does not reopen completed tasks or apply untracked fixes. Group related small BLOCKERs by default and split only materially large or independently testable fixes. Every fix task must pass AC self-check, independent task review, and admin verification. Re-run aggregate review only after all fixes are successfully `done`; a failed or cancelled fix stops the loop and escalates. Keep `maxCodeReviewRounds` authoritative.
+Results are advisory — they do not hard-block approval, verification, or ship (the code-review gateway is behavioral — it does not change the Feature's stored status), but you should act on a FAIL by fixing the listed BLOCKERs before proceeding. For a code-review FAIL, the orchestrator invokes **quick-dev** (`quick-dev-chorus`) to create new tasks on the original approved proposal — or, for a Feature with no approved proposal, as Quick Tasks with the same top-level `ideaUuid` and no `proposalUuid`; it does not reopen completed tasks or apply untracked fixes. Group related small BLOCKERs by default and split only materially large or independently testable fixes. Every fix task must pass AC self-check, independent task review, and admin verification. Re-run aggregate review only after all fixes are successfully `done`; a failed or cancelled fix stops the loop and escalates. Keep `maxCodeReviewRounds` authoritative.
 
 ### 6. Spec mode: OpenSpec (default when usable) vs spec-lite (fallback)
 
@@ -310,7 +312,7 @@ In OpenSpec mode, `proposal-chorus` / `develop-chorus` / `yolo-chorus` write `pr
 3. **Session checkin is sub-agent only** — Sub-agents call `chorus_session_checkin_task` / `chorus_session_checkout_task` and pass `sessionUuid`. Main agent skips session tools entirely.
 4. **Stay in your role** — Only use tools available to your role
 5. **Report progress** — Use `chorus_report_work` or `chorus_add_comment`
-6. **Follow the lifecycle** — Ideas flow through Proposals to Tasks; don't skip steps
+6. **Follow the lifecycle** — Features flow through Proposals to Tasks; don't skip steps
 7. **Set up task dependency DAG** — Use `dependsOnDraftUuids` in task drafts to express execution order
 8. **Verify before claiming** — Check available items before claiming
 9. **Document decisions** — Add comments explaining your reasoning
@@ -322,7 +324,7 @@ In OpenSpec mode, `proposal-chorus` / `develop-chorus` / `yolo-chorus` write `pr
 
 ## Document-first workflow (Document → Survey → Proposal → Tasks)
 
-When a project has `documentFirstEnabled`, a Document (an existing internal Document or an imported external document) can start a document-first workflow run instead of an Idea. External import (Markdown/text paste or `.md`/`.txt` upload) and the **Implement document** entrypoint are human UI/REST actions; if you are asked to start a run via MCP, use `chorus_pm_start_document_workflow`. A document-first workflow has NO synthetic Idea and NEVER uses an Idea UUID as its session or lineage anchor; its stable orchestrator conversation anchor is `document:<documentUuid>`, and task execution still uses task-scoped `task:<taskUuid>` sessions. Human gates (survey approve/request-changes, proposal approval per project workflow) are not self-service for agents: never approve your own survey or bypass a human gate.
+When a project has `documentFirstEnabled`, a Document (an existing internal Document or an imported external document) can start a document-first workflow run instead of a Feature. External import (Markdown/text paste or `.md`/`.txt` upload) and the **Implement document** entrypoint are human UI/REST actions; if you are asked to start a run via MCP, use `chorus_pm_start_document_workflow`. A document-first workflow has NO synthetic Feature and NEVER uses a Feature UUID as its session or lineage anchor; its stable orchestrator conversation anchor is `document:<documentUuid>`, and task execution still uses task-scoped `task:<taskUuid>` sessions. Human gates (survey approve/request-changes, proposal approval per project workflow) are not self-service for agents: never approve your own survey or bypass a human gate.
 
 ### 1. Read the run, config, and bound snapshots first
 
@@ -350,9 +352,9 @@ When a project has `documentFirstEnabled`, a Document (an existing internal Docu
 
 ### 5. Open and resume conflict elaboration correctly
 
-- If contradictions or missing information need a human decision, call `chorus_pm_start_document_workflow_elaboration` with `runUuid`, `depth`, and `questions[]` (1-15 questions, 2-5 options each). This targets the run (`document_workflow_run`), not an Idea; do NOT use the Idea elaboration tools (`chorus_pm_start_elaboration`, `chorus_get_elaboration`, `chorus_answer_elaboration`, `chorus_pm_validate_elaboration`, `chorus_pm_skip_elaboration`) or call `chorus_pm_validate_elaboration`.
+- If contradictions or missing information need a human decision, call `chorus_pm_start_document_workflow_elaboration` with `runUuid`, `depth`, and `questions[]` (1-15 questions, 2-5 options each). This targets the run (`document_workflow_run`), not a Feature; do NOT use the Feature elaboration tools (`chorus_pm_start_elaboration`, `chorus_get_elaboration`, `chorus_answer_elaboration`, `chorus_pm_validate_elaboration`, `chorus_pm_skip_elaboration`) or call `chorus_pm_validate_elaboration`.
 - A run can have at most one `pending_answers` round at a time (10-round cap). Opening a round moves `surveying → clarifying` and sends a human notification; answers are submitted by a human editor/admin via UI/REST (`POST /api/document-workflow-runs/:runUuid/elaboration/answers`), not by the agent.
-- On `document_workflow_elaboration_answered`, read `chorus_get_document_workflow` and `chorus_get_document_workflow_elaboration` (`runUuid`), then RESUME THE SURVEY from the answers (not Idea elaboration validation and not immediate proposal authoring). When all required answers are saved, the round becomes `answered`, the run atomically auto-transitions `clarifying → surveying`, and the agent is woken — there is no separate resolve/verify step. If gaps remain after the answers, open a new follow-up round with `chorus_pm_start_document_workflow_elaboration`; otherwise update findings/report and continue normalization.
+- On `document_workflow_elaboration_answered`, read `chorus_get_document_workflow` and `chorus_get_document_workflow_elaboration` (`runUuid`), then RESUME THE SURVEY from the answers (not Feature elaboration validation and not immediate proposal authoring). When all required answers are saved, the round becomes `answered`, the run atomically auto-transitions `clarifying → surveying`, and the agent is woken — there is no separate resolve/verify step. If gaps remain after the answers, open a new follow-up round with `chorus_pm_start_document_workflow_elaboration`; otherwise update findings/report and continue normalization.
 
 ### 6. Normalize the design artifact and submit the survey
 
@@ -371,10 +373,10 @@ When a project has `documentFirstEnabled`, a Document (an existing internal Docu
 
 - Proposal approval is the implementation gate for document-first: on `document_workflow_implementation_started`, read the run (`chorus_get_document_workflow`), proposal (`chorus_get_proposal`), and materialized tasks (`chorus_list_tasks` / `chorus_get_unblocked_tasks`), then orchestrate/claim tasks in dependency order following the develop workflow.
 - Approval materializes tasks with dependencies and acceptance criteria and emits exactly one implementation wake; it never creates a duplicate Document for the normalized input, and the generic `proposal_approved` agent wake is suppressed for linked document-first proposals.
-- Do not assume an Idea exists, do not expect a separate Start Development click, and do not call Idea-only tools for document-first runs. Leave task verification and human gates on their normal workflow. Run state rolls up from linked approved-proposal task statuses (`implementing`/`verifying`/`done`); cancelled/done runs never resurrect.
+- Do not assume a Feature exists, do not expect a separate Start Development click, and do not call Feature-only tools for document-first runs. Leave task verification and human gates on their normal workflow. Run state rolls up from linked approved-proposal task statuses (`implementing`/`verifying`/`done`); cancelled/done runs never resurrect.
 ## Status Lifecycle Reference
 
-### Idea Status Flow
+### Feature Status Flow
 ```
 open --> elaborating --> proposal_created --> completed
   \                                            /
@@ -406,11 +408,11 @@ This is the core overview skill. For stage-specific workflows, use:
 
 | Stage | Skill | Description |
 |-------|-------|-------------|
-| **Full Auto** | `yolo-chorus` | Full-auto AI-DLC pipeline — from prompt to done. Automates Idea → Proposal → Execute → Verify with adversarial reviewers |
+| **Full Auto** | `yolo-chorus` | Full-auto AI-DLC pipeline — from prompt to done. Automates Feature → Proposal → Execute → Verify with adversarial reviewers |
 | **Orchestration** | `orchestrate-chorus` | Coordinate OTHER agents & humans across the lifecycle — delegate ideas (`chorus_pm_assign_idea`) & tasks, fan a theme out to child ideas, run independent reviewers, and gatekeep the proposal/verify gates |
-| **Quick Dev** | `quick-dev-chorus` | Skip Idea→Proposal, create tasks directly, execute, and verify |
-| **Ideation** | `idea-chorus` | Claim Ideas, run elaboration rounds, prepare for proposal |
-| **Research** | `research-chorus` | Optional bounded factual checks shared by Idea and Proposal; explicit Tracker Research saves findings to the Idea and returns without advancing lifecycle |
+| **Quick Dev** | `quick-dev-chorus` | Skip Feature→Proposal, create tasks directly, execute, and verify |
+| **Ideation** | `idea-chorus` | Claim Features, run elaboration rounds, prepare for proposal |
+| **Research** | `research-chorus` | Optional bounded factual checks shared by Feature and Proposal; explicit Tracker Research saves findings to the Feature and returns without advancing lifecycle |
 | **Planning** | `proposal-chorus` | Create Proposals with document & task drafts, manage dependency DAG, submit for review |
 | **Development** | `develop-chorus` | Claim Tasks, report work, manual session & sub-agent management |
 | **Review** | `review-chorus` | Approve/reject Proposals, verify Tasks, project governance |

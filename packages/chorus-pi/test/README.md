@@ -194,11 +194,11 @@ Implement a "hello world" API endpoint at GET /hello that returns {"message":"he
 ```
 
 Expected, in order:
-1. Idea created → elaboration (auto-answered)
+1. Feature created → elaboration (auto-answered)
 2. Proposal drafted (PRD + task DAG) → submitted → reviewer nudge → `chorus-proposal-reviewer` spawned → VERDICT
 3. Proposal approved → tasks claimed → workers spawned (each gets an auto-injected session) → code written → submitted for verify → `chorus-task-reviewer` spawned → VERDICT
 4. Tasks verified → last task triggers `chorus-code-reviewer` over the idea's aggregate change → VERDICT
-5. Completion report + Idea closed
+5. Completion report + Feature closed
 
 This exercises every extension event and every skill. If it completes with all VERDICTs PASS, the port is functionally equivalent to the Claude Code plugin.
 

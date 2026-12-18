@@ -36,8 +36,9 @@ interface ResourceInput {
 export class McpResourceNotFoundError extends Error {}
 
 function notFound(toolName: string, entityType: string, entityUuid: string): never {
-  let text = `${entityType[0].toUpperCase()}${entityType.slice(1)} not found`;
-  if (toolName === "chorus_add_comment" || toolName === "chorus_request_review") text = `${entityType} not found`;
+  const label = entityType === "idea" ? "feature" : entityType;
+  let text = `${label[0].toUpperCase()}${label.slice(1)} not found`;
+  if (toolName === "chorus_add_comment" || toolName === "chorus_request_review") text = `${label} not found`;
   if (toolName === "chorus_admin_move_project_to_group") text = "Project or project group not found";
   if (toolName === "chorus_admin_delete_project_group") text = "Project group not found";
   // The only project chorus_move_idea names is its target; a hidden target

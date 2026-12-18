@@ -2,6 +2,8 @@
 
 This document covers all tools provided by the Chorus MCP Server, including tool names, descriptions, input parameters, and output formats.
 
+> **Naming alias — Feature (formerly Idea):** this document uses **Feature** in descriptions and domain language. Canonical API/DB/MCP identifiers are unchanged (`idea*` routes, `idea:read|write|admin` permissions, `chorus_*_idea*` tool names, `ideaUuid` parameters, `targetType: "idea"`, event/i18n keys). See [FEATURE_ALIAS.md](./FEATURE_ALIAS.md) for the full mapping and deprecation window.
+
 ## Overview
 
 Tool visibility is driven by a **fine-grained permission model**: 5 resources (`idea`, `proposal`, `document`, `task`, `project`) × 3 actions (`read`, `write`, `admin`) = **15 permissions**. Each gated tool declares a single **required permission**. Public tools (discover, comment, session) are always registered; their calls still enforce applicable resource capabilities and project access.
@@ -18,7 +20,7 @@ Agents may use a **role preset** (`developer_agent`, `pm_agent`, `admin_agent`) 
 
 Discovery and collaboration tools (`chorus_get_*`, `chorus_list_*`, `chorus_checkin`, `chorus_search*`, comments, elaboration answers, session management, `chorus_create_tasks`, `chorus_update_task`) are **public** and registered for every preset — they are listed under "Public Tools" and "Session Tools" below without a Required Permission row. Commenting requires the target resource's `read` capability plus project `editor` access; answering elaboration similarly requires `idea:read` plus project `editor`. Thus `developer_agent` can participate without `idea:write`, `proposal:write`, or `document:write`. Public task creation/update still requires `task:write`, and reads/searches are filtered by resource read capabilities.
 
-**Document-first workflow tool split:** document-first runs have their own survey and conflict-elaboration tools (`chorus_get_document_workflow`, `chorus_get_document_workflow_elaboration`, `chorus_pm_start_document_workflow`, `chorus_pm_update_document_workflow_survey`, `chorus_pm_submit_document_survey`, `chorus_pm_start_document_workflow_elaboration`). They are keyed by `runUuid` (or `documentUuid` for reads) and require `document:*` capabilities. The Idea elaboration toolset (`chorus_pm_start_elaboration`, `chorus_get_elaboration`, `chorus_answer_elaboration`, `chorus_pm_validate_elaboration`, `chorus_pm_skip_elaboration`) remains `idea:*`-scoped and must **not** be used for document-first runs. Human survey approval, request-changes, cancel, and conflict-elaboration answers are human UI/REST actions; they are intentionally **not** exposed as MCP tools. See [Document-first workflow tool split from Idea elaboration tools](#document-first-workflow-tool-split-from-idea-elaboration-tools).
+**Document-first workflow tool split:** document-first runs have their own survey and conflict-elaboration tools (`chorus_get_document_workflow`, `chorus_get_document_workflow_elaboration`, `chorus_pm_start_document_workflow`, `chorus_pm_update_document_workflow_survey`, `chorus_pm_submit_document_survey`, `chorus_pm_start_document_workflow_elaboration`). They are keyed by `runUuid` (or `documentUuid` for reads) and require `document:*` capabilities. The Feature elaboration toolset (`chorus_pm_start_elaboration`, `chorus_get_elaboration`, `chorus_answer_elaboration`, `chorus_pm_validate_elaboration`, `chorus_pm_skip_elaboration`) remains `idea:*`-scoped and must **not** be used for document-first runs. Human survey approval, request-changes, cancel, and conflict-elaboration answers are human UI/REST actions; they are intentionally **not** exposed as MCP tools. See [Document-first workflow tool split from Feature elaboration tools](#document-first-workflow-tool-split-from-idea-elaboration-tools).
 
 Exception to the discovery-tool visibility shorthand: `chorus_get_project_team` requires `project:read`, plus project `viewer` access and personal-owner scoping at read time. Team membership never grants permissions or project access.
 
@@ -275,7 +277,7 @@ Tools available to all Agents.
 
 `activeProjects` is a location map — which projects the agent is advancing ideas in and how many active ideas each holds — NOT a per-idea list. "Active" = assigned to the agent (or its instance/owner), not `closed`, not rolled-up `done`; the count is derived uncapped from the same computation `chorus_get_my_assignments` uses. For per-idea detail (titles, UUIDs, derived status, `parentUuid`, proposal/task counts), call `chorus_get_my_assignments`. (Working-style guidance is injected by each harness's session-start hook, not returned in this payload.)
 
-`projectTeams` is a separate map keyed by project UUID, bounded to the union of `activeProjects` keys and request-scoped projects resolved from the headers above, subject to `project:read` and project `viewer` checks. Each value is the calling agent owner's `ProjectAgentTeamDto` or `null` when no personal configuration exists; it is not a `{team: ...}` wrapper. Request-scoped projects can appear even with no active Ideas. With no request scope, this does not enumerate every company project. Ownerless agents receive `{}`; no other user's configuration or template metadata is exposed. This addition leaves `activeProjects` counts and existing guidance unchanged. Use `chorus_get_project_team({projectUuid})` for a direct read outside this bounded set.
+`projectTeams` is a separate map keyed by project UUID, bounded to the union of `activeProjects` keys and request-scoped projects resolved from the headers above, subject to `project:read` and project `viewer` checks. Each value is the calling agent owner's `ProjectAgentTeamDto` or `null` when no personal configuration exists; it is not a `{team: ...}` wrapper. Request-scoped projects can appear even with no active Features. With no request scope, this does not enumerate every company project. Ownerless agents receive `{}`; no other user's configuration or template metadata is exposed. This addition leaves `activeProjects` counts and existing guidance unchanged. Use `chorus_get_project_team({projectUuid})` for a direct read outside this bounded set.
 
 > The legacy 0.6.x shape (`roles: ["developer"]`, `assignments`, `pending`) was replaced in 0.6.6 by a project-grouped idea tracker and in 0.7.0 by the resource-aggregated `permissions` object. In 0.17.0 the checkin idea surface became `activeProjects` (a project→count distribution) + `guidance`; the full per-idea list now lives only in `chorus_get_my_assignments`. The old fields are no longer returned.
 
@@ -336,15 +338,15 @@ A project the caller cannot see returns the same `Project not found` error as a 
 
 Each `ProjectTeamMember` contains `agentUuid`, `agentName`, `eligible`, `missingPermissions: string[]`, `hasProjectAccess`, `online`, and `activeCount`. Eligibility requires same-company personal ownership, the role's minimum permissions and project collaboration access (`editor`, including reviewers). Retained members that lose permissions/access remain visible as ineligible with explanations; deleted/foreign agents are filtered out. `online` and `activeCount` describe connectivity/load, not eligibility: an offline agent can still be eligible.
 
-Team roles grant **no permissions or project access**. All roles may be empty, preserving the manual workflow. Saving, overriding, template changes/deletion and unbinding never automatically assign/reassign Ideas or Tasks or undo prior assignments. A `handoffWarning` remains relevant even if another eligible lead exists; it calls for explicit human repair, not automatic reassignment.
+Team roles grant **no permissions or project access**. All roles may be empty, preserving the manual workflow. Saving, overriding, template changes/deletion and unbinding never automatically assign/reassign Features or Tasks or undo prior assignments. A `handoffWarning` remains relevant even if another eligible lead exists; it calls for explicit human repair, not automatic reassignment.
 
-**Human UI/REST only**: Binding, whole-role overrides/reset and unbinding use the personal project Team UI or human-session `PUT`/`DELETE /api/projects/:uuid/team`. Handoff uses human-session `POST /api/projects/:uuid/team/handoff`: select one owned eligible lead, preview with `{leadAgentUuid, preview: true}`, then confirm with `{leadAgentUuid, confirmationToken}`. It requires editor access and applicable assignment authority; viewer access suffices only for personal configuration. Only unfinished project Ideas currently assigned to the user or their owned agents/instances qualify, regardless of creator; unassigned, foreign-assigned and derived-done Ideas are excluded. Stale/tampered previews require a fresh preview with no partial changes. Handoff preserves lifecycle and Task execution/assignments. These are **not new MCP write tools**; agent keys cannot write Team configuration or confirm this handoff.
+**Human UI/REST only**: Binding, whole-role overrides/reset and unbinding use the personal project Team UI or human-session `PUT`/`DELETE /api/projects/:uuid/team`. Handoff uses human-session `POST /api/projects/:uuid/team/handoff`: select one owned eligible lead, preview with `{leadAgentUuid, preview: true}`, then confirm with `{leadAgentUuid, confirmationToken}`. It requires editor access and applicable assignment authority; viewer access suffices only for personal configuration. Only unfinished project Features currently assigned to the user or their owned agents/instances qualify, regardless of creator; unassigned, foreign-assigned and derived-done Features are excluded. Stale/tampered previews require a fresh preview with no partial changes. Handoff preserves lifecycle and Task execution/assignments. These are **not new MCP write tools**; agent keys cannot write Team configuration or confirm this handoff.
 
-### Idea Team orchestration (Agent Team ③–④)
+### Feature Team orchestration (Agent Team ③–④)
 
-Team management is **derived, not stored**: an Idea is Team-managed when its logical agent assignee A was assigned by A's owner (a human) after the owner bound a personal Team to the project, or — for a child Idea — by one of the owner's agents under a managed parent Idea of the same owner. A is that Idea's **orchestrator**; it does not need to be in the Team's lead role. Creation, self-claim, assignment by anyone else, assignment before the Team was bound, and unbinding all keep (or return to) the legacy workflow. Reassigning a parent does not stop already-assigned managed children.
+Team management is **derived, not stored**: a Feature is Team-managed when its logical agent assignee A was assigned by A's owner (a human) after the owner bound a personal Team to the project, or — for a child Feature — by one of the owner's agents under a managed parent Feature of the same owner. A is that Feature's **orchestrator**; it does not need to be in the Team's lead role. Creation, self-claim, assignment by anyone else, assignment before the Team was bound, and unbinding all keep (or return to) the legacy workflow. Reassigning a parent does not stop already-assigned managed children.
 
-The Team decides **who does which work** (product, development and review), the same with or without YOLO. Existing action permissions and linked Idea gates still apply; human-confirmed YOLO only decides whether proposal approval needs a human. Team review PASS gates are a prompt-enforced protocol, not new server-side VERDICT enforcement.
+The Team decides **who does which work** (product, development and review), the same with or without YOLO. Existing action permissions and linked Feature gates still apply; human-confirmed YOLO only decides whether proposal approval needs a human. Team review PASS gates are a prompt-enforced protocol, not new server-side VERDICT enforcement.
 
 Lifecycle handoffs (proposal submitted / approved, task submitted for verification) wake the orchestrator with a `mentioned` notification. Each wake should re-read `chorus_get_idea_team_context` before acting.
 
@@ -356,15 +358,15 @@ Lifecycle handoffs (proposal submitted / approved, task submitted for verificati
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| ideaUuid | string (UUID) | Yes | Source Idea whose live Team context governs routing |
+| ideaUuid | string (UUID) | Yes | Source Feature whose live Team context governs routing |
 | role | enum | Yes | `product`, `development` or `review` |
 | taskUuid | string (UUID) | No | Related Task; for review, selects task review |
 | proposalUuid | string (UUID) | No | Related Proposal; for review, selects proposal review |
 
-**Review target resolution:** `taskUuid` only → that task; `proposalUuid` only → that proposal; neither → the Idea itself (whole-change review). Both targets return **400** (`Supply at most one of taskUuid and proposalUuid`). A task not belonging to the Idea returns **403** (`Task does not belong to this Idea`); a foreign/non-source proposal returns **403** (`Proposal does not belong to this Idea`). Membership follows all source Ideas through proposal inputs, including document-input ancestry, not just the first input.
+**Review target resolution:** `taskUuid` only → that task; `proposalUuid` only → that proposal; neither → the Feature itself (whole-change review). Both targets return **400** (`Supply at most one of taskUuid and proposalUuid`). A task not belonging to the Feature returns **403** (`Task does not belong to this Feature`); a foreign/non-source proposal returns **403** (`Proposal does not belong to this Feature`). Membership follows all source Features through proposal inputs, including document-input ancestry, not just the first input.
 
 **Review recommendation order:**
-1. Unmanaged Ideas return `manual` with reason `unmanaged`; paused Ideas return `paused` with their current state reason. These paths are unchanged.
+1. Unmanaged Features return `manual` with reason `unmanaged`; paused Features return `paused` with their current state reason. These paths are unchanged.
 2. Keep eligible review members, then online members. Nobody is excluded: the developer, proposal author and orchestrator can be recommended.
 3. No eligible online member (empty role, all ineligible or all offline) → `recommended`, `agentUuid` = current orchestrator, `candidates: []`, reason **`review_orchestrator_subagent_fallback`**. This differs deliberately from product/development: the orchestrator runs the matching reviewer sub-agent in the same turn, with no roster eligibility/liveness requirement for this fallback.
 4. Find the target's latest valid **agent-authored** comment with a line matching `/^VERDICT: (PASS WITH NOTES|PASS|FAIL)\b/m`. Human comments and mid-line forwarded verdicts do not count. If its author is an eligible online review member, recommend that agent with **`rereview_affinity`**; if the author is the current orchestrator outside the online roster, recommend the orchestrator with the same reason (its sub-agent reviewed previously).
@@ -375,11 +377,11 @@ Product/development behavior is unchanged: eligible → online, development reop
 **Dispatch protocol:** self → fresh matching reviewer sub-agent now; another agent → one review-request comment on the target mentioning the reviewer, then end the turn. Requests/forwarded findings never start a line with `VERDICT:`. For VERDICT mention recipients, current-round approval/verification gates, last-task aggregate review, stable finding IDs, the 3-round cap and no acknowledgement-only mentions, see [Team review routing](../public/chorus-plugin/skills/orchestrate/SKILL.md#team-review-routing).
 
 #### chorus_delegate_team_product
-**Input**: `{ ideaUuid, agentUuid }`. The current orchestrator (or the Team owner) delegates elaboration and proposal authoring to an eligible product member and @mentions it. The delegate may start elaboration and create/submit the Idea's proposal; it cannot claim/release/reassign the Idea, resolve elaboration, approve or verify. Reassigning the Idea revokes the delegation.
+**Input**: `{ ideaUuid, agentUuid }`. The current orchestrator (or the Team owner) delegates elaboration and proposal authoring to an eligible product member and @mentions it. The delegate may start elaboration and create/submit the Feature's proposal; it cannot claim/release/reassign the Feature, resolve elaboration, approve or verify. Reassigning the Feature revokes the delegation.
 
 ### chorus_get_ideas
 
-**Description**: Get the list of Ideas for a project. Each row includes `reportCount` — number of completion reports for the idea — plus lineage fields `parentUuid` (the single-parent edge, or null) and `childCount` (number of **direct** children, for the `+N derived` rollup). Build the lineage forest client-side from `parentUuid`.
+**Description**: Get the list of Features for a project. Each row includes `reportCount` — number of completion reports for the idea — plus lineage fields `parentUuid` (the single-parent edge, or null) and `childCount` (number of **direct** children, for the `+N derived` rollup). Build the lineage forest client-side from `parentUuid`.
 
 **Input**:
 | Parameter | Type | Required | Description |
@@ -401,16 +403,16 @@ Product/development behavior is unchanged: eligible → online, development reop
 
 ### chorus_get_idea
 
-**Description**: Get detailed information for a single Idea. Includes `reports[]` — full content of the idea's completion reports, newest first — and lineage: `parentUuid`, `parent` ({uuid,title,status} or null), `children[]` ({uuid,title,status,derivedStatus}), and `descendantUuids` (the transitive descendant set, used by the set-parent picker to disable cycle-forming candidates).
+**Description**: Get detailed information for a single Feature. Includes `reports[]` — full content of the idea's completion reports, newest first — and lineage: `parentUuid`, `parent` ({uuid,title,status} or null), `children[]` ({uuid,title,status,derivedStatus}), and `descendantUuids` (the transitive descendant set, used by the set-parent picker to disable cycle-forming candidates).
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| ideaUuid | string | Yes | Idea UUID |
+| ideaUuid | string | Yes | Feature UUID |
 
-**Output**: Idea details JSON, with `reports: DocumentResponse[]` (full Markdown content, sorted by `createdAt` desc; empty when none), `references: ReferenceArtifact[]` (inline reference artifacts linked to the idea, oldest-first; empty when none), `parent`, `children[]`, and `descendantUuids[]` lineage fields. It also carries the server-computed `derivedStatus` (`todo` / `in_progress` / `human_conduct_required` / `done`) and `badgeHint` — the same computation as the tracker and dashboard (`ideaService.getIdeaWithDerivedStatus`): the union of the idea's approved-proposal tasks and Quick Tasks linked directly via `Task.ideaUuid`; a theme with children rolls up from its children (plus `childProgress`).
+**Output**: Feature details JSON, with `reports: DocumentResponse[]` (full Markdown content, sorted by `createdAt` desc; empty when none), `references: ReferenceArtifact[]` (inline reference artifacts linked to the idea, oldest-first; empty when none), `parent`, `children[]`, and `descendantUuids[]` lineage fields. It also carries the server-computed `derivedStatus` (`todo` / `in_progress` / `human_conduct_required` / `done`) and `badgeHint` — the same computation as the tracker and dashboard (`ideaService.getIdeaWithDerivedStatus`): the union of the idea's approved-proposal tasks and Quick Tasks linked directly via `Task.ideaUuid`; a theme with children rolls up from its children (plus `childProgress`).
 
-> Plugin post-verify hooks (Claude Code, Codex/TRAE, Kiro, Hermes) gate the whole-Idea code-review gateway on `derivedStatus == "done"`, so a mixed idea (proposal tasks + linked Quick Tasks) only triggers the final review once both sides are complete. Older servers without the field fall back to the hooks' own task-count check.
+> Plugin post-verify hooks (Claude Code, Codex/TRAE, Kiro, Hermes) gate the whole-Feature code-review gateway on `derivedStatus == "done"`, so a mixed idea (proposal tasks + linked Quick Tasks) only triggers the final review once both sides are complete. Older servers without the field fall back to the hooks' own task-count check.
 
 > Entity → root-idea lineage resolution is **not** an MCP tool. It is a standalone REST endpoint, `GET /api/entities/{type}/{uuid}/root-idea`, callable with any valid auth (including an agent API key) — see `docs/API.md` / the route at `src/app/api/entities/[type]/[uuid]/root-idea/`.
 
@@ -524,7 +526,7 @@ or
 
 ### chorus_get_document_workflow_elaboration
 
-**Description**: Get the conflict-elaboration rounds, questions, answers, and summary for a document-first workflow run. This is the run-targeted counterpart of `chorus_get_elaboration` (which remains Idea-only). Registered publicly; at call time requires `document:read` capability plus project `viewer` access on the run.
+**Description**: Get the conflict-elaboration rounds, questions, answers, and summary for a document-first workflow run. This is the run-targeted counterpart of `chorus_get_elaboration` (which remains Feature-only). Registered publicly; at call time requires `document:read` capability plus project `viewer` access on the run.
 
 **Input**:
 | Parameter | Type | Required | Description |
@@ -631,13 +633,13 @@ Each round is the shared elaboration round shape (`uuid`, `roundNumber`, `status
 | status | enum | No | Filter by status: `open` \| `assigned` \| `in_progress` \| `to_verify` \| `done` \| `closed` |
 | priority | enum | No | Filter by priority: `low` \| `medium` \| `high` |
 | proposalUuids | string[] | No | Filter tasks by proposal UUIDs |
-| ideaUuid | string | No | Filter to Quick Tasks directly linked to this Idea (`Task.ideaUuid`). Proposal tasks of the Idea are **not** included — list those with `proposalUuids`. |
+| ideaUuid | string | No | Filter to Quick Tasks directly linked to this Feature (`Task.ideaUuid`). Proposal tasks of the Feature are **not** included — list those with `proposalUuids`. |
 | page | number | No | Page number |
 | pageSize | number | No | Items per page (maximum 100) |
 
 **Output**: Task list JSON (`{ tasks, total, page, pageSize }`)
 
-> The plugin post-verify hooks use `chorus_list_tasks({ projectUuid, ideaUuid, pageSize: 100 })` to decide whether the last Quick Task linked to an Idea has been verified (code-review gateway), treating `total > tasks.length` as "not complete".
+> The plugin post-verify hooks use `chorus_list_tasks({ projectUuid, ideaUuid, pageSize: 100 })` to decide whether the last Quick Task linked to a Feature has been verified (code-review gateway), treating `total > tasks.length` as "not complete".
 
 ### chorus_get_task
 
@@ -653,7 +655,7 @@ Each round is the shared elaboration round shape (`uuid`, `roundNumber`, `status
 - `acceptanceStatus`: Computed status — `"not_started"` | `"in_progress"` | `"passed"` | `"failed"`
 - `acceptanceSummary`: `{ total, required, passed, failed, pending, requiredPassed, requiredFailed, requiredPending }`
 - `proposalUuid`: The task's proposal, or `null` for a Quick Task
-- `ideaUuid`: The Idea a Quick Task is directly linked to, or `null` (always `null` for proposal tasks, whose Idea is reached via the proposal's `inputUuids`)
+- `ideaUuid`: The Feature a Quick Task is directly linked to, or `null` (always `null` for proposal tasks, whose Feature is reached via the proposal's `inputUuids`)
 
 ### chorus_get_activity
 
@@ -723,14 +725,14 @@ Each idea entry's `status` is the derived status (`todo` / `in_progress` / `huma
 
 ### chorus_get_available_ideas
 
-**Description**: Get claimable Ideas in a project (status=open)
+**Description**: Get claimable Features in a project (status=open)
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | projectUuid | string | Yes | Project UUID |
 
-**Output**: List of claimable Ideas. Each entry carries the stored single-parent lineage edge as `parentUuid` (or `null` for top-level ideas) — this lightweight surface exposes `parentUuid` ONLY, not `childCount` (which stays exclusive to `chorus_get_ideas` / `chorus_get_idea`).
+**Output**: List of claimable Features. Each entry carries the stored single-parent lineage edge as `parentUuid` (or `null` for top-level ideas) — this lightweight surface exposes `parentUuid` ONLY, not `childCount` (which stays exclusive to `chorus_get_ideas` / `chorus_get_idea`).
 
 ### chorus_get_available_tasks
 
@@ -768,12 +770,12 @@ Each task in the response includes the full TaskResponse format (with dependsOn,
 
 ### chorus_answer_elaboration
 
-**Description**: Answer elaboration questions for an Idea. Submits answers for an elaboration round. When all required questions are answered, the round moves to `answered`. `roundUuid` is optional — when omitted, the service auto-locates the Idea's single active (`pending_answers`) round. **Idea-only:** this tool requires an `ideaUuid` and must not be used for document-first workflow conflict elaboration. Document-first answers are submitted by a human editor/admin through the UI or `POST /api/document-workflow-runs/:runUuid/elaboration/answers`; agents read rounds with `chorus_get_document_workflow_elaboration`.
+**Description**: Answer elaboration questions for a Feature. Submits answers for an elaboration round. When all required questions are answered, the round moves to `answered`. `roundUuid` is optional — when omitted, the service auto-locates the Feature's single active (`pending_answers`) round. **Feature-only:** this tool requires an `ideaUuid` and must not be used for document-first workflow conflict elaboration. Document-first answers are submitted by a human editor/admin through the UI or `POST /api/document-workflow-runs/:runUuid/elaboration/answers`; agents read rounds with `chorus_get_document_workflow_elaboration`.
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| ideaUuid | string | Yes | Idea UUID |
+| ideaUuid | string | Yes | Feature UUID |
 | roundUuid | string | No | Elaboration round UUID. **Optional** — when omitted, the active `pending_answers` round is auto-located. Pass explicitly to target a specific round. Fails if omitted and there is no active round, or more than one. |
 | answers | array | Yes | Answers to submit |
 
@@ -788,12 +790,12 @@ Each task in the response includes the full TaskResponse format (with dependsOn,
 
 ### chorus_get_elaboration
 
-**Description**: Get the full elaboration state for an Idea, including all rounds, questions, answers, and a summary of progress. **Idea-only:** for a document-first workflow run use `chorus_get_document_workflow_elaboration({ runUuid })` instead; its response uses `targetType: "document_workflow_run"`, `targetUuid`, `runUuid`, and `ideaUuid: null`.
+**Description**: Get the full elaboration state for a Feature, including all rounds, questions, answers, and a summary of progress. **Feature-only:** for a document-first workflow run use `chorus_get_document_workflow_elaboration({ runUuid })` instead; its response uses `targetType: "document_workflow_run"`, `targetUuid`, `runUuid`, and `ideaUuid: null`.
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| ideaUuid | string | Yes | Idea UUID |
+| ideaUuid | string | Yes | Feature UUID |
 
 **Output**:
 ```json
@@ -982,7 +984,7 @@ Each task in the response includes the full TaskResponse format (with dependsOn,
 
 ### chorus_add_comment
 
-**Description**: Add a comment to an Idea/Proposal/Task/Document
+**Description**: Add a comment to a Feature/Proposal/Task/Document
 
 **Input**:
 | Parameter | Type | Required | Description |
@@ -1000,14 +1002,14 @@ Each task in the response includes the full TaskResponse format (with dependsOn,
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| targetType | enum | Yes | `task`, `proposal`, or `idea` (whole-Idea code review) |
-| targetUuid | string | Yes | Target UUID (it must belong to an Idea) |
+| targetType | enum | Yes | `task`, `proposal`, or `idea` (whole-Feature code review) |
+| targetUuid | string | Yes | Target UUID (it must belong to a Feature) |
 | reviewerUuid | string | Yes | Reviewer agent UUID; must have project access and differ from the caller |
 | round | integer | Yes | Current review round, 1–3 |
 | note | string | No | Extra instructions appended to the request |
 
 Recipients come from the current assignments:
-- **PASS:** goes to the Idea's agent orchestrator.
+- **PASS:** goes to the Feature's agent orchestrator.
 - **FAIL on a task:** goes to the task's agent developer.
 - **FAIL on a proposal:** goes to the current product delegate, or the orchestrator if there is none.
 - **Missing assignee:** if a required assignee is missing, the request is rejected; no recipient is invented.
@@ -1018,7 +1020,7 @@ The named reviewer is notified even if they have muted casual @mention notificat
 
 ### chorus_get_comments
 
-**Description**: Get paginated comments for an Idea/Proposal/Task/Document, newest first. There is no single-comment get tool, so each row includes the full `content` and resolved `author`.
+**Description**: Get paginated comments for a Feature/Proposal/Task/Document, newest first. There is no single-comment get tool, so each row includes the full `content` and resolved `author`.
 
 **Input**:
 | Parameter | Type | Required | Description |
@@ -1034,7 +1036,7 @@ The named reviewer is notified even if they have muted casual @mention notificat
 
 **Description**: Batch create tasks in a project. Public tool — available to any agent (no permission gate). Supports two modes:
 
-- **Quick Task** (skip Idea → Proposal): omit `proposalUuid`. Ideal for bug fixes, small features, or post-delivery patches. Lifecycle: create → claim → execute → verify → done. Optionally pass a top-level `ideaUuid` to link every task in the batch directly to an Idea: the Idea's derived status then follows those tasks (it reaches `done` when all linked tasks are `done`/`closed`) without any proposal, and the plugins' code-review gateway fires when the last linked Quick Task is verified.
+- **Quick Task** (skip Feature → Proposal): omit `proposalUuid`. Ideal for bug fixes, small features, or post-delivery patches. Lifecycle: create → claim → execute → verify → done. Optionally pass a top-level `ideaUuid` to link every task in the batch directly to a Feature: the Feature's derived status then follows those tasks (it reaches `done` when all linked tasks are `done`/`closed`) without any proposal, and the plugins' code-review gateway fires when the last linked Quick Task is verified.
 - **Proposal-linked** (traditional AI-DLC): pass `proposalUuid` to associate the new tasks with an approved proposal.
 
 Supports intra-batch dependencies via `draftUuid` + `dependsOnDraftUuids`, and dependencies on existing tasks via `dependsOnTaskUuids`.
@@ -1046,7 +1048,7 @@ Supports intra-batch dependencies via `draftUuid` + `dependsOnDraftUuids`, and d
 |-----------|------|----------|-------------|
 | projectUuid | string | Yes | Project UUID |
 | proposalUuid | string | No | Associated Proposal UUID (omit for Quick Task mode) |
-| ideaUuid | string | No | Quick Task mode only: link every task in the batch to this Idea. The Idea must be in the same project and must not be a theme (`isContainer`). Rejected when combined with `proposalUuid`; an invalid link rejects the whole call (no task is created). |
+| ideaUuid | string | No | Quick Task mode only: link every task in the batch to this Feature. The Feature must be in the same project and must not be a theme (`isContainer`). Rejected when combined with `proposalUuid`; an invalid link rejects the whole call (no task is created). |
 | tasks | array | Yes | Task list |
 
 **tasks array item fields**:
@@ -1081,7 +1083,7 @@ Supports intra-batch dependencies via `draftUuid` + `dependsOnDraftUuids`, and d
 }
 ```
 
-**Quick Task linked to an Idea** (the Idea completes when its linked tasks are done — no proposal needed):
+**Quick Task linked to a Feature** (the Feature completes when its linked tasks are done — no proposal needed):
 ```json
 {
   "projectUuid": "8c16d9aa-...",
@@ -1152,7 +1154,7 @@ Supports intra-batch dependencies via `draftUuid` + `dependsOnDraftUuids`, and d
 
 ### chorus_create_report
 
-**Description**: Persist an idea-completion summary as a Document with `type="report"` linked to the given Proposal. Call once, at end-of-Idea, after the last task verifies. This is a summary, not a detailed write-up — keep it short.
+**Description**: Persist an idea-completion summary as a Document with `type="report"` linked to the given Proposal. Call once, at end-of-Feature, after the last task verifies. This is a summary, not a detailed write-up — keep it short.
 
 The Markdown `content` MUST use these three sections in this order (the server stores bytes verbatim — these headers are a constraint, not a schema):
 
@@ -1164,7 +1166,7 @@ The Markdown `content` MUST use these three sections in this order (the server s
 Terse bullets — the key calls made during elaboration / proposal review and why this option not the alternative.
 
 ## Follow-ups
-What's still open — link to a new Idea / blog / doc-update if tracked elsewhere; write "None" if there are no follow-ups.
+What's still open — link to a new Feature / blog / doc-update if tracked elsewhere; write "None" if there are no follow-ups.
 ```
 
 **Required Permission**: `document:write` (the tool lives in the public-namespaced module — no `pm_` prefix — but is permission-gated; granted via the `pm_agent` / `admin_agent` presets, or via a custom permission added to a developer agent).
@@ -1173,7 +1175,7 @@ What's still open — link to a new Idea / blog / doc-update if tracked elsewher
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | proposalUuid | string (UUID) | Yes | Proposal UUID whose tasks have all reached a terminal state (`done`/`closed`) |
-| title | string (1-200 chars) | Yes | Report title (e.g. `"Idea X — completion report"`) |
+| title | string (1-200 chars) | Yes | Report title (e.g. `"Feature X — completion report"`) |
 | content | string (non-empty Markdown) | Yes | Markdown body — Summary / Decisions / Follow-ups |
 | force | boolean | No (default `false`) | When `false`, calls against a proposal that already has a report return an error and create nothing. Set `true` only to deliberately add another report to the same proposal. |
 
@@ -1188,9 +1190,9 @@ What's still open — link to a new Idea / blog / doc-update if tracked elsewher
 
 The created Document has `type="report"` (the tool name encodes the type — agents cannot mislabel reports), `proposalUuid` set to the provided value, and `projectUuid` resolved from the Proposal. The body is preserved byte-faithfully (modulo the Document content path's existing trailing-newline normalization). To revise a report, use `chorus_pm_update_document` (which increments `version`).
 
-By default the tool refuses to create a second report on a proposal that already has one — the call returns an MCP error result (`isError: true`) with a message indicating that a report already exists and that `force=true` is the way to bypass. This guard fires even when the call comes from the `/yolo` Phase 5b end-step or the PostToolUse hook reminder, so duplicate completion reports per Idea become impossible regardless of caller. To intentionally author an additional report (e.g. after a major rework, separate-audience cut), pass `force: true`.
+By default the tool refuses to create a second report on a proposal that already has one — the call returns an MCP error result (`isError: true`) with a message indicating that a report already exists and that `force=true` is the way to bypass. This guard fires even when the call comes from the `/yolo` Phase 5b end-step or the PostToolUse hook reminder, so duplicate completion reports per Feature become impossible regardless of caller. To intentionally author an additional report (e.g. after a major rework, separate-audience cut), pass `force: true`.
 
-**When to author**: at the end of an Idea pipeline — once every Task linked to the Idea (across all approved Proposals) has been admin-verified to `done`. The `/yolo` skill authors a report as a mandatory end-step; the `/develop` skill prompts for one as an advisory end-step; and the Chorus plugin's PostToolUse hook injects a reminder substring after the last `chorus_admin_verify_task` of an Idea when no `report` Document yet exists.
+**When to author**: at the end of a Feature pipeline — once every Task linked to the Feature (across all approved Proposals) has been admin-verified to `done`. The `/yolo` skill authors a report as a mandatory end-step; the `/develop` skill prompts for one as an advisory end-step; and the Chorus plugin's PostToolUse hook injects a reminder substring after the last `chorus_admin_verify_task` of a Feature when no `report` Document yet exists.
 
 ---
 
@@ -1323,56 +1325,56 @@ Available to PM Agent and Admin Agent. Not available to Developer Agent.
 
 ### chorus_claim_idea
 
-**Description**: Claim an Idea (open → elaborating). Claiming automatically transitions the Idea to 'elaborating' status. After claiming, start elaboration with chorus_pm_start_elaboration or skip with chorus_pm_skip_elaboration.
+**Description**: Claim a Feature (open → elaborating). Claiming automatically transitions the Feature to 'elaborating' status. After claiming, start elaboration with chorus_pm_start_elaboration or skip with chorus_pm_skip_elaboration.
 
 **Required Permission**: `idea:write`
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| ideaUuid | string | Yes | Idea UUID |
+| ideaUuid | string | Yes | Feature UUID |
 
-**Output**: Updated Idea JSON
+**Output**: Updated Feature JSON
 
 ### chorus_release_idea
 
-**Description**: Release a claimed Idea (elaborating → open)
+**Description**: Release a claimed Feature (elaborating → open)
 
 **Required Permission**: `idea:write`
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| ideaUuid | string | Yes | Idea UUID |
+| ideaUuid | string | Yes | Feature UUID |
 
-**Output**: Updated Idea JSON
+**Output**: Updated Feature JSON
 
 ### chorus_pm_assign_idea
 
-**Description**: Assign an Idea to an agent (must hold `idea:write`) or a user, on a human's behalf. Unlike `chorus_claim_idea` — which is a **self-claim** by the calling agent — this assigns the Idea to another actor. Silently takes over any existing assignee; an `open` Idea moves to `elaborating`, any other status is preserved. Agent assignments automatically use the caller owner's project-fixed cwd target when configured (overriding `instanceUuid`); otherwise `instanceUuid` can pin a specific **AgentInstance**. A new logical agent assignee emits the existing `idea_claimed` wake, while assigning the same owning agent again may update its pin/cwd but is wake-deduplicated. Assigning to a user sets the assignee and delivers an assignment notification with **no** daemon wake.
+**Description**: Assign a Feature to an agent (must hold `idea:write`) or a user, on a human's behalf. Unlike `chorus_claim_idea` — which is a **self-claim** by the calling agent — this assigns the Feature to another actor. Silently takes over any existing assignee; an `open` Feature moves to `elaborating`, any other status is preserved. Agent assignments automatically use the caller owner's project-fixed cwd target when configured (overriding `instanceUuid`); otherwise `instanceUuid` can pin a specific **AgentInstance**. A new logical agent assignee emits the existing `idea_claimed` wake, while assigning the same owning agent again may update its pin/cwd but is wake-deduplicated. Assigning to a user sets the assignee and delivers an assignment notification with **no** daemon wake.
 
 **Required Permission**: `idea:admin`
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| ideaUuid | string | Yes | Idea UUID |
+| ideaUuid | string | Yes | Feature UUID |
 | assigneeType | enum | Yes | Assignee type: `agent` or `user` |
 | assigneeUuid | string | Yes | Target Agent UUID or User UUID (per `assigneeType`) |
 | instanceUuid | string | No | AgentInstance UUID to pin an **agent** assignment to (the durable `(agent, host, cwd)` identity from the presence/daemon tools). A configured project-fixed cwd target takes precedence and supplies the effective instance automatically; otherwise this value is used. Rejected if supplied with `assigneeType = "user"`. |
 
 **Validation rules**:
-- Idea must exist in the caller's company
+- Feature must exist in the caller's company
 - `assigneeType = "agent"`: the target Agent must exist, belong to the same company, and hold the effective `idea:write` permission (preset or custom)
 - `assigneeType = "user"`: the target User must exist and belong to the same company; `instanceUuid` must not be supplied
 - When no project-fixed target overrides it, `instanceUuid` must reference an AgentInstance in the same company, otherwise the call is rejected ("Agent instance not found")
 
-**Contrast with `chorus_claim_idea`**: `chorus_claim_idea` (gated `idea:write`) is how an agent claims an Idea **for itself** (open → elaborating). `chorus_pm_assign_idea` (gated `idea:admin`) is the MCP surface over the human "assign idea" action — it assigns to **any** eligible agent or user and emits the actor-bearing `assigned` Activity only when responsibility changes to a new logical assignee.
+**Contrast with `chorus_claim_idea`**: `chorus_claim_idea` (gated `idea:write`) is how an agent claims a Feature **for itself** (open → elaborating). `chorus_pm_assign_idea` (gated `idea:admin`) is the MCP surface over the human "assign idea" action — it assigns to **any** eligible agent or user and emits the actor-bearing `assigned` Activity only when responsibility changes to a new logical assignee.
 
 **Output**:
 ```json
 {
-  "uuid": "Idea UUID",
+  "uuid": "Feature UUID",
   "status": "elaborating",
   "assignee": { "type": "agent_instance", "uuid": "..." },
   "wakeRequested": true,
@@ -1474,7 +1476,7 @@ logical agent without emitting a duplicate `assigned` Activity.
 | E-DOC-ACTIVE | error | Another active proposal (`draft`/`pending`/`approved`) already exists for the same document workflow run |
 | E3 | error | At least one task draft required |
 | E4 | error | inputUuids must be non-empty |
-| E5 | error | All input Ideas must have elaborationStatus = 'resolved' |
+| E5 | error | All input Features must have elaborationStatus = 'resolved' |
 | E-DEP-UNKNOWN | error | Every dependency UUID must reference a task draft in this proposal |
 | E-DEP-SELF | error | A task draft must not depend on itself |
 | E-DEP-CYCLE | error | Task draft dependencies must be acyclic; reports the cycle path |
@@ -1647,7 +1649,7 @@ logical agent without emitting a duplicate `assigned` Activity.
 
 ### chorus_pm_start_document_workflow_elaboration
 
-**Description**: Open a conflict-elaboration round on a document-first workflow run (`surveying → clarifying`). At most one `pending_answers` round per run and at most 10 rounds per run. Caller must be the run's assigned owning agent. When the human answers all required questions, the round becomes `answered`, the run auto-transitions `clarifying → surveying`, and the agent is auto-resume-woken with `document_workflow_elaboration_answered` in the same transaction — there is **no** Idea resolve/verify step and no `validating` state. If gaps remain after answers, open a new follow-up round instead of reopening the answered round.
+**Description**: Open a conflict-elaboration round on a document-first workflow run (`surveying → clarifying`). At most one `pending_answers` round per run and at most 10 rounds per run. Caller must be the run's assigned owning agent. When the human answers all required questions, the round becomes `answered`, the run auto-transitions `clarifying → surveying`, and the agent is auto-resume-woken with `document_workflow_elaboration_answered` in the same transaction — there is **no** Feature resolve/verify step and no `validating` state. If gaps remain after answers, open a new follow-up round instead of reopening the answered round.
 
 **Required Permission**: `document:write`
 
@@ -1658,7 +1660,7 @@ logical agent without emitting a duplicate `assigned` Activity.
 |-----------|------|----------|-------------|
 | runUuid | string | Yes | Document workflow run UUID |
 | depth | enum | Yes | `minimal` \| `standard` \| `comprehensive` |
-| questions | array | Yes | 1-15 conflict questions, same question/option shape as Idea elaboration |
+| questions | array | Yes | 1-15 conflict questions, same question/option shape as Feature elaboration |
 
 **questions array item fields**:
 | Field | Type | Required | Description |
@@ -1715,14 +1717,14 @@ logical agent without emitting a duplicate `assigned` Activity.
 
 Opening a round emits `document_workflow_elaboration_requested` (human notification-only, not an agent wake).
 
-#### Document-first workflow tool split from Idea elaboration tools
+#### Document-first workflow tool split from Feature elaboration tools
 
-| Concern | Idea-first tools (`idea:*`) | Document-first tools (`document:*`) |
+| Concern | Feature-first tools (`idea:*`) | Document-first tools (`document:*`) |
 |---|---|---|
 | Read state | `chorus_get_elaboration({ ideaUuid })` | `chorus_get_document_workflow_elaboration({ runUuid })` (plus `chorus_get_document_workflow`) |
 | Open round | `chorus_pm_start_elaboration({ ideaUuid, depth, questions })` | `chorus_pm_start_document_workflow_elaboration({ runUuid, depth, questions })` |
 | Answer round | `chorus_answer_elaboration({ ideaUuid, roundUuid?, answers })` (agent or human) | Human editor/admin only via UI or REST `POST /api/document-workflow-runs/:runUuid/elaboration/answers`; no MCP answer tool |
-| Completion gate | `chorus_pm_validate_elaboration({ ideaUuid })` (requires `idea:admin`; Idea moves to `elaborated`/`resolved`) or `chorus_pm_skip_elaboration` | No validate/verify/skip step. Final required answer atomically sets round `answered`, run `clarifying → surveying`, logs `document_workflow_elaboration_answered`, and emits the auto-resume wake |
+| Completion gate | `chorus_pm_validate_elaboration({ ideaUuid })` (requires `idea:admin`; Feature moves to `elaborated`/`resolved`) or `chorus_pm_skip_elaboration` | No validate/verify/skip step. Final required answer atomically sets round `answered`, run `clarifying → surveying`, logs `document_workflow_elaboration_answered`, and emits the auto-resume wake |
 | Target | `ElaborationRound.targetType="idea"`, `ideaUuid` set | `ElaborationRound.targetType="document_workflow_run"`, `targetUuid=run.uuid`, `ideaUuid=null` |
 | Gate ownership | Human/admin, or an Admin Agent holding `idea:admin` (`chorus_pm_validate_elaboration`) / `proposal:admin` | Survey approve and request-changes require a **human** editor/admin via UI or REST (the service rejects agent actors for survey gates). Survey content/submit is agent-only via MCP. Proposal approval/reject/revoke/close follow the normal proposal lifecycle paths (human UI/REST or Admin Agent proposal tools where permitted) and update the linked run via the hooks above. |
 
@@ -1906,16 +1908,16 @@ Opening a round emits `document_workflow_elaboration_requested` (human notificat
 
 ### chorus_pm_start_elaboration
 
-**Description**: Generate an elaboration round for an Idea — the single entry point for the first round, follow-up rounds, and rounds appended after resolution. Creates structured questions for the Idea creator/stakeholder to answer, clarifying requirements before proposal creation. Callable when the Idea is `elaborating` (normal/follow-up round) **and** when it is `elaborated`/`resolved`: in the resolved case it creates an **appended round** (`isAppended: true`) that keeps the Idea `elaborated` and `elaborationStatus = resolved`, so it never blocks an in-flight Proposal. The round cap is 10. Recommended for every Idea. Structured elaboration improves Proposal quality and reduces rejection cycles.
+**Description**: Generate an elaboration round for a Feature — the single entry point for the first round, follow-up rounds, and rounds appended after resolution. Creates structured questions for the Feature creator/stakeholder to answer, clarifying requirements before proposal creation. Callable when the Feature is `elaborating` (normal/follow-up round) **and** when it is `elaborated`/`resolved`: in the resolved case it creates an **appended round** (`isAppended: true`) that keeps the Feature `elaborated` and `elaborationStatus = resolved`, so it never blocks an in-flight Proposal. The round cap is 10. Recommended for every Feature. Structured elaboration improves Proposal quality and reduces rejection cycles.
 
-**Idea-only:** do not use this tool for document-first workflow conflict elaboration; use `chorus_pm_start_document_workflow_elaboration({ runUuid, depth, questions })` instead. It requires `idea:write`, targets `targetType="idea"`, and its answers flow through Idea elaboration validation/resolution, not the document-workflow auto-resume contract.
+**Feature-only:** do not use this tool for document-first workflow conflict elaboration; use `chorus_pm_start_document_workflow_elaboration({ runUuid, depth, questions })` instead. It requires `idea:write`, targets `targetType="idea"`, and its answers flow through Feature elaboration validation/resolution, not the document-workflow auto-resume contract.
 
 **Required Permission**: `idea:write`
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| ideaUuid | string | Yes | Idea UUID |
+| ideaUuid | string | Yes | Feature UUID |
 | depth | enum | Yes | Elaboration depth: minimal, standard, comprehensive |
 | questions | array | Yes | Questions to ask (1-15 per round) |
 
@@ -1939,31 +1941,31 @@ Opening a round emits `document_workflow_elaboration_requested` (human notificat
 
 ### chorus_pm_validate_elaboration
 
-**Description**: Mark an Idea's whole elaboration complete. Moves the Idea to `elaborated` and sets `elaborationStatus = resolved` (the gating signal that lets a downstream Proposal be submitted). Operates on the whole Idea — it does not target a single round. Requires every elaboration round to be answered. **Requires human confirmation before calling (except in YOLO mode).** To open a follow-up round instead, call `chorus_pm_start_elaboration` again.
+**Description**: Mark a Feature's whole elaboration complete. Moves the Feature to `elaborated` and sets `elaborationStatus = resolved` (the gating signal that lets a downstream Proposal be submitted). Operates on the whole Feature — it does not target a single round. Requires every elaboration round to be answered. **Requires human confirmation before calling (except in YOLO mode).** To open a follow-up round instead, call `chorus_pm_start_elaboration` again.
 
 **Required Permission**: `idea:admin`
 
-> **Permission handoff:** the `pm_agent` preset grants only `idea:write`, so a PM-preset agent cannot resolve — resolving requires an `admin_agent`-preset agent (or an admin-preset key). **Assignee OR idea:admin gateway:** the caller may be the Idea's assignee (logs `elaboration_resolved`, no wake) OR a non-assignee holding `idea:admin` acting as a gateway. A gateway resolve logs `elaboration_verified`, which wakes the Idea's **assignee** agent to write the proposal — the MCP parity of the human UI "Verify-Elaborate" handoff. A separate human/admin no longer needs to claim the Idea first. Resolution always succeeds even if the assignee is offline (the wake is queued).
+> **Permission handoff:** the `pm_agent` preset grants only `idea:write`, so a PM-preset agent cannot resolve — resolving requires an `admin_agent`-preset agent (or an admin-preset key). **Assignee OR idea:admin gateway:** the caller may be the Feature's assignee (logs `elaboration_resolved`, no wake) OR a non-assignee holding `idea:admin` acting as a gateway. A gateway resolve logs `elaboration_verified`, which wakes the Feature's **assignee** agent to write the proposal — the MCP parity of the human UI "Verify-Elaborate" handoff. A separate human/admin no longer needs to claim the Feature first. Resolution always succeeds even if the assignee is offline (the wake is queued).
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| ideaUuid | string | Yes | Idea UUID |
+| ideaUuid | string | Yes | Feature UUID |
 
-**Output**: Resolution result JSON (full elaboration state). The Idea status becomes `elaborated` and `elaborationStatus` becomes `resolved`. Fails if the Idea has no rounds, or if any round still has unanswered questions.
+**Output**: Resolution result JSON (full elaboration state). The Feature status becomes `elaborated` and `elaborationStatus` becomes `resolved`. Fails if the Feature has no rounds, or if any round still has unanswered questions.
 
 ### chorus_pm_skip_elaboration
 
-**Description**: Skip elaboration for an Idea (marks as resolved with minimal depth). Use only for trivially clear Ideas (e.g., bug fixes with clear reproduction steps). A reason is required and logged in the activity stream. Prefer chorus_pm_start_elaboration for most Ideas.
+**Description**: Skip elaboration for a Feature (marks as resolved with minimal depth). Use only for trivially clear Features (e.g., bug fixes with clear reproduction steps). A reason is required and logged in the activity stream. Prefer chorus_pm_start_elaboration for most Features.
 
 **Required Permission**: `idea:write`
 
-> **Assignee OR idea:admin gateway:** the caller may be the Idea's assignee (logs `elaboration_skipped`, no wake) OR a non-assignee holding `idea:admin` acting as a gateway. A gateway skip logs an `elaboration_verified` activity carrying the skip reason, which wakes the Idea's **assignee** agent to write the proposal (parity with the gateway resolve path). The tool stays `idea:write`-gated so an assignee skips its own Idea with write; a non-assignee is rejected unless it holds `idea:admin`.
+> **Assignee OR idea:admin gateway:** the caller may be the Feature's assignee (logs `elaboration_skipped`, no wake) OR a non-assignee holding `idea:admin` acting as a gateway. A gateway skip logs an `elaboration_verified` activity carrying the skip reason, which wakes the Feature's **assignee** agent to write the proposal (parity with the gateway resolve path). The tool stays `idea:write`-gated so an assignee skips its own Feature with write; a non-assignee is rejected unless it holds `idea:admin`.
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| ideaUuid | string | Yes | Idea UUID |
+| ideaUuid | string | Yes | Feature UUID |
 | reason | string | Yes | Reason for skipping elaboration |
 
 **Output**:
@@ -1977,27 +1979,27 @@ Opening a round emits `document_workflow_elaboration_requested` (human notificat
 
 ### chorus_move_idea
 
-**Description**: Move an Idea to a different Project within the same company. Cascade-migrates the Idea itself **and its full lineage subtree** (all descendant Ideas; the moved root is detached from any parent left behind so no cross-project lineage edge remains), all linked Proposals in the source project (any status; a proposal in another project that cites a moved Idea stays in its own project), their materialized Documents and Tasks, and all related Activities atomically. Comments, TaskDependency, AcceptanceCriterion, AgentSession, SessionTaskCheckin, Notification history, and Task assignees are NOT modified. Requires `idea:write` plus Editor access on both the source and the target project (a hidden project reads as not found).
+**Description**: Move a Feature to a different Project within the same company. Cascade-migrates the Feature itself **and its full lineage subtree** (all descendant Features; the moved root is detached from any parent left behind so no cross-project lineage edge remains), all linked Proposals in the source project (any status; a proposal in another project that cites a moved Feature stays in its own project), their materialized Documents and Tasks, and all related Activities atomically. Comments, TaskDependency, AcceptanceCriterion, AgentSession, SessionTaskCheckin, Notification history, and Task assignees are NOT modified. Requires `idea:write` plus Editor access on both the source and the target project (a hidden project reads as not found).
 
-**Required Permission**: `idea:write` only — no `project:*` bit. On top of the permission gate, the caller MUST be Editor or higher on the Idea's current project and on the target project (for an agent, its owner's effective level), the same rule as the REST route and the UI.
+**Required Permission**: `idea:write` only — no `project:*` bit. On top of the permission gate, the caller MUST be Editor or higher on the Feature's current project and on the target project (for an agent, its owner's effective level), the same rule as the REST route and the UI.
 
 **Errors** (returned as `isError: true` text; nothing is migrated):
 - `Target project not found` — the target is missing **or** hidden from the caller (indistinguishable by design).
-- `Idea not found` — the Idea is missing or hidden from the caller.
-- `Insufficient project access` — the caller can see the Idea's project or the target but is below Editor there.
-- `Failed to move Idea: Assignee does not have access to this project: <name> (<n> ideas + <m> tasks), ...` — one or more live assignees in the moved set (root + descendant Ideas, cascaded Tasks) lack Editor on the target. Every blocked assignee is named (uuid when the name is unknown) with the count of moved items it holds. Dangling assignees (deleted user/agent) are skipped, not blocking. Reassign or release those items, or grant the assignees access to the target, then retry.
+- `Feature not found` — the Feature is missing or hidden from the caller.
+- `Insufficient project access` — the caller can see the Feature's project or the target but is below Editor there.
+- `Failed to move Feature: Assignee does not have access to this project: <name> (<n> ideas + <m> tasks), ...` — one or more live assignees in the moved set (root + descendant Features, cascaded Tasks) lack Editor on the target. Every blocked assignee is named (uuid when the name is unknown) with the count of moved items it holds. Dangling assignees (deleted user/agent) are skipped, not blocking. Reassign or release those items, or grant the assignees access to the target, then retry.
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| ideaUuid | string | Yes | Idea UUID |
+| ideaUuid | string | Yes | Feature UUID |
 | targetProjectUuid | string | Yes | Target Project UUID |
 
-**Output**: Updated Idea JSON with cascade counts (`{ uuid, project: { uuid, name }, moved: { ideas, proposals, documents, tasks, activities } }`)
+**Output**: Updated Feature JSON with cascade counts (`{ uuid, project: { uuid, name }, moved: { ideas, proposals, documents, tasks, activities } }`)
 
 ### chorus_pm_create_idea
 
-**Description**: Create an Idea in a project (submit requirements on behalf of humans or from discovered requirements). Optionally derive from an existing same-project Idea via `parentUuid` (single-parent lineage).
+**Description**: Create a Feature in a project (submit requirements on behalf of humans or from discovered requirements). Optionally derive from an existing same-project Feature via `parentUuid` (single-parent lineage).
 
 **Required Permission**: `idea:write`
 
@@ -2005,32 +2007,32 @@ Opening a round emits `document_workflow_elaboration_requested` (human notificat
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | projectUuid | string | Yes | Project UUID |
-| title | string | Yes | Idea title |
-| content | string | No | Idea detailed description |
-| parentUuid | string | No | Parent Idea UUID to derive from (must be in the same project). Establishes single-parent lineage. |
-| isContainer | boolean | No | Create the Idea as a **theme** (default `false`). A theme groups derived children and may elaborate, but MUST NOT create a proposal (see `chorus_pm_create_proposal`). Orthogonal to `parentUuid` and freely reversible. |
+| title | string | Yes | Feature title |
+| content | string | No | Feature detailed description |
+| parentUuid | string | No | Parent Feature UUID to derive from (must be in the same project). Establishes single-parent lineage. |
+| isContainer | boolean | No | Create the Feature as a **theme** (default `false`). A theme groups derived children and may elaborate, but MUST NOT create a proposal (see `chorus_pm_create_proposal`). Orthogonal to `parentUuid` and freely reversible. |
 | references | array | No | Reference artifacts to attach to the new idea inline: `[{ type, url, title, notes? }]`. Fail-soft per item — a bad ref is skipped and reported in `referenceErrors`, not created. |
 
-**Output**: Created Idea JSON (`{ uuid, title, parentUuid }`; adds `referenceErrors` when an inline reference fails)
+**Output**: Created Feature JSON (`{ uuid, title, parentUuid }`; adds `referenceErrors` when an inline reference fails)
 
-**Derive-vs-Task heuristic**: derive a **child Idea** (set `parentUuid`) when the new direction needs its own elaboration/proposal lifecycle (it is an independent AI-DLC pass). When the new work is just *how to implement the current idea*, add a **Task** to the current idea's proposal instead. When there is no lineage to the current idea, create a plain top-level Idea (no `parentUuid`). The relation is weak — it never blocks either idea's flow.
+**Derive-vs-Task heuristic**: derive a **child Feature** (set `parentUuid`) when the new direction needs its own elaboration/proposal lifecycle (it is an independent AI-DLC pass). When the new work is just *how to implement the current idea*, add a **Task** to the current idea's proposal instead. When there is no lineage to the current idea, create a plain top-level Feature (no `parentUuid`). The relation is weak — it never blocks either idea's flow.
 
 ### chorus_edit_idea
 
-**Description**: Edit an existing Idea's `title`, `content` (description), and/or lineage `parentUuid`. Provide at least one field. Title/content edits record an `edited` activity attributed to the caller and signal presence on the idea. `parentUuid` reparents under another same-project Idea (routed through the cycle-checked set-parent path) — pass `null` to detach to top-level, or omit to leave the parent unchanged. Does NOT change status (status is a side-effect of claim/elaborate).
+**Description**: Edit an existing Feature's `title`, `content` (description), and/or lineage `parentUuid`. Provide at least one field. Title/content edits record an `edited` activity attributed to the caller and signal presence on the idea. `parentUuid` reparents under another same-project Feature (routed through the cycle-checked set-parent path) — pass `null` to detach to top-level, or omit to leave the parent unchanged. Does NOT change status (status is a side-effect of claim/elaborate).
 
 **Required Permission**: `idea:write`
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| ideaUuid | string | Yes | Idea UUID to edit |
+| ideaUuid | string | Yes | Feature UUID to edit |
 | title | string | No | New title (omit to leave unchanged) |
 | content | string | No | New description / content (omit to leave unchanged) |
-| parentUuid | string \| null | No | Reparent under this same-project Idea (cycle-checked); `null` detaches to top-level; omit to leave the parent unchanged |
+| parentUuid | string \| null | No | Reparent under this same-project Feature (cycle-checked); `null` detaches to top-level; omit to leave the parent unchanged |
 | isContainer | boolean | No | Set/clear the **theme** flag (omit to leave unchanged). Counts toward the "at least one field" precondition, so `{ ideaUuid, isContainer }` is a valid edit. Freely reversible — clearing it re-enables proposal creation; setting it never cascades to existing proposals/tasks. |
 
-**Output**: Updated Idea JSON (`{ uuid, title, parentUuid }`)
+**Output**: Updated Feature JSON (`{ uuid, title, parentUuid }`)
 
 ### chorus_pm_reject_proposal
 
@@ -2122,7 +2124,7 @@ Three distinct edit modes can be combined in a single call:
 | description | string | No | New task description (supports @mentions) |
 | priority | enum | No | New priority: low, medium, high |
 | storyPoints | number | No | New effort estimate (agent hours) |
-| ideaUuid | string \| null | No | Quick Tasks only: link the task to an Idea (same project, not a theme), change the link, or pass `null` to clear it. Omit to leave unchanged. Rejected on proposal tasks. |
+| ideaUuid | string \| null | No | Quick Tasks only: link the task to a Feature (same project, not a theme), change the link, or pass `null` to clear it. Omit to leave unchanged. Rejected on proposal tasks. |
 | acceptanceCriteriaItems | array | No | Replace the task's acceptance criteria with this non-empty set: `[{ description: string, required?: boolean }]`. Omit to leave AC unchanged; an empty or all-blank array is rejected (cannot clear AC). |
 | addDependsOn | string[] | No | Task UUIDs to add as dependencies (incremental) |
 | removeDependsOn | string[] | No | Task UUIDs to remove from dependencies (incremental) |
@@ -2342,14 +2344,14 @@ Therefore, after approval there is **no need** to manually call `chorus_create_t
 
 ### chorus_admin_delete_idea
 
-**Description**: Delete an Idea
+**Description**: Delete a Feature
 
 **Required Permission**: `idea:admin`
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| ideaUuid | string | Yes | Idea UUID |
+| ideaUuid | string | Yes | Feature UUID |
 
 **Output**: Confirmation message
 
@@ -2459,14 +2461,14 @@ Therefore, after approval there is **no need** to manually call `chorus_create_t
 | 1 | chorus_checkin | Agent check-in | ✅ Pass | Returns agent info, assignments, pending |
 | 2 | chorus_admin_create_project | Create project | ✅ Pass | Returns project UUID |
 | 3 | chorus_get_project | Get project details | ✅ Pass | |
-| 4 | chorus_pm_create_idea | Create Idea | ✅ Pass | status=open |
-| 5 | chorus_get_ideas | Get Ideas list | ✅ Pass | Pagination correct |
-| 6 | chorus_get_idea | Get single Idea | ✅ Pass | ⚠️ Returned `id` field (should be hidden) |
-| 7 | chorus_get_available_ideas | Get claimable Ideas | ✅ Pass | |
-| 8 | chorus_claim_idea | Claim Idea | ✅ Pass | open → elaborating |
-| 9 | chorus_update_idea_status | Update Idea status | ✅ Pass | (status transitions) |
+| 4 | chorus_pm_create_idea | Create Feature | ✅ Pass | status=open |
+| 5 | chorus_get_ideas | Get Features list | ✅ Pass | Pagination correct |
+| 6 | chorus_get_idea | Get single Feature | ✅ Pass | ⚠️ Returned `id` field (should be hidden) |
+| 7 | chorus_get_available_ideas | Get claimable Features | ✅ Pass | |
+| 8 | chorus_claim_idea | Claim Feature | ✅ Pass | open → elaborating |
+| 9 | chorus_update_idea_status | Update Feature status | ✅ Pass | (status transitions) |
 | 10 | chorus_get_my_assignments | Get my assignments | ✅ Pass | ideaTracker + taskTracker grouped by project (0.7.2) |
-| 11 | chorus_add_comment (idea) | Comment on Idea | ✅ Pass | |
+| 11 | chorus_add_comment (idea) | Comment on Feature | ✅ Pass | |
 | 12 | chorus_get_comments | Get comments list | ✅ Pass | |
 | 13 | chorus_pm_create_proposal | Create Proposal | ✅ Pass | Contains documentDrafts + taskDrafts, status=draft |
 | 14 | chorus_get_proposals | Get Proposals list | ✅ Pass | |
@@ -2496,12 +2498,12 @@ Therefore, after approval there is **no need** to manually call `chorus_create_t
 | 38 | chorus_get_task | Get single Task | ✅ Pass | ⚠️ Returned `id` field (should be hidden) |
 | 39 | chorus_get_document | Get single document | ✅ Pass | |
 | 40 | chorus_get_activity | Get activity stream | ✅ Pass | Recorded submit, comment_added, etc. |
-| 41 | chorus_release_idea | Release claimed Idea | ✅ Pass | assigned → open |
-| 42 | chorus_admin_close_idea | Close Idea | ✅ Pass | any → closed |
+| 41 | chorus_release_idea | Release claimed Feature | ✅ Pass | assigned → open |
+| 42 | chorus_admin_close_idea | Close Feature | ✅ Pass | any → closed |
 | 43 | chorus_pm_reject_proposal | Reject Proposal | ✅ Pass | pending → draft, includes reviewNote |
 | 44 | chorus_admin_delete_task | Delete Task | ✅ Pass | |
 | 45 | chorus_admin_delete_document | Delete Document | ✅ Pass | |
-| 46 | chorus_admin_delete_idea | Delete Idea | ✅ Pass | |
+| 46 | chorus_admin_delete_idea | Delete Feature | ✅ Pass | |
 
 ### Issues Found and Fixes
 

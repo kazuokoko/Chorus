@@ -243,7 +243,7 @@ const cases: Case[] = [
     entity: "idea (updateIdeaAction)",
     run: () => updateIdeaAction({ ideaUuid: "i-priv", projectUuid: "priv", title: "T", content: null }),
     mutation: svc.updateIdea,
-    notFound: "Idea not found",
+    notFound: "Feature not found",
   },
   {
     entity: "idea create (createIdeaAction)",

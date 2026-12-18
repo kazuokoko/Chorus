@@ -101,7 +101,7 @@ const now = new Date("2026-01-15T10:00:00Z");
 function makeIdeaRecord(overrides: Record<string, unknown> = {}) {
   return {
     uuid: IDEA_UUID,
-    title: "Test Idea",
+    title: "Test Feature",
     content: "Some content",
     attachments: null,
     status: "open",
@@ -144,7 +144,7 @@ describe("createIdea", () => {
     const result = await createIdea({
       companyUuid: COMPANY_UUID,
       projectUuid: PROJECT_UUID,
-      title: "Test Idea",
+      title: "Test Feature",
       content: "Some content",
       createdByUuid: ACTOR_UUID,
     });
@@ -154,7 +154,7 @@ describe("createIdea", () => {
         data: expect.objectContaining({
           companyUuid: COMPANY_UUID,
           projectUuid: PROJECT_UUID,
-          title: "Test Idea",
+          title: "Test Feature",
           content: "Some content",
           status: "open",
           createdByUuid: ACTOR_UUID,
@@ -172,7 +172,7 @@ describe("createIdea", () => {
     );
 
     expect(result.uuid).toBe(IDEA_UUID);
-    expect(result.title).toBe("Test Idea");
+    expect(result.title).toBe("Test Feature");
     expect(result.status).toBe("open");
   });
 
@@ -183,7 +183,7 @@ describe("createIdea", () => {
     const result = await createIdea({
       companyUuid: COMPANY_UUID,
       projectUuid: PROJECT_UUID,
-      title: "No Content Idea",
+      title: "No Content Feature",
       content: null,
       createdByUuid: ACTOR_UUID,
     });
@@ -294,7 +294,7 @@ describe("claimIdea", () => {
         assigneeType: "agent",
         assigneeUuid: ACTOR_UUID,
       })
-    ).rejects.toThrow("Cannot claim an elaborated Idea");
+    ).rejects.toThrow("Cannot claim an elaborated Feature");
   });
 
   it("should throw if idea has legacy completed status (normalizes to elaborated)", async () => {
@@ -308,7 +308,7 @@ describe("claimIdea", () => {
         assigneeType: "agent",
         assigneeUuid: ACTOR_UUID,
       })
-    ).rejects.toThrow("Cannot claim an elaborated Idea");
+    ).rejects.toThrow("Cannot claim an elaborated Feature");
   });
 
   // add-agent-instance-addressing: an optional instance pin promotes the
@@ -584,7 +584,7 @@ describe("assignIdea", () => {
         assigneeType: "user",
         assigneeUuid: ACTOR_UUID,
       })
-    ).rejects.toThrow("Idea not found");
+    ).rejects.toThrow("Feature not found");
   });
 
   it("reassigns an elaborated idea without changing its lifecycle", async () => {
@@ -825,7 +825,7 @@ describe("releaseIdea", () => {
   it("should throw if idea not found", async () => {
     mockPrisma.idea.findUnique.mockResolvedValue(null);
 
-    await expect(releaseIdea(IDEA_UUID)).rejects.toThrow("Idea not found");
+    await expect(releaseIdea(IDEA_UUID)).rejects.toThrow("Feature not found");
   });
 
   it.each(["elaborated", "closed"])(
@@ -924,7 +924,7 @@ describe("moveIdea", () => {
     expect(err.details).toEqual({
       blockedAssignees: [{
         assigneeType: "agent", assigneeUuid: "agent-outsider", name: "Agent agent-outsider",
-        entities: [{ type: "idea", uuid: IDEA_UUID, title: "Test Idea" }],
+        entities: [{ type: "idea", uuid: IDEA_UUID, title: "Test Feature" }],
       }],
     });
     expect(mockCanActorAccessProject).toHaveBeenCalledWith(
@@ -996,7 +996,7 @@ describe("moveIdea", () => {
       blockedAssignees: [
         {
           assigneeType: "user", assigneeUuid: "u-leo", name: "User u-leo",
-          entities: [{ type: "idea", uuid: IDEA_UUID, title: "Test Idea" }],
+          entities: [{ type: "idea", uuid: IDEA_UUID, title: "Test Feature" }],
         },
         {
           assigneeType: "agent", assigneeUuid: "agent-bob", name: "Agent agent-bob",
@@ -1089,7 +1089,7 @@ describe("moveIdea", () => {
     expect(mockCanActorAccessProject).not.toHaveBeenCalled();
   });
 
-  it("cascades Idea + approved Proposal + Document + Task + Activity in one transaction", async () => {
+  it("cascades Feature + approved Proposal + Document + Task + Activity in one transaction", async () => {
     const idea = makeIdeaRecord();
     const targetProject = { uuid: TARGET_PROJECT_UUID, name: "Target Project" };
     const movedIdea = makeIdeaRecord({
@@ -1121,7 +1121,7 @@ describe("moveIdea", () => {
       "user"
     );
 
-    // Idea subtree moved via updateMany over {root, ...descendants}. This idea
+    // Feature subtree moved via updateMany over {root, ...descendants}. This idea
     // has no descendants (getDescendantUuids → []) so the set is just the root.
     expect(mockPrisma.idea.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1303,7 +1303,7 @@ describe("moveIdea", () => {
 
   it("short-circuits document/task work when no proposals are linked", async () => {
     // An idea with no proposals (e.g. moved while still in elaborating). The
-    // transaction should update Idea + Activity only — document/task findMany
+    // transaction should update Feature + Activity only — document/task findMany
     // and proposal/document/task updateMany must all be skipped, since they'd
     // each return count 0 anyway and just burn round-trips.
     const idea = makeIdeaRecord();
@@ -1324,7 +1324,7 @@ describe("moveIdea", () => {
     const result = await moveIdea(COMPANY_UUID, IDEA_UUID, TARGET_PROJECT_UUID, ACTOR_UUID);
 
     expect(result.moved).toEqual({ ideas: 1, proposals: 0, documents: 0, tasks: 0, activities: 2 });
-    // Idea subtree (updateMany) + activity ran; everything in between is short-circuited.
+    // Feature subtree (updateMany) + activity ran; everything in between is short-circuited.
     // idea.update is NOT called here — it only runs to detach a non-moving parent,
     // and this root idea has no parentUuid.
     expect(mockPrisma.idea.updateMany).toHaveBeenCalledTimes(1);
@@ -1416,7 +1416,7 @@ describe("moveIdea", () => {
 
     await expect(
       moveIdea(COMPANY_UUID, IDEA_UUID, TARGET_PROJECT_UUID, ACTOR_UUID)
-    ).rejects.toThrow("Idea not found");
+    ).rejects.toThrow("Feature not found");
   });
 
   it("throws if target project not found", async () => {
@@ -1437,7 +1437,7 @@ describe("moveIdea", () => {
 
     await expect(
       moveIdea(COMPANY_UUID, IDEA_UUID, PROJECT_UUID, ACTOR_UUID)
-    ).rejects.toThrow("Idea is already in the target project");
+    ).rejects.toThrow("Feature is already in the target project");
   });
 });
 
@@ -1594,7 +1594,7 @@ describe("moveIdeaPreview", () => {
     mockPrisma.idea.findFirst.mockResolvedValueOnce(null);
     await expect(
       moveIdeaPreview(COMPANY_UUID, IDEA_UUID, TARGET_PROJECT_UUID)
-    ).rejects.toThrow("Idea not found");
+    ).rejects.toThrow("Feature not found");
   });
 
   it("throws if target project not found", async () => {
@@ -1610,7 +1610,7 @@ describe("moveIdeaPreview", () => {
     mockPrisma.project.findFirst.mockResolvedValueOnce({ uuid: PROJECT_UUID, name: "Same" });
     await expect(
       moveIdeaPreview(COMPANY_UUID, IDEA_UUID, PROJECT_UUID)
-    ).rejects.toThrow("Idea is already in the target project");
+    ).rejects.toThrow("Feature is already in the target project");
   });
 });
 

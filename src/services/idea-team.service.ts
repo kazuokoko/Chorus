@@ -1,18 +1,18 @@
-// Idea Team orchestration (Agent Team ③).
+// Feature Team orchestration (Agent Team ③).
 //
-// Zero-schema design: whether an Idea is Team-managed is DERIVED at read time from
-// data that already exists — the Idea's assignment provenance (assignedByType /
+// Zero-schema design: whether a Feature is Team-managed is DERIVED at read time from
+// data that already exists — the Feature's assignment provenance (assignedByType /
 // assignedByUuid / assignedAt), the assignee agent's owner, the owner's personal
-// ProjectAgentTeam binding, the Idea lineage (parentUuid) and activities
+// ProjectAgentTeam binding, the Feature lineage (parentUuid) and activities
 // (yolo_requested, product_delegated). Nothing is enrolled or migrated.
 //
-// An Idea is managed when its logical agent assignee A (owner O) was assigned
+// A Feature is managed when its logical agent assignee A (owner O) was assigned
 //   - by O themself (a human), or
-//   - by one of O's agents, under a managed parent Idea of the same owner
+//   - by one of O's agents, under a managed parent Feature of the same owner
 //     (theme/child delegation inherits the root human authorization),
-// after O bound a Team to the project. A is then the Idea's orchestrator.
+// after O bound a Team to the project. A is then the Feature's orchestrator.
 // Unbinding the Team, reassignment to a human, release, or an assignment by anyone
-// else returns the Idea to the legacy (unmanaged) workflow.
+// else returns the Feature to the legacy (unmanaged) workflow.
 
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/lib/api-handler";
@@ -66,7 +66,7 @@ async function agentEligibleForIdea(companyUuid: string, agentUuid: string, proj
   return levelAtLeast((await computeProjectAccess(auth, projectUuid, client)).level, "editor");
 }
 
-/** Cheap fast path: a project with no personal Team bindings has no managed Ideas. */
+/** Cheap fast path: a project with no personal Team bindings has no managed Features. */
 export async function projectHasTeams(companyUuid: string, projectUuid: string, client: ProjectTeamClient = prisma) {
   return (await client.projectAgentTeam.count({ where: { companyUuid, projectUuid } })) > 0;
 }
@@ -94,7 +94,7 @@ async function resolveState(companyUuid: string, ideaUuid: string, client: Proje
 
   const binding = await client.projectAgentTeam.findFirst({ where: { companyUuid, projectUuid: idea.projectUuid, ownerUuid }, select: { createdAt: true } });
   // Only assignments made after the owner bound a Team opt into automation; earlier
-  // assignments (and every Idea once the Team is unbound) keep the legacy workflow.
+  // assignments (and every Feature once the Team is unbound) keep the legacy workflow.
   if (!binding || idea.assignedAt < binding.createdAt) return unmanaged;
   const team = await getProjectAgentTeam({ type: "user", companyUuid, actorUuid: ownerUuid }, idea.projectUuid, client);
   if (!team) return unmanaged;
@@ -115,7 +115,7 @@ async function resolveState(companyUuid: string, ideaUuid: string, client: Proje
 }
 
 /**
- * The source Ideas behind a proposal, following document inputs back to the
+ * The source Features behind a proposal, following document inputs back to the
  * proposals that produced them. Returns null when the ancestry is broken/ambiguous.
  */
 async function proposalSourceIdeas(companyUuid: string, proposalUuid: string, client: ProjectTeamClient): Promise<string[] | null> {
@@ -142,19 +142,19 @@ async function proposalSourceIdeas(companyUuid: string, proposalUuid: string, cl
   return [...ideas];
 }
 
-/** True when the agent is the current, eligible product delegate of an active managed Idea. */
+/** True when the agent is the current, eligible product delegate of an active managed Feature. */
 export async function isIdeaTeamProductDelegate(companyUuid: string, ideaUuid: string, agentUuid: string, client: ProjectTeamClient = prisma) {
   const state = await resolveState(companyUuid, ideaUuid, client);
   return Boolean(state?.active && state.productAgentUuid === agentUuid);
 }
 
-/** The current eligible product delegate of an active managed Idea, or null. */
+/** The current eligible product delegate of an active managed Feature, or null. */
 export async function getIdeaTeamProductDelegate(companyUuid: string, ideaUuid: string, client: ProjectTeamClient = prisma): Promise<string | null> {
   const state = await resolveState(companyUuid, ideaUuid, client);
   return state?.active ? state.productAgentUuid : null;
 }
 
-/** Current orchestrators of the managed Ideas behind an idea/proposal/task (for lifecycle handoff wakes). */
+/** Current orchestrators of the managed Features behind an idea/proposal/task (for lifecycle handoff wakes). */
 export async function getIdeaTeamOrchestrators(companyUuid: string, targetType: string, targetUuid: string, client: ProjectTeamClient = prisma): Promise<{ ideaUuid: string; agentUuid: string }[]> {
   let ideaUuids: string[] = [];
   if (targetType === "idea") ideaUuids = [targetUuid];
@@ -168,7 +168,7 @@ export async function getIdeaTeamOrchestrators(companyUuid: string, targetType: 
       if (!proposal || !await projectHasTeams(companyUuid, proposal.projectUuid, client)) return [];
       ideaUuids = await proposalSourceIdeas(companyUuid, proposalUuid, client) ?? [];
     } else if (task?.ideaUuid) {
-      // Linked Quick Task (no proposal): it belongs directly to its Idea.
+      // Linked Quick Task (no proposal): it belongs directly to its Feature.
       const idea = await client.idea.findFirst({ where: { uuid: task.ideaUuid, companyUuid }, select: { projectUuid: true } });
       if (!idea || !await projectHasTeams(companyUuid, idea.projectUuid, client)) return [];
       ideaUuids = [task.ideaUuid];
@@ -184,9 +184,9 @@ export async function getIdeaTeamOrchestrators(companyUuid: string, targetType: 
 
 async function readableState(auth: AuthContext, ideaUuid: string) {
   const idea = await prisma.idea.findFirst({ where: { uuid: ideaUuid, companyUuid: auth.companyUuid }, select: { projectUuid: true } });
-  if (!idea || !levelAtLeast((await computeProjectAccess(auth, idea.projectUuid)).level, "viewer")) throw new ApiError("NOT_FOUND", "Idea not found", 404);
+  if (!idea || !levelAtLeast((await computeProjectAccess(auth, idea.projectUuid)).level, "viewer")) throw new ApiError("NOT_FOUND", "Feature not found", 404);
   const state = await resolveState(auth.companyUuid, ideaUuid, prisma);
-  if (!state) throw new ApiError("NOT_FOUND", "Idea not found", 404);
+  if (!state) throw new ApiError("NOT_FOUND", "Feature not found", 404);
   return state;
 }
 
@@ -213,17 +213,17 @@ export async function getIdeaTeamContext(auth: AuthContext, ideaUuid: string): P
 
 /**
  * The current orchestrator (or its owner) records a product delegation for an
- * active managed Idea and @mentions the delegate, which wakes it. The orchestrator
- * stays the Idea's sole assignee.
+ * active managed Feature and @mentions the delegate, which wakes it. The orchestrator
+ * stays the Feature's sole assignee.
  */
 export async function delegateIdeaTeamProduct(auth: AuthContext, ideaUuid: string, agentUuid: string): Promise<IdeaTeamContextDto> {
   const state = await readableState(auth, ideaUuid);
-  if (!state.active) forbidden(state.managed ? `Idea Team automation is paused (${state.reason})` : "Idea is not Team-managed");
+  if (!state.active) forbidden(state.managed ? `Feature Team automation is paused (${state.reason})` : "Feature is not Team-managed");
   if (!(auth.type === "agent" ? auth.actorUuid === state.orchestratorUuid : auth.type === "user" && auth.actorUuid === state.ownerUuid)) {
-    forbidden("Only the Idea's current assignee or its Team owner can delegate product work");
+    forbidden("Only the Feature's current assignee or its Team owner can delegate product work");
   }
   // A fallback recommendation of the orchestrator itself means "do the product work yourself" —
-  // the orchestrator already owns the Idea, so there is nothing to delegate.
+  // the orchestrator already owns the Feature, so there is nothing to delegate.
   if (agentUuid === state.orchestratorUuid) forbidden("The orchestrator does product work itself; no delegation needed (elaborate and author the proposal directly)");
   const member = state.team?.roles.product.find((candidate) => candidate.agentUuid === agentUuid && candidate.eligible);
   if (!member) forbidden("Product delegate must be an eligible product member of the owner's Team");
@@ -231,7 +231,7 @@ export async function delegateIdeaTeamProduct(auth: AuthContext, ideaUuid: strin
     await createActivity({ companyUuid: auth.companyUuid, projectUuid: state.projectUuid, targetType: "idea", targetUuid: ideaUuid,
       actorType: auth.type, actorUuid: auth.actorUuid, action: "product_delegated", value: { agentUuid } });
     await createComment({ companyUuid: auth.companyUuid, targetType: "idea", targetUuid: ideaUuid, authorType: auth.type === "agent" ? "agent" : "user", authorUuid: auth.actorUuid,
-      content: `@[${member.agentName}](agent:${agentUuid}) Product delegation: call chorus_get_idea_team_context, elaborate this Idea and author/submit its proposal. Do not claim, release or reassign the Idea, resolve elaboration, approve proposals or verify tasks.` });
+      content: `@[${member.agentName}](agent:${agentUuid}) Product delegation: call chorus_get_idea_team_context, elaborate this Feature and author/submit its proposal. Do not claim, release or reassign the Feature, resolve elaboration, approve proposals or verify tasks.` });
   }
   return getIdeaTeamContext(auth, ideaUuid);
 }
@@ -246,8 +246,8 @@ export async function recommendIdeaTeamRole(auth: AuthContext, ideaUuid: string,
   const task = taskUuid ? await prisma.task.findFirst({ where: { uuid: taskUuid, companyUuid: auth.companyUuid, projectUuid: state.projectUuid } }) : null;
   if (taskUuid && !(task && (task.proposalUuid
     ? (await proposalSourceIdeas(auth.companyUuid, task.proposalUuid, prisma))?.includes(ideaUuid)
-    : task.ideaUuid === ideaUuid))) forbidden("Task does not belong to this Idea");
-  if (proposalUuid && !(await proposalSourceIdeas(auth.companyUuid, proposalUuid, prisma))?.includes(ideaUuid)) forbidden("Proposal does not belong to this Idea");
+    : task.ideaUuid === ideaUuid))) forbidden("Task does not belong to this Feature");
+  if (proposalUuid && !(await proposalSourceIdeas(auth.companyUuid, proposalUuid, prisma))?.includes(ideaUuid)) forbidden("Proposal does not belong to this Feature");
 
   const eligible = state.team.roles[role].filter((member) => member.eligible);
   if (role === "review") {

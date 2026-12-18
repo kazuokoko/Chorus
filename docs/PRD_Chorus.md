@@ -35,7 +35,7 @@ Existing project management tools (Jira, Linear) are designed for humans. AI Age
 - **Agent persona**: Predefined role, expertise, work style
 - **Project context**: Goals, tech stack, architecture decisions
 - **Task context**: Task description, predecessor task outputs, related discussions
-- **Pending items**: Ideas/Tasks assigned to itself
+- **Pending items**: Features/Tasks assigned to itself
 
 **Zero preparation, start working immediately.**
 
@@ -45,7 +45,7 @@ Existing project management tools (Jira, Linear) are designed for humans. AI Age
 
 **Pain point**: Humans must manually plan requirements, break down tasks, and assign work — AI can only passively execute.
 
-**Killer experience**: AI proactively proposes PRDs, task breakdowns, and technical plans — humans only need to approve and verify. Complete closed loop: **Idea → Proposal → Document/Task → Execute → Verify**.
+**Killer experience**: AI proactively proposes PRDs, task breakdowns, and technical plans — humans only need to approve and verify. Complete closed loop: **Feature → Proposal → Document/Task → Execute → Verify**.
 
 **In one line**: AI proposes, humans verify — roles reversed.
 
@@ -252,7 +252,7 @@ Chorus mode (AI-DLC):
 
 | Operation | PM | Dev | Admin | Human | Notes |
 |-----------|:--:|:---:|:-----:|:-----:|-------|
-| Create/Edit Idea | ✓ | ✓ | ✓ | ✓ | |
+| Create/Edit Feature | ✓ | ✓ | ✓ | ✓ | |
 | Create/Edit Document | ✓ | ✓ | ✓ | ✓ | |
 | Create/Edit Task | ✓ | ✓ | ✓ | ✓ | |
 | Create Proposal | ✓ | ✗ | ✓ | ✓ | |
@@ -420,7 +420,7 @@ Authorization is driven by a **5 × 3 permission matrix** (5 resources × 3 acti
 | **PM** (`pm_agent`) | `*:read` + `idea/proposal/document/task/project:write` (10 bits) | Requirements analysis, elaboration, proposal drafting, task breakdown |
 | **Admin** (`admin_agent`) | All 15 bits (`*:read` + `*:write` + `*:admin`) | Proxy human approvals: approve Proposals, verify Tasks, manage Projects |
 
-**Warning: `*:admin` permissions are human-level**. They cover Proposal approval, Task verification, and Idea/Document deletion. Grant them only to Agents that are intentionally automating human approval workflows.
+**Warning: `*:admin` permissions are human-level**. They cover Proposal approval, Task verification, and Feature/Document deletion. Grant them only to Agents that are intentionally automating human approval workflows.
 
 **Tool visibility is fully driven by the effective permission set**: gated MCP tools each declare a single required permission (e.g. `task:write`, `proposal:admin`); only tools whose required bit is in the agent's effective set get registered. Public tools (`chorus_get_*`, `chorus_checkin`, comments, sessions) carry no gate. The full tool → permission map lives at `src/mcp/tools/permission-map.ts`; for the conceptual reference see [`docs/PERMISSIONS.md`](./PERMISSIONS.md).
 
@@ -542,14 +542,14 @@ After receiving this, the Agent can immediately enter work mode without humans e
 - [ ] Git commit association
 - [ ] Automatic work summary extraction
 
-#### F5: Idea → Proposal → Document/Task Workflow
+#### F5: Feature → Proposal → Document/Task Workflow
 **Description**: The platform supports the complete pipeline from raw ideas to final deliverables, implementing AI-DLC's Reversed Conversation
 
 **Core concepts**:
 
 | Entity | Description | Source |
 |--------|-------------|--------|
-| **Idea** | Human raw input (text, images, files), can be claimed for processing | Created by humans |
+| **Feature** | Human raw input (text, images, files), can be claimed for processing | Created by humans |
 | **Proposal** | Proposal container, holds document drafts and task lists | Created by Agent/humans |
 | **Document** | PRD, tech design docs, etc. (generated from Proposal after approval, with traceability) | Proposal output |
 | **Task** | Task items with acceptance criteria (generated from Proposal after approval, with traceability) | Proposal output |
@@ -562,7 +562,7 @@ A Proposal is essentially a **container** — creating a Proposal just creates a
 ┌─────────────────────────────────────────────────────────────┐
 │  Proposal (container)                                        │
 │  ├── Basic info: title, description, status                  │
-│  ├── Input source: linked Ideas or Documents                 │
+│  ├── Input source: linked Features or Documents                 │
 │  ├── Document draft list: [Document Draft 1, Draft 2, ...]   │
 │  │   - Each draft contains: type, title, content (Markdown)  │
 │  └── Task list: [Task 1, Task 2, Task 3, ...]                │
@@ -626,7 +626,7 @@ Proposal approved
           └── "Source Proposal" link visible on Task detail page
 ```
 
-**Idea six-stage status** (assignment + processing flow):
+**Feature six-stage status** (assignment + processing flow):
 ```
 Open → Assigned → In Progress → Pending Review → Completed
                                       ↓
@@ -634,22 +634,22 @@ Open → Assigned → In Progress → Pending Review → Completed
 ```
 - **Open**: Unassigned, PM Agent can be assigned
 - **Assigned**: Assigned to PM Agent, awaiting processing
-- **In Progress**: PM Agent is producing a Proposal based on the Idea
+- **In Progress**: PM Agent is producing a Proposal based on the Feature
 - **Pending Review**: Proposal submitted, awaiting human approval
-- **Completed**: Proposal approved, Idea processing complete
-- **Closed**: Idea closed (rejected or cancelled)
+- **Completed**: Proposal approved, Feature processing complete
+- **Closed**: Feature closed (rejected or cancelled)
 
 **Assignment rules**:
-- Only the current assignee can update Idea status
-- Everyone can comment on Ideas
-- **Humans can reassign Ideas at any time** (regardless of current status)
+- Only the current assignee can update Feature status
+- Everyone can comment on Features
+- **Humans can reassign Features at any time** (regardless of current status)
 - All assignment/release operations are logged in Activity
 
 **Proposal creation rules**:
-- **Only the Idea's assignee** can create a Proposal based on that Idea
-- When creating a Proposal, **multiple Ideas can be combined** as the Proposal's input source (`inputUuids` stores a UUID array of all selected Ideas)
-- An Idea **can only be used by one Proposal** — once linked to a Proposal, it cannot be selected by another
-- When creating a Proposal, the system automatically filters out Ideas already used by other Proposals, showing only available ones
+- **Only the Feature's assignee** can create a Proposal based on that Feature
+- When creating a Proposal, **multiple Features can be combined** as the Proposal's input source (`inputUuids` stores a UUID array of all selected Features)
+- A Feature **can only be used by one Proposal** — once linked to a Proposal, it cannot be selected by another
+- When creating a Proposal, the system automatically filters out Features already used by other Proposals, showing only available ones
 
 **Assignment methods**:
 
@@ -674,13 +674,13 @@ When a human clicks the "Assign" button, a modal appears (same UI pattern as Tas
 **Proposal flexibility**:
 - A Proposal is a **general-purpose container** that can hold multiple document drafts and multiple tasks simultaneously
 - A single Proposal can produce Document + Tasks at the same time
-- Input Ideas → Output Document(PRD) + Tasks = "PRD proposal + task breakdown"
+- Input Features → Output Document(PRD) + Tasks = "PRD proposal + task breakdown"
 - Input Document(PRD) → Output Document(Tech Design) + Tasks = "technical plan + implementation tasks"
 
 **Full timeline (traceable)**:
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│  Ideas → Proposal A ──┬──▶ Document(PRD)                    │
+│  Features → Proposal A ──┬──▶ Document(PRD)                    │
 │                       └──▶ Tasks (initial tasks)             │
 │                              │                              │
 │           Document(PRD) → Proposal B ──┬──▶ Document(Tech)  │
@@ -690,27 +690,27 @@ Every Document and Task records its source Proposal, enabling full traceability
 ```
 
 **User stories**:
-- As a human, I can add Ideas (text, images, files) to a project
-- As a PM Agent, I can select one or more Ideas to combine into a PRD proposal
+- As a human, I can add Features (text, images, files) to a project
+- As a PM Agent, I can select one or more Features to combine into a PRD proposal
 - As a human, I approve the PRD proposal, generating a Document upon approval
 - As a PM Agent, I can create a task breakdown proposal based on a PRD Document
 - As a human, I approve the task breakdown proposal, generating Tasks upon approval
-- As anyone, I can trace the full chain: which Proposal this Task came from, which Document/Idea that Proposal was based on
+- As anyone, I can trace the full chain: which Proposal this Task came from, which Document/Feature that Proposal was based on
 
 **Feature points**:
-- [ ] Idea CRUD API (text, attachments)
+- [ ] Feature CRUD API (text, attachments)
 - [ ] Proposal API (input/output model)
 - [ ] Document CRUD API (PRD, tech design, etc.)
 - [ ] Traceability API
-- [ ] Web UI: Ideas list, Proposal approval, Document viewing
-- [ ] **Ideas list filtering**: Support "Assigned to me" filter, showing only Ideas assigned to the current user
+- [ ] Web UI: Features list, Proposal approval, Document viewing
+- [ ] **Features list filtering**: Support "Assigned to me" filter, showing only Features assigned to the current user
 - [ ] Auto-create Document or Tasks after approval
-- [ ] **Multi-Idea Proposal creation**: Support selecting multiple Ideas as input sources when creating a Proposal (each Idea can only be used by one Proposal)
+- [ ] **Multi-Feature Proposal creation**: Support selecting multiple Features as input sources when creating a Proposal (each Feature can only be used by one Proposal)
 
 **Detailed workflow**:
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│  1. Humans create Ideas                                       │
+│  1. Humans create Features                                       │
 │     - Text: "I want to build a user auth feature"            │
 │     - Upload: competitor screenshots, design sketches         │
 └─────────────────────────────────────────────────────────────┘
@@ -719,7 +719,7 @@ Every Document and Task records its source Proposal, enabling full traceability
 │  2. Create Proposal (container)                               │
 │     - Agent: call chorus_pm_create_proposal to create        │
 │     - Human: create Proposal via UI                          │
-│     - Link inputs: select one or more Ideas (multi-select)   │
+│     - Link inputs: select one or more Features (multi-select)   │
 └─────────────────────────────────────────────────────────────┘
                           ↓
 ┌─────────────────────────────────────────────────────────────┐
@@ -757,13 +757,13 @@ Every Document and Task records its source Proposal, enabling full traceability
 
 #### F5.1: Document-First Workflow (Document → Survey → Proposal → Tasks)
 
-**Description**: An additive workflow type for work whose source of truth is already a document — an existing internal Document or an external document imported into Chorus. It runs design-first: survey the document (optionally the codebase), clarify contradictions, normalize the design document, pass human gates, then derive implementation tasks through the existing Proposal/Task machinery. It does **not** create a synthetic Idea and does not change idea-first AI-DLC semantics.
+**Description**: An additive workflow type for work whose source of truth is already a document — an existing internal Document or an external document imported into Chorus. It runs design-first: survey the document (optionally the codebase), clarify contradictions, normalize the design document, pass human gates, then derive implementation tasks through the existing Proposal/Task machinery. It does **not** create a synthetic Feature and does not change idea-first AI-DLC semantics.
 
 **When to use**:
 
 | Scenario | Workflow |
 |---|---|
-| Human starts from raw idea / problem statement | `idea_first` (existing Idea → Elaboration → Proposal flow) |
+| Human starts from raw idea / problem statement | `idea_first` (existing Feature → Elaboration → Proposal flow) |
 | Team already has a spec/tech design (internal Document or external `.md`/`.txt`/pasted Markdown) | `document_first` |
 
 **Core entities**:
@@ -806,7 +806,7 @@ Every Document and Task records its source Proposal, enabling full traceability
 - Document detail/workflow run panel, Proposal detail, and API expose the full chain Document → run → Proposal → Tasks.
 - Resource graph adds a compact `Document → Proposal` derive edge for document-input proposals; no separate run node is added in v1.
 - Activity/notifications cover 13 document-workflow actions: 8 agent-actionable wakes (`survey_requested`, `elaboration_answered`, `survey_approved`, `changes_requested`, `proposal_rejected`, `proposal_revoked`, `proposal_closed`, `implementation_started`) and 5 human notification/audit actions (`elaboration_requested`, `survey_submitted`, `proposal_submitted`, `cancelled`, `done`). Human notification-only actions never create daemon turns.
-- Session anchors: `document:<documentUuid>` for run/document/proposal orchestration (no Idea session), `task:<taskUuid>` for task implementation.
+- Session anchors: `document:<documentUuid>` for run/document/proposal orchestration (no Feature session), `task:<taskUuid>` for task implementation.
 
 **Out of scope for v1**: fetching arbitrary external URLs, parsing binary Office/PDF, custom user-defined workflow state machine templates, server-side repo clone/scan, Quick Tasks as direct document-first implementation plans, auto-resolving required conflicts by assumption, and changing idea-first workflow semantics.
 
@@ -986,13 +986,13 @@ Work style: Cautious, responsible, guided by human judgment standards
 
 | Module | Functionality | Priority |
 |--------|--------------|----------|
-| **Ideas** | Human input (text, attachments), CRUD | P0 |
+| **Features** | Human input (text, attachments), CRUD | P0 |
 | **Proposals** | Proposal workflow (input → output), approval | P0 |
 | **Documents** | PRD, technical design, and other document management | P0 |
 | **Tasks** | CRUD, status, Kanban | P0 |
-| **Knowledge** | Unified query (Ideas, Documents, Tasks, Proposals) | P0 |
+| **Knowledge** | Unified query (Features, Documents, Tasks, Proposals) | P0 |
 | **MCP Server** | Claude Code integration | P0 |
-| **Web UI** | Ideas, Proposal approval, Documents, Kanban | P0 |
+| **Web UI** | Features, Proposal approval, Documents, Kanban | P0 |
 | **Activity Stream** | Project-level operation logging | P1 |
 
 **Authentication & multi-tenancy**:
@@ -1123,20 +1123,20 @@ The following questions require further discussion:
 | 0.4 | 2026-02-04 | AI Assistant | Single-process architecture: MCP integrated into Next.js via HTTP |
 | 0.5 | 2026-02-04 | AI Assistant | PM Agent as core feature, Agent role differentiation, separate API Key table |
 | 0.6 | 2026-02-04 | AI Assistant | Defined information hierarchy: Project as core container, Knowledge/Activity at project level |
-| 0.7 | 2026-02-04 | AI Assistant | Idea→Proposal→Document/Task workflow, added Idea/Document entities, Proposal input/output model |
+| 0.7 | 2026-02-04 | AI Assistant | Feature→Proposal→Document/Task workflow, added Feature/Document entities, Proposal input/output model |
 | 0.8 | 2026-02-04 | AI Assistant | Unified data model with dual ID pattern: numeric id (PK) + uuid (external exposure) |
 | 0.9 | 2026-02-04 | AI Assistant | Based on UI design: added To Verify task status, Documents navigation, Agent/Settings page details |
 | 0.10 | 2026-02-04 | AI Assistant | Added Agent-First design philosophy: defined Agent vs Human permission matrix, updated architecture diagram and API routes |
 | 0.11 | 2026-02-04 | AI Assistant | Redefined three killer features: Zero Context Injection, AI-DLC Workflow, Multi-Agent Awareness |
 | 0.12 | 2026-02-04 | AI Assistant | Simplified Agent permission model: read/comment public, PM-exclusive Proposal creation, Developer-exclusive Task updates |
-| 0.13 | 2026-02-05 | AI Assistant | Added Idea/Task claim mechanism: 6-stage status flow, claim/release tools, Agent self-service query tools |
+| 0.13 | 2026-02-05 | AI Assistant | Added Feature/Task claim mechanism: 6-stage status flow, claim/release tools, Agent self-service query tools |
 | 0.14 | 2026-02-05 | AI Assistant | Refined claim methods: humans can assign to self (all Agents visible) or specific Agent |
 | 0.15 | 2026-02-05 | AI Assistant | Added Super Admin auth: env-configured super user, Company-independent OIDC config, email-based login routing |
 | 0.16 | 2026-02-05 | AI Assistant | Agent Hours: Story Points in Agent Hours; Agent Persona: defined at creation, auto-injected at checkin |
 | 0.17 | 2026-02-06 | AI Assistant | Added Admin Agent role: proxy human approval/verification/project creation, red danger warning at creation, Admin-exclusive MCP tools |
 | 0.18 | 2026-02-06 | AI Assistant | Proposal container model refactor: Proposal as container for document drafts and tasks; Task added acceptanceCriteria field; both Agent and human can operate via MCP/UI; approved Documents/Tasks preserve traceability |
-| 0.19 | 2026-02-06 | AI Assistant | Strengthened Proposal creation rules: only Idea assignee can create Proposal; Idea can only be used by one Proposal (uniqueness constraint); Ideas list added "Assigned to me" filter |
+| 0.19 | 2026-02-06 | AI Assistant | Strengthened Proposal creation rules: only Feature assignee can create Proposal; Feature can only be used by one Proposal (uniqueness constraint); Features list added "Assigned to me" filter |
 | 0.20 | 2026-02-06 | AI Assistant | Proposal status flow optimization: added "draft" status, new Proposals default to draft; requires explicit submission for approval to enter "pending" status |
-| 0.21 | 2026-02-07 | AI Assistant | Multi-Idea Proposal composition: support selecting multiple Ideas as input sources when creating a Proposal; preserved Idea uniqueness constraint (one Idea per Proposal) |
+| 0.21 | 2026-02-07 | AI Assistant | Multi-Feature Proposal composition: support selecting multiple Features as input sources when creating a Proposal; preserved Feature uniqueness constraint (one Feature per Proposal) |
 | 1.0 | 2026-02-18 | AI Assistant | Upgraded from Draft to 1.0: marked all MVP features complete, updated milestone status, fixed outdated references, added Session/Plugin/DAG milestones |
 | 1.1 | 2026-02-18 | AI Assistant | Removed technical implementation content (tech design, data models, auth flow, directory structure), keeping PRD focused on product requirements; technical details consolidated in Architecture Document |

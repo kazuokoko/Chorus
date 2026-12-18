@@ -186,7 +186,7 @@ describe("POST /api/projects/[uuid]/tasks — ideaUuid", () => {
 
   it.each([
     [400, new ApiError("BAD_REQUEST", "Idea must be in the same project as the task", 400)],
-    [400, new ApiError("BAD_REQUEST", "Theme ideas cannot have tasks; link a child idea", 400)],
+    [400, new ApiError("BAD_REQUEST", "Theme features cannot have tasks; link a child feature", 400)],
     [404, new ApiError("NOT_FOUND", "Idea not found", 404)],
   ])("maps service link-validation errors to %i", async (status, error) => {
     mockCreateTask.mockRejectedValue(error);

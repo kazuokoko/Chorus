@@ -19,7 +19,7 @@ import type { Permission } from "@/lib/authz/types";
 
 export const TOOL_PERMISSIONS = {
   // ===== pm.ts =====
-  // Idea mutations
+  // Feature mutations
   chorus_claim_idea: "idea:write",
   chorus_release_idea: "idea:write",
   chorus_move_idea: "idea:write",
@@ -33,7 +33,7 @@ export const TOOL_PERMISSIONS = {
   // (idea:write) cannot, by design. Exposed under the legacy name
   // `chorus_pm_validate_elaboration` (reused, not a new tool).
   chorus_pm_validate_elaboration: "idea:admin",
-  // Idea assignment (MCP surface over the human assign-idea action). Gated
+  // Feature assignment (MCP surface over the human assign-idea action). Gated
   // idea:admin — a directed reassignment/takeover is an admin-level action,
   // aligning with chorus_pm_validate_elaboration; the pm_agent preset (idea:write)
   // cannot see it, only admin_agent (idea:admin) can.
@@ -59,7 +59,7 @@ export const TOOL_PERMISSIONS = {
   chorus_pm_update_document_workflow_survey: "document:write",
   chorus_pm_submit_document_survey: "document:write",
   chorus_pm_start_document_workflow_elaboration: "document:write",
-  // Idea-completion report (public-namespaced, gated on document:write).
+  // Feature-completion report (public-namespaced, gated on document:write).
   // See add-idea-completion-report spec delta `mcp-tool-surface`.
   chorus_create_report: "document:write",
   // Reference artifact writes — reuse the `document` resource (no new bit), per
@@ -89,7 +89,7 @@ export const TOOL_PERMISSIONS = {
   chorus_admin_move_project_to_group: "project:write",
   // Proposal admin (approve + admin-only close)
   chorus_admin_approve_proposal: "proposal:admin",
-  // Idea Team: the current orchestrator delegates product work
+  // Feature Team: the current orchestrator delegates product work
   chorus_delegate_team_product: "idea:write",
   chorus_admin_close_proposal: "proposal:admin",
   // Task admin (verify, reopen, close)

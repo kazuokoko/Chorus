@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
-// Unified "Start A Feature" dialog: outer workflow switcher (Idea-first |
-// Document-first, both always enabled), Idea-first pane untouched, and the
+// Unified "Start A Feature" dialog: outer workflow switcher (Feature-first |
+// Document-first, both always enabled), Feature-first pane untouched, and the
 // remember-last-per-user preselect stored in localStorage.
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
@@ -134,15 +134,15 @@ beforeEach(() => {
 });
 
 describe("Start A Feature dialog — workflow switcher", () => {
-  it("renders both branches enabled and defaults to Idea-first for a first-time user", () => {
+  it("renders both branches enabled and defaults to Feature-first for a first-time user", () => {
     renderDialog();
-    const ideaFirst = screen.getByRole("tab", { name: "Idea-first" }) as HTMLButtonElement;
+    const ideaFirst = screen.getByRole("tab", { name: "Feature-first" }) as HTMLButtonElement;
     const documentFirst = screen.getByRole("tab", { name: "Document-first" }) as HTMLButtonElement;
     expect(ideaFirst.disabled).toBe(false);
     expect(documentFirst.disabled).toBe(false);
     expect(ideaFirst.getAttribute("aria-selected")).toBe("true");
     expect(documentFirst.getAttribute("aria-selected")).toBe("false");
-    // Idea-first pane retains the existing Form/Conversation tabs + form.
+    // Feature-first pane retains the existing Form/Conversation tabs + form.
     expect(screen.getByRole("tab", { name: "Fill a form" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Describe to an agent" })).toBeTruthy();
     expect(screen.getByLabelText("Title")).toBeTruthy();
@@ -156,7 +156,7 @@ describe("Start A Feature dialog — workflow switcher", () => {
     expect(screen.queryByLabelText("Title")).toBeNull();
     expect(screen.getByText("Start from documents")).toBeTruthy();
 
-    await user.click(screen.getByRole("tab", { name: "Idea-first" }));
+    await user.click(screen.getByRole("tab", { name: "Feature-first" }));
     expect(window.localStorage.getItem(STORAGE_KEY)).toBe("idea_first");
     expect(screen.getByLabelText("Title")).toBeTruthy();
   });
@@ -176,22 +176,22 @@ describe("Start A Feature dialog — workflow switcher", () => {
     setAuth({ user: "user-2" });
     renderDialog({ projectUuid: "proj-other" });
     expect(
-      screen.getByRole("tab", { name: "Idea-first" }).getAttribute("aria-selected"),
+      screen.getByRole("tab", { name: "Feature-first" }).getAttribute("aria-selected"),
     ).toBe("true");
     expect(screen.getByLabelText("Title")).toBeTruthy();
   });
 
   it("keeps derive-child mode form-only with no workflow switcher", () => {
     renderDialog({ parentUuid: "parent-1", parentTitle: "Parent idea" });
-    expect(screen.queryByRole("tab", { name: "Idea-first" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Feature-first" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Document-first" })).toBeNull();
     expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.getByLabelText("Title")).toBeTruthy();
   });
 });
 
-describe("Start A Feature dialog — Idea-first submission", () => {
-  it("creates the Idea exactly as before and persists idea_first on submit", async () => {
+describe("Start A Feature dialog — Feature-first submission", () => {
+  it("creates the Feature exactly as before and persists idea_first on submit", async () => {
     window.localStorage.setItem(STORAGE_KEY, "document_first");
     const fetchMock = vi
       .fn()
@@ -200,8 +200,8 @@ describe("Start A Feature dialog — Idea-first submission", () => {
     const user = userEvent.setup();
     const { onOpenChange, onCreated } = renderDialog();
 
-    // Preselected Document-first → switch to Idea-first, then submit.
-    await user.click(screen.getByRole("tab", { name: "Idea-first" }));
+    // Preselected Document-first → switch to Feature-first, then submit.
+    await user.click(screen.getByRole("tab", { name: "Feature-first" }));
     await user.type(screen.getByLabelText("Title"), "Start feature idea");
     await user.click(screen.getByRole("button", { name: "Create" }));
 

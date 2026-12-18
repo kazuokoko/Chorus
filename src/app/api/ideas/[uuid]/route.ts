@@ -1,5 +1,5 @@
 // src/app/api/ideas/[uuid]/route.ts
-// Ideas API - Detail, Update, Delete (ARCHITECTURE.md §5.1)
+// Features API - Detail, Update, Delete (ARCHITECTURE.md §5.1)
 // UUID-Based Architecture: All operations use UUIDs
 
 import { NextRequest } from "next/server";
@@ -17,7 +17,7 @@ import { requireEntityAccess } from "@/services/project-access.service";
 
 type RouteContext = { params: Promise<{ uuid: string }> };
 
-// GET /api/ideas/[uuid] - Idea Detail
+// GET /api/ideas/[uuid] - Feature Detail
 export const GET = withErrorHandler<{ uuid: string }>(
   async (request: NextRequest, context: RouteContext) => {
     const auth = await getAuthContext(request);
@@ -32,14 +32,14 @@ export const GET = withErrorHandler<{ uuid: string }>(
     const idea = await getIdea(auth.companyUuid, uuid);
 
     if (!idea) {
-      return errors.notFound("Idea");
+      return errors.notFound("Feature");
     }
 
     return success(idea);
   }
 );
 
-// PATCH /api/ideas/[uuid] - Update Idea
+// PATCH /api/ideas/[uuid] - Update Feature
 export const PATCH = withErrorHandler<{ uuid: string }>(
   async (request: NextRequest, context: RouteContext) => {
     const auth = await getAuthContext(request);
@@ -52,10 +52,10 @@ export const PATCH = withErrorHandler<{ uuid: string }>(
     const { uuid } = await context.params;
     await requireEntityAccess(auth, "idea", uuid, "editor");
 
-    // Get original Idea data for permission check
+    // Get original Feature data for permission check
     const idea = await getIdeaByUuid(auth.companyUuid, uuid);
     if (!idea) {
-      return errors.notFound("Idea");
+      return errors.notFound("Feature");
     }
 
     const body = await parseBody<{
@@ -93,7 +93,7 @@ export const PATCH = withErrorHandler<{ uuid: string }>(
         return errors.invalidStatusTransition(idea.status, body.status);
       }
 
-      // Non-users can only update the status of Ideas they have claimed
+      // Non-users can only update the status of Features they have claimed
       if (!isUser(auth)) {
         if (!(await isAssignee(auth, idea.assigneeType, idea.assigneeUuid))) {
           return errors.permissionDenied("Only assignee can update status");
@@ -116,7 +116,7 @@ export const PATCH = withErrorHandler<{ uuid: string }>(
   }
 );
 
-// DELETE /api/ideas/[uuid] - Delete Idea
+// DELETE /api/ideas/[uuid] - Delete Feature
 export const DELETE = withErrorHandler<{ uuid: string }>(
   async (request: NextRequest, context: RouteContext) => {
     const auth = await getAuthContext(request);
@@ -124,7 +124,7 @@ export const DELETE = withErrorHandler<{ uuid: string }>(
       return errors.unauthorized();
     }
 
-    // Only users can delete Ideas
+    // Only users can delete Features
     if (!isUser(auth)) {
       return errors.forbidden("Only users can delete ideas");
     }
@@ -134,7 +134,7 @@ export const DELETE = withErrorHandler<{ uuid: string }>(
 
     const idea = await getIdeaByUuid(auth.companyUuid, uuid);
     if (!idea) {
-      return errors.notFound("Idea");
+      return errors.notFound("Feature");
     }
 
     await deleteIdea(idea.uuid);
