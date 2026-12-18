@@ -1816,7 +1816,7 @@
       "childrenDone": "{done}/{total} done"
     },
     "actions": {
-      "newIdea": "New Idea",
+      "newIdea": "Start A Feature",
       "untitledIdea": "Untitled Idea",
       "search": "Search ideas...",
       "retry": "Retry",
@@ -1830,7 +1830,7 @@
       "groupEmpty": "No ideas in this status"
     },
     "newIdea": {
-      "title": "New Idea",
+      "title": "Start A Feature",
       "ideaTitle": "Title",
       "titlePlaceholder": "What's the idea?",
       "description": "Description",
@@ -1948,6 +1948,19 @@
       "activityTab": {
         "activity": "Activity",
         "comments": "Comments"
+      }
+    },
+    "startFeature": {
+      "cta": "Start A Feature",
+      "title": "Start A Feature",
+      "workflowLabel": "Workflow",
+      "workflows": {
+        "ideaFirst": "Idea-first",
+        "documentFirst": "Document-first"
+      },
+      "documentFirst": {
+        "heading": "Start from documents",
+        "description": "Document-first setup is coming soon."
       }
     }
   },

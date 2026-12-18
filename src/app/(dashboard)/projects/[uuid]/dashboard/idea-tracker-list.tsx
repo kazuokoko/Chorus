@@ -153,7 +153,7 @@ export function IdeaTrackerList({
             className="mt-2 gap-1.5 rounded-md bg-primary px-4 py-2 text-white hover:bg-[#B56A42]"
           >
             <Plus className="h-4 w-4" />
-            {t("actions.newIdea")}
+            {t("startFeature.cta")}
           </Button>
         )}
       </div>

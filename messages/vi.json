@@ -1816,7 +1816,7 @@
       "childrenDone": "Xong {done}/{total}"
     },
     "actions": {
-      "newIdea": "Idea mới",
+      "newIdea": "Bắt đầu một chức năng",
       "untitledIdea": "Idea chưa đặt tên",
       "search": "Tìm idea...",
       "retry": "Thử lại",
@@ -1830,7 +1830,7 @@
       "groupEmpty": "Không có idea nào ở trạng thái này"
     },
     "newIdea": {
-      "title": "Idea mới",
+      "title": "Bắt đầu một chức năng",
       "ideaTitle": "Tiêu đề",
       "titlePlaceholder": "Idea là gì?",
       "description": "Mô tả",
@@ -1948,6 +1948,19 @@
       "activityTab": {
         "activity": "Hoạt động",
         "comments": "Bình luận"
+      }
+    },
+    "startFeature": {
+      "cta": "Bắt đầu một chức năng",
+      "title": "Bắt đầu một chức năng",
+      "workflowLabel": "Quy trình",
+      "workflows": {
+        "ideaFirst": "Từ ý tưởng",
+        "documentFirst": "Từ tài liệu"
+      },
+      "documentFirst": {
+        "heading": "Bắt đầu từ tài liệu",
+        "description": "Thiết lập Document-first sẽ sớm ra mắt."
       }
     }
   },

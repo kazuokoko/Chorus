@@ -1816,7 +1816,7 @@
       "childrenDone": "{done}/{total} 完了"
     },
     "actions": {
-      "newIdea": "新しい着想",
+      "newIdea": "フィーチャーを開始",
       "untitledIdea": "無題の着想",
       "search": "着想を検索...",
       "retry": "再試行",
@@ -1830,7 +1830,7 @@
       "groupEmpty": "このステータスの着想はありません"
     },
     "newIdea": {
-      "title": "新しい着想",
+      "title": "フィーチャーを開始",
       "ideaTitle": "タイトル",
       "titlePlaceholder": "どんな着想ですか？",
       "description": "説明",
@@ -1948,6 +1948,19 @@
       "activityTab": {
         "activity": "アクティビティ",
         "comments": "コメント"
+      }
+    },
+    "startFeature": {
+      "cta": "フィーチャーを開始",
+      "title": "フィーチャーを開始",
+      "workflowLabel": "ワークフロー",
+      "workflows": {
+        "ideaFirst": "アイデア優先",
+        "documentFirst": "ドキュメント優先"
+      },
+      "documentFirst": {
+        "heading": "ドキュメントから開始",
+        "description": "ドキュメント優先の設定は近日公開予定です。"
       }
     }
   },

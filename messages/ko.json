@@ -1816,7 +1816,7 @@
       "childrenDone": "{done}/{total} 완료"
     },
     "actions": {
-      "newIdea": "새 아이디어",
+      "newIdea": "기능 시작하기",
       "untitledIdea": "제목 없는 아이디어",
       "search": "아이디어 검색...",
       "retry": "다시 시도",
@@ -1830,7 +1830,7 @@
       "groupEmpty": "이 상태의 아이디어가 없습니다"
     },
     "newIdea": {
-      "title": "새 아이디어",
+      "title": "기능 시작하기",
       "ideaTitle": "제목",
       "titlePlaceholder": "어떤 아이디어인가요?",
       "description": "설명",
@@ -1948,6 +1948,19 @@
       "activityTab": {
         "activity": "활동",
         "comments": "댓글"
+      }
+    },
+    "startFeature": {
+      "cta": "기능 시작하기",
+      "title": "기능 시작하기",
+      "workflowLabel": "워크플로",
+      "workflows": {
+        "ideaFirst": "아이디어 우선",
+        "documentFirst": "문서 우선"
+      },
+      "documentFirst": {
+        "heading": "문서에서 시작",
+        "description": "문서 우선 설정이 곧 제공됩니다."
       }
     }
   },

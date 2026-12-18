@@ -1816,7 +1816,7 @@
       "childrenDone": "{done}/{total} 已完成"
     },
     "actions": {
-      "newIdea": "新建想法",
+      "newIdea": "开始一个功能",
       "untitledIdea": "未命名想法",
       "search": "搜索想法...",
       "retry": "重试",
@@ -1830,7 +1830,7 @@
       "groupEmpty": "此状态下暂无想法"
     },
     "newIdea": {
-      "title": "新建想法",
+      "title": "开始一个功能",
       "ideaTitle": "标题",
       "titlePlaceholder": "你的想法是什么？",
       "description": "描述",
@@ -1948,6 +1948,19 @@
       "activityTab": {
         "activity": "动态",
         "comments": "评论"
+      }
+    },
+    "startFeature": {
+      "cta": "开始一个功能",
+      "title": "开始一个功能",
+      "workflowLabel": "工作流",
+      "workflows": {
+        "ideaFirst": "想法优先",
+        "documentFirst": "文档优先"
+      },
+      "documentFirst": {
+        "heading": "从文档开始",
+        "description": "文档优先设置即将推出。"
       }
     }
   },
