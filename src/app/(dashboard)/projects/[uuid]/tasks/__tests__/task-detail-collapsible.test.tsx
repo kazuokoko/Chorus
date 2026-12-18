@@ -92,12 +92,16 @@ const baseTask = {
 
 type TaskProp = React.ComponentProps<typeof TaskDetailPanel>["task"];
 
-function renderPanel(task: TaskProp = baseTask) {
-  return render(
+function panelFor(task: TaskProp = baseTask) {
+  return (
     <NextIntlClientProvider locale="en" messages={en}>
       <TaskDetailPanel task={task} projectUuid={PROJECT} currentUserUuid="user-1" onClose={vi.fn()} />
-    </NextIntlClientProvider>,
+    </NextIntlClientProvider>
   );
+}
+
+function renderPanel(task: TaskProp = baseTask) {
+  return render(panelFor(task));
 }
 
 beforeEach(() => {
@@ -171,6 +175,46 @@ describe("TaskDetailPanel — collapsible sections and Activity/Comments tabs", 
     const activityText = await screen.findByText(en.activity.taskCreated.replace("{actor}", "Alice"));
     expect(activityText.closest('[role="tabpanel"]')).not.toHaveAttribute("hidden");
     expect(screen.getByRole("tab", { name: en.comments.title })).toHaveAttribute("aria-selected", "false");
+  });
+
+  it("hides the Comments tabpanel when switching to the Activity tab", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+
+    const comments = await screen.findByTestId("unified-comments");
+    expect(comments.closest('[role="tabpanel"]')).not.toHaveAttribute("hidden");
+
+    await user.click(screen.getByRole("tab", { name: en.common.activity }));
+
+    // Both panels stay mounted (drafts survive) but only the active one is visible.
+    expect(screen.getByTestId("unified-comments")).toBeInTheDocument();
+    expect(screen.getByTestId("unified-comments").closest('[role="tabpanel"]')).toHaveAttribute("hidden");
+    const activityText = await screen.findByText(en.activity.taskCreated.replace("{actor}", "Alice"));
+    expect(activityText.closest('[role="tabpanel"]')).not.toHaveAttribute("hidden");
+  });
+
+  it("resets expanded sections and the active tab when the task changes", async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderPanel();
+
+    const description = await screen.findByRole("button", { name: en.common.description });
+    await user.click(description);
+    expect(description).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Detailed task description")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: en.common.activity }));
+    expect(screen.getByTestId("unified-comments").closest('[role="tabpanel"]')).toHaveAttribute("hidden");
+
+    rerender(panelFor({ ...baseTask, uuid: "task-2", title: "Second task" }));
+
+    // Expansion + tab state belongs to the previous task and must not leak.
+    expect(screen.getByRole("button", { name: en.common.description })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Detailed task description")).toBeNull();
+    expect(screen.getByRole("tab", { name: en.comments.title })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: en.common.activity })).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByTestId("unified-comments").closest('[role="tabpanel"]')).not.toHaveAttribute("hidden");
+    const activityText = await screen.findByText(en.activity.taskCreated.replace("{actor}", "Alice"));
+    expect(activityText.closest('[role="tabpanel"]')).toHaveAttribute("hidden");
   });
 
   it("renders legacy markdown criteria inside the Acceptance Criteria block", async () => {

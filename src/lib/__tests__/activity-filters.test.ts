@@ -73,6 +73,20 @@ describe("parseActivityDateRange", () => {
     expect(parseActivityDateRange("", "")).toEqual({ ok: true });
   });
 
+  it("treats whitespace-only bounds like an empty range", () => {
+    expect(parseActivityDateRange("   ", "   ")).toEqual({ ok: true });
+    expect(parseActivityDateRange("  \t ", undefined)).toEqual({ ok: true });
+    expect(parseActivityDateRange(undefined, "\n ")).toEqual({ ok: true });
+  });
+
+  it("trims surrounding whitespace before parsing real bounds", () => {
+    expect(parseActivityDateRange(" 2026-12-01 ", " 2026-12-17 ")).toEqual({
+      ok: true,
+      fromDate: new Date("2026-12-01T00:00:00.000Z"),
+      toDateExclusive: new Date("2026-12-18T00:00:00.000Z"),
+    });
+  });
+
   it("rejects invalid calendar dates", () => {
     expect(parseActivityDateRange("2026-02-31", undefined)).toEqual({
       ok: false,

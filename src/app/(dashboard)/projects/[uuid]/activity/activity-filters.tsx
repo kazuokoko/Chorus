@@ -260,6 +260,9 @@ export function ActivityFilters({
       if (nextTargetType) params.set("targetType", nextTargetType);
       else params.delete("targetType");
     });
+    // The navigation recomputes `initialOptions` on the server for the new
+    // target type; fetching entities here as well would duplicate that request.
+    // Điều hướng đã tính lại `initialOptions` ở server, không fetch trùng.
     setEntities([]);
     setEntitySearch("");
     setEntitySearchFailed(false);
@@ -267,7 +270,6 @@ export function ActivityFilters({
       clearTimeout(entitySearchTimer.current);
       entitySearchTimer.current = null;
     }
-    void fetchEntities(nextTargetType, undefined);
   };
 
   const handleEntityChange = (value: string) => {

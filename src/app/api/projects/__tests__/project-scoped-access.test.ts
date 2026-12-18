@@ -133,6 +133,7 @@ vi.mock("@/services/assignment.service", () => ({
 vi.mock("@/services/activity.service", () => ({
   listActivities: vi.fn(async () => ({ activities: [], total: 0 })),
   listActivitiesWithActorNames: vi.fn(async () => ({ activities: [] })),
+  getActivityFilterOptions: vi.fn(async () => ({ actors: [], actions: [], entities: [] })),
 }));
 vi.mock("@/services/resource-graph.service", () => ({
   getProjectResourceGraph: vi.fn(async () => ({ nodes: [], edges: [] })),
@@ -149,6 +150,7 @@ vi.mock("@/services/project-agent-cwd.service", () => ({
 
 import * as projectRoute from "@/app/api/projects/[uuid]/route";
 import * as activityRoute from "@/app/api/projects/[uuid]/activity/route";
+import * as activityOptionsRoute from "@/app/api/projects/[uuid]/activity/options/route";
 import * as agentCwdsRoute from "@/app/api/projects/[uuid]/agent-cwds/route";
 import * as availableRoute from "@/app/api/projects/[uuid]/available/route";
 import * as documentsRoute from "@/app/api/projects/[uuid]/documents/route";
@@ -199,6 +201,8 @@ const reads: Case[] = [
   { name: "GET tasks", handler: h(tasksRoute.GET), method: "GET", path: "/tasks" },
   { name: "GET tasks/dependencies", handler: h(depsRoute.GET), method: "GET", path: "/tasks/dependencies" },
   { name: "GET members", handler: h(membersRoute.GET), method: "GET", path: "/members" },
+  // Keep new read cases at the end: existing tests index into this array.
+  { name: "GET activity/options", handler: h(activityOptionsRoute.GET), method: "GET", path: "/activity/options" },
 ];
 
 const contentWrites: Case[] = [

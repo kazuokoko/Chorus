@@ -139,6 +139,70 @@ describe("ActivityFilters client behavior", () => {
     expect(await screen.findByText("Alice")).toBeTruthy();
   });
 
+  it("clears a date filter when the input is emptied or whitespace only", () => {
+    renderFilters({
+      searchParamsString: "page=4&from=2026-12-01&tag=keep",
+      filters: { from: "2026-12-01" },
+    });
+
+    fireEvent.change(screen.getByLabelText("From date"), {
+      target: { value: "   " },
+    });
+
+    expect(mocks.push).toHaveBeenCalledWith(
+      "/projects/project-1/activity?tag=keep",
+      { scroll: false },
+    );
+  });
+
+  it("handles targetType changes through navigation only (no duplicate entity fetch)", async () => {
+    const user = userEvent.setup();
+    renderFilters({
+      searchParamsString: "page=2&targetUuid=task-1",
+      filters: { targetType: "idea", targetUuid: "task-1" },
+    });
+
+    await user.click(screen.getByRole("combobox", { name: "Entity type" }));
+    await user.click(await screen.findByText("Task"));
+
+    // targetType changes reset the stale targetUuid + page and rely on the
+    // server-rendered options for the new type.
+    expect(mocks.push).toHaveBeenCalledWith(
+      "/projects/project-1/activity?targetType=task",
+      { scroll: false },
+    );
+    expect(mocks.getOptions).not.toHaveBeenCalled();
+  });
+
+  it("replaces entity options when the server sends options for the new type", async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderFilters({
+      searchParamsString: "",
+      filters: { targetType: "task" },
+      initialOptions: baseOptions,
+    });
+
+    rerender(
+      <ActivityFilters
+        projectUuid="project-1"
+        basePath="/projects/project-1/activity"
+        searchParamsString="targetType=idea"
+        filters={{ targetType: "idea" }}
+        initialOptions={{
+          ...baseOptions,
+          entities: [{ uuid: "idea-9", title: "Fresh idea" }],
+        }}
+        labels={labels}
+        entityTypeLabels={{ task: "Task", idea: "Idea" }}
+        actionLabels={{ created: "created" }}
+      />,
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Specific entity" }));
+    expect(await screen.findByText("Fresh idea")).toBeTruthy();
+    expect(screen.queryByText("First task")).toBeNull();
+  });
+
   it("shows a localized error when entity search returns failure", async () => {
     mocks.getOptions.mockResolvedValue({
       success: false,

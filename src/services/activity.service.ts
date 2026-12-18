@@ -139,7 +139,8 @@ function clampFilterLimit(value?: number): number {
  * @param companyUuid Company scope. / Phạm vi company.
  * @param projectUuid Project scope. / Phạm vi project.
  * @param targetType Loại entity đang chọn. / Selected entity type.
- * @param search Từ khoá search theo title/name. / Optional title/name search text.
+ * @param search Từ khoá search theo title/name hoặc UUID (PRD §8). / Optional
+ *               title/name or UUID search text (PRD §8).
  * @param limit Số kết quả tối đa. / Maximum number of options.
  * @returns Danh sách `{ uuid, title }` không vượt quá scope/limit.
  *          `{ uuid, title }` options confined to scope and limit.
@@ -153,8 +154,16 @@ async function getActivityEntityOptions(
 ): Promise<ActivityEntityOption[]> {
   if (!targetType || !isActivityTargetType(targetType)) return [];
 
+  // PRD §8: the entity picker matches on display title *or* UUID, so pasting an
+  // id from an activity row still resolves to a selectable option.
+  // PRD §8: ô chọn entity tìm theo title hoặc UUID để dán id vẫn chọn được.
   const titleFilter = search
-    ? { title: { contains: search, mode: "insensitive" as const } }
+    ? {
+        OR: [
+          { title: { contains: search, mode: "insensitive" as const } },
+          { uuid: { contains: search, mode: "insensitive" as const } },
+        ],
+      }
     : {};
 
   switch (targetType) {
@@ -164,7 +173,12 @@ async function getActivityEntityOptions(
           uuid: projectUuid,
           companyUuid,
           ...(search
-            ? { name: { contains: search, mode: "insensitive" as const } }
+            ? {
+                OR: [
+                  { name: { contains: search, mode: "insensitive" as const } },
+                  { uuid: { contains: search, mode: "insensitive" as const } },
+                ],
+              }
             : {}),
         },
         select: { uuid: true, name: true },
@@ -217,10 +231,23 @@ async function getActivityEntityOptions(
  * actions, and entity options for the selected targetType, all scoped to the
  * current company and project.
  *
- * @param params Company/project scope, targetType, search và các limit tuỳ chọn.
- *               Company/project scope, targetType, search text, and optional limits.
+ * Search contract / Hợp đồng search:
+ * - `search` là **một** từ khoá dùng chung cho cả ba slice: entity (title hoặc
+ *   UUID), action (contains) và tên actor sau khi resolve.
+ * - `search` is a **single shared term** applied to all three slices: entities
+ *   (title or UUID), actions (contains), and resolved actor names.
+ * - Caller nào chỉ quan tâm entity (như Project Activity page) phải chỉ đọc
+ *   `entities` từ response và giữ nguyên actor/action list đang có; response
+ *   của lần search entity sẽ có actors/actions đã bị lọc theo cùng từ khoá.
+ * - Callers that only search entities (the Project Activity page) must consume
+ *   only `entities` and keep their current actor/action lists: the response of
+ *   an entity search has its actor/action slices filtered by the same term.
+ *
+ * @param params Company/project scope, targetType, shared search và các limit
+ *               tuỳ chọn. / Company/project scope, target type, shared search
+ *               term, and optional per-slice limits.
  * @returns `{ actors, actions, entities }` đã resolve label và áp cap/search.
- *          Resolved, capped, and searchable options.
+ *          Resolved, capped, and searched options.
  */
 export async function getActivityFilterOptions({
   companyUuid,

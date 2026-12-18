@@ -283,7 +283,7 @@ function TaskDetailCollapsible({
 
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="mt-5">
-      <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 rounded-md py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+      <CollapsibleTrigger className="group flex w-full cursor-pointer items-center justify-between gap-2 rounded-md py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
         <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground transition-colors group-hover:text-foreground">
           <ChevronRight
             className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? "rotate-90" : ""}`}

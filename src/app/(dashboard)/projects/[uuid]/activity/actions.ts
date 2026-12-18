@@ -26,8 +26,9 @@ export interface GetActivityFilterOptionsActionParams {
  * Server action trả filter-options đã scope cho Project Activity page.
  *
  * @param projectUuid Project UUID from the route. / UUID project từ URL.
- * @param params Optional targetType, search text, and result limits.
- *               targetType, từ khoá search và giới hạn kết quả (tuỳ chọn).
+ * @param params Optional targetType, shared search text (entity title/UUID,
+ *               action substring, actor name), and result limits.
+ *               targetType, từ khoá search dùng chung và giới hạn kết quả.
  * @returns `{ success: true, data }` hoặc `{ success: false, error }`.
  *          Success payload or a user-safe error.
  */

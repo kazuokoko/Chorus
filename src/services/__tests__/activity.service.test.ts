@@ -314,7 +314,10 @@ describe("getActivityFilterOptions", () => {
       where: {
         companyUuid,
         projectUuid,
-        title: { contains: "task", mode: "insensitive" },
+        OR: [
+          { title: { contains: "task", mode: "insensitive" } },
+          { uuid: { contains: "task", mode: "insensitive" } },
+        ],
       },
       select: { uuid: true, title: true },
       orderBy: { title: "asc" },
@@ -329,6 +332,94 @@ describe("getActivityFilterOptions", () => {
       { uuid: "task-1", title: "Alpha task" },
       { uuid: "task-2", title: "Beta task" },
     ]);
+  });
+
+  it("matches entity options by UUID as well as title (PRD §8)", async () => {
+    mockPrisma.activity.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+    mockPrisma.task.findMany.mockResolvedValue([
+      { uuid: "6f1c2a9e-0000-4000-8000-000000000001", title: "Alpha task" },
+    ]);
+
+    const result = await getActivityFilterOptions({
+      companyUuid,
+      projectUuid,
+      targetType: "task",
+      search: "6f1c2a9e",
+    });
+
+    expect(mockPrisma.task.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [
+            { title: { contains: "6f1c2a9e", mode: "insensitive" } },
+            { uuid: { contains: "6f1c2a9e", mode: "insensitive" } },
+          ],
+        }),
+      }),
+    );
+    expect(result.entities).toEqual([
+      { uuid: "6f1c2a9e-0000-4000-8000-000000000001", title: "Alpha task" },
+    ]);
+  });
+
+  it("matches the current project by name or UUID", async () => {
+    mockPrisma.activity.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+    mockPrisma.project.findFirst.mockResolvedValue({ uuid: projectUuid, name: "Chorus" });
+
+    const result = await getActivityFilterOptions({
+      companyUuid,
+      projectUuid,
+      targetType: "project",
+      search: projectUuid.slice(0, 7),
+    });
+
+    expect(mockPrisma.project.findFirst).toHaveBeenCalledWith({
+      where: {
+        uuid: projectUuid,
+        companyUuid,
+        OR: [
+          { name: { contains: projectUuid.slice(0, 7), mode: "insensitive" } },
+          { uuid: { contains: projectUuid.slice(0, 7), mode: "insensitive" } },
+        ],
+      },
+      select: { uuid: true, name: true },
+    });
+    expect(result.entities).toEqual([{ uuid: projectUuid, title: "Chorus" }]);
+  });
+
+  it("keeps the documented shared-search contract across all three slices", async () => {
+    // One term must narrow entities (title/UUID), actions (contains) and
+    // resolved actor names — callers that only care about entities read just
+    // the `entities` slice. See getActivityFilterOptions JSDoc.
+    mockPrisma.activity.findMany
+      .mockResolvedValueOnce([
+        { actorType: "user", actorUuid: "u-1" },
+        { actorType: "agent", actorUuid: "a-1" },
+      ])
+      .mockResolvedValueOnce([{ action: "task_created" }]);
+    mockGetActorName.mockImplementation(async (_type: string, uuid: string) =>
+      ({ "u-1": "Alice", "a-1": "Bob" }[uuid] ?? "Unknown")
+    );
+    mockPrisma.task.findMany.mockResolvedValue([
+      { uuid: "task-1", title: "ali follow-up" },
+    ]);
+
+    const result = await getActivityFilterOptions({
+      companyUuid,
+      projectUuid,
+      targetType: "task",
+      search: "ali",
+    });
+
+    expect(result.actors).toEqual([
+      { actorType: "user", actorUuid: "u-1", name: "Alice", avatarSeed: null },
+    ]);
+    expect(result.actions).toEqual(["task_created"]);
+    expect(result.entities).toEqual([{ uuid: "task-1", title: "ali follow-up" }]);
   });
 
   it("filters actors by resolved name search and caps results", async () => {
@@ -418,7 +509,10 @@ describe("getActivityFilterOptions", () => {
       where: {
         uuid: projectUuid,
         companyUuid,
-        name: { contains: "cho", mode: "insensitive" },
+        OR: [
+          { name: { contains: "cho", mode: "insensitive" } },
+          { uuid: { contains: "cho", mode: "insensitive" } },
+        ],
       },
       select: { uuid: true, name: true },
     });

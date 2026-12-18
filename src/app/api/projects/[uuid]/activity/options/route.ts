@@ -15,6 +15,7 @@ type RouteContext = { params: Promise<{ uuid: string }> };
 /**
  * GET /api/projects/[uuid]/activity/options
  * Query params: targetType, search (or q), actorLimit, actionLimit, entityLimit.
+ * `search` is one shared term: entity title/UUID, action substring, and actor name.
  */
 export const GET = withErrorHandler<{ uuid: string }>(
   async (request: NextRequest, context: RouteContext) => {
