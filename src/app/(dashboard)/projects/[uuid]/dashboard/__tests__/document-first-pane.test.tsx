@@ -264,6 +264,91 @@ describe("DocumentFirstPane — form + documents + run config", () => {
     ).toBe("/projects/proj-1/workflow-runs/run-1");
   });
 
+  it("submits a multi-document bundle (pasted + uploaded + existing) in one start action", async () => {
+    const user = userEvent.setup();
+    renderPane();
+    await user.type(screen.getByLabelText(/Feature title/), "New checkout");
+    await user.type(screen.getByLabelText(/Short description/), "Bundle description");
+
+    await user.type(screen.getByLabelText("Document title"), "Pasted Spec");
+    await user.type(screen.getByLabelText("Document content"), "# Pasted body");
+    await user.click(screen.getByRole("button", { name: "Add pasted document" }));
+
+    await user.click(screen.getByRole("tab", { name: /^Upload$/ }));
+    const file = new File(["# Uploaded body"], "uploaded.md", { type: "text/markdown" });
+    fireEvent.change(screen.getByLabelText("Upload document file"), {
+      target: { files: [file] },
+    });
+    await waitFor(() => expect(screen.getByLabelText("Document title")).toHaveValue("uploaded"));
+    await user.click(screen.getByRole("button", { name: "Add uploaded document" }));
+
+    await user.click(screen.getByRole("tab", { name: /^Existing$/ }));
+    await screen.findByText("Existing Free Doc");
+    await user.click(screen.getByRole("checkbox", { name: /Existing Free Doc/ }));
+
+    const agentSelect = await screen.findByRole("combobox", { name: "Orchestrator agent" });
+    await user.selectOptions(agentSelect, "agent-1");
+    const startButton = screen.getByRole("button", {
+      name: "Create documents & start workflow",
+    }) as HTMLButtonElement;
+    await waitFor(() => expect(startButton.disabled).toBe(false));
+    await user.click(startButton);
+
+    await waitFor(() =>
+      expect(startAction).toHaveBeenCalledWith({
+        projectUuid: "proj-1",
+        title: "New checkout",
+        description: "Bundle description",
+        documents: [
+          {
+            kind: "new",
+            title: "Pasted Spec",
+            type: "spec",
+            content: "# Pasted body",
+            sourceType: "external_paste",
+            originalFileName: null,
+          },
+          expect.objectContaining({
+            kind: "new",
+            title: "uploaded",
+            sourceType: "external_upload",
+            originalFileName: "uploaded.md",
+          }),
+          { kind: "existing", documentUuid: "doc-free" },
+        ],
+        surveyScope: "document_only",
+        assigneeType: "agent",
+        assigneeUuid: "agent-1",
+        repoScanConfig: null,
+      }),
+    );
+    expect(mockToastSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces the offline/cwd policy for document_and_code (blocks submit until a ready target exists)", async () => {
+    const user = userEvent.setup();
+    renderPane();
+    await user.type(screen.getByLabelText(/Feature title/), "New checkout");
+    await user.type(screen.getByLabelText(/Short description/), "Short scope description");
+    const agentSelect = await screen.findByRole("combobox", { name: "Orchestrator agent" });
+    await user.selectOptions(agentSelect, "agent-1");
+
+    await user.click(screen.getByLabelText("Document and code"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Document and code survey requires an online execution target/i,
+    );
+    const startButton = screen.getByRole("button", {
+      name: "Create documents & start workflow",
+    }) as HTMLButtonElement;
+    expect(startButton.disabled).toBe(true);
+    expect(screen.queryByRole("status")).toBeNull();
+
+    await user.click(screen.getByLabelText("Document only"));
+    await waitFor(() => expect(startButton.disabled).toBe(false));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(/agent is offline/i);
+  });
+
   it("surfaces server errors without calling onSubmitted", async () => {
     const user = userEvent.setup();
     startAction.mockResolvedValue({ success: false, error: "An active document workflow run already exists for document \"Busy\" (doc-busy)" });

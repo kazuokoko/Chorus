@@ -444,16 +444,16 @@ export function DocumentFirstPane({ projectUuid, onSubmitted }: DocumentFirstPan
           description: t("ideaTracker.startFeature.documentFirst.submittedDescription"),
           duration: 10_000,
           action: (
-            <span className="flex items-center gap-2">
+            <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
               <Link
                 href={`/projects/${projectUuid}/documents/${result.documentUuid}`}
-                className="underline underline-offset-2"
+                className="whitespace-nowrap underline underline-offset-2"
               >
                 {t("ideaTracker.startFeature.documentFirst.viewDocument")}
               </Link>
               <Link
                 href={`/projects/${projectUuid}/workflow-runs/${result.runUuid}`}
-                className="underline underline-offset-2"
+                className="whitespace-nowrap underline underline-offset-2"
               >
                 {t("ideaTracker.startFeature.documentFirst.viewRun")}
               </Link>

@@ -124,6 +124,27 @@ describe("startDocumentFirstWorkflowAction", () => {
     expect(mocks.startDocumentWorkflow).not.toHaveBeenCalled();
   });
 
+  it("does not materialize any document when run policy fails (offline/cwd policy)", async () => {
+    mocks.validateConfig.mockRejectedValue(
+      new Error(
+        "Survey scope 'document_and_code' requires an online execution target with a resolved host and working directory",
+      ),
+    );
+    const result = await startDocumentFirstWorkflowAction({
+      ...baseInput,
+      surveyScope: "document_and_code",
+    });
+    expect(result).toEqual({
+      success: false,
+      error:
+        "Survey scope 'document_and_code' requires an online execution target with a resolved host and working directory",
+    });
+    expect(mocks.validateInputDocs).not.toHaveBeenCalled();
+    expect(mocks.createDocument).not.toHaveBeenCalled();
+    expect(mocks.importExternalDocument).not.toHaveBeenCalled();
+    expect(mocks.startDocumentWorkflow).not.toHaveBeenCalled();
+  });
+
   it("creates seed + extra new docs, starts one multi-doc run (no Idea), and returns links data", async () => {
     const result = await startDocumentFirstWorkflowAction(baseInput);
     expect(result).toEqual({
