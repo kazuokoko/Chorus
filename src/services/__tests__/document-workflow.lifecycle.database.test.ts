@@ -2322,50 +2322,54 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
     });
   });
 
-  it("enforces the project workflow-settings invariant across DB writes", async () => {
+  it("accepts and ignores deprecated project workflow-settings fields on update", async () => {
     const fx = await seedFixture("Settings", {
       documentFirstEnabled: true,
       defaultWorkflowType: "document_first",
     });
 
-    await expect(
-      projectService.updateProject(
-        fx.companyUuid,
-        fx.projectUuid,
-        { documentFirstEnabled: false, defaultWorkflowType: "document_first" },
-        fx.authUser,
-      ),
-    ).rejects.toThrow(/documentFirstEnabled is false/i);
-
-    const disabled = await projectService.updateProject(
+    // Legacy workflow fields are accepted without validation errors but are
+    // never persisted or read as effective config; name/description still apply.
+    const updated = await projectService.updateProject(
       fx.companyUuid,
       fx.projectUuid,
-      { documentFirstEnabled: false },
+      {
+        name: "Renamed Project",
+        documentFirstEnabled: false,
+        defaultWorkflowType: "idea_first",
+      },
       fx.authUser,
     );
-    expect(disabled).toMatchObject({
+    expect(updated).toMatchObject({ name: "Renamed Project" });
+    expect(updated).not.toHaveProperty("documentFirstEnabled");
+    expect(updated).not.toHaveProperty("defaultWorkflowType");
+
+    const row = await db.project.findUniqueOrThrow({ where: { uuid: fx.projectUuid } });
+    expect(row.documentFirstEnabled).toBe(true);
+    expect(row.defaultWorkflowType).toBe("document_first");
+
+    // A payload containing only deprecated fields is a no-op (no mutation).
+    const unchanged = await projectService.updateProject(
+      fx.companyUuid,
+      fx.projectUuid,
+      { documentFirstEnabled: false, defaultWorkflowType: "document_first" },
+      fx.authUser,
+    );
+    expect(unchanged).toMatchObject({ name: "Renamed Project" });
+    expect(unchanged).not.toHaveProperty("documentFirstEnabled");
+  });
+
+  it("starts and advances a run on a project whose legacy documentFirstEnabled is false", async () => {
+    const fx = await seedFixture("GateRemoved", {
       documentFirstEnabled: false,
       defaultWorkflowType: "idea_first",
     });
+    const doc = await createDoc(fx, "Gate removed doc", "prd");
 
-    await expect(
-      projectService.updateProject(
-        fx.companyUuid,
-        fx.projectUuid,
-        { defaultWorkflowType: "document_first" },
-        fx.authUser,
-      ),
-    ).rejects.toThrow(/documentFirstEnabled is false/i);
+    const run = await startRun(fx, doc.uuid);
+    expect(run.status).toBe("surveying");
 
-    const enabled = await projectService.updateProject(
-      fx.companyUuid,
-      fx.projectUuid,
-      { documentFirstEnabled: true, defaultWorkflowType: "document_first" },
-      fx.authUser,
-    );
-    expect(enabled).toMatchObject({
-      documentFirstEnabled: true,
-      defaultWorkflowType: "document_first",
-    });
+    const submitted = await normalizeAndSubmitSurvey(fx, doc.uuid, run.uuid);
+    expect(submitted.status).toBe("survey_review");
   });
 });

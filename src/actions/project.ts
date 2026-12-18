@@ -52,10 +52,24 @@ export async function createProject(
   return { success: true, data: { uuid: project.uuid } };
 }
 
-// Update project action
+/**
+ * Update project settings server action. Legacy workflow fields are accepted
+ * for backward compatibility but ignored (document_first is always available).
+ *
+ * ---
+ * Server action cập nhật cài đặt project. Hai field workflow cũ được nhận để
+ * tương thích ngược nhưng bỏ qua hoàn toàn.
+ */
 export async function updateProject(
   uuid: string,
-  data: { name?: string; description?: string; documentFirstEnabled?: boolean; defaultWorkflowType?: string }
+  data: {
+    name?: string;
+    description?: string;
+    /** @deprecated Accepted-and-ignored; document_first is always available by permission. */
+    documentFirstEnabled?: boolean;
+    /** @deprecated Accepted-and-ignored; preselect is stored per user in the UI. */
+    defaultWorkflowType?: string;
+  }
 ): Promise<ActionSuccess<{ uuid: string }> | ActionError> {
   const auth = await getServerAuthContext();
 
@@ -67,7 +81,10 @@ export async function updateProject(
 
   let project;
   try {
-    project = await projectService.updateProject(auth.companyUuid, uuid, data);
+    project = await projectService.updateProject(auth.companyUuid, uuid, {
+      name: data.name,
+      description: data.description,
+    });
   } catch (error) {
     if (error instanceof ApiError) {
       return { success: false, error: error.message };

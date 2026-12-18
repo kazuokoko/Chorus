@@ -370,10 +370,23 @@ describe("document-first MCP tool handlers", () => {
       }).success,
     ).toBe(false);
 
+    // Legacy gate fields are accepted (and ignored) for old clients.
+    expect(
+      tool.config.inputSchema!.safeParse({
+        projectUuid: "proj-pub",
+        documentUuid: "doc-pub",
+        surveyScope: "document_only",
+        documentFirstEnabled: false,
+        defaultWorkflowType: "idea_first",
+      }).success,
+    ).toBe(true);
+
     const result = await tool.handler({
       projectUuid: "proj-pub",
       documentUuid: "doc-pub",
       surveyScope: "document_only",
+      documentFirstEnabled: false,
+      defaultWorkflowType: "idea_first",
     });
     expect(result.isError).toBeUndefined();
     expect(mocks.startDocumentWorkflow).toHaveBeenCalledWith(

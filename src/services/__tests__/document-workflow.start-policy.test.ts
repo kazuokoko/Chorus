@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => {
     authAccess: { project: { uuid: "project-1" } as { uuid: string } | null, level: "editor" as string },
     canAccess: true,
     project: { uuid: "project-1", documentFirstEnabled: true } as
-      | { uuid: string; documentFirstEnabled: boolean }
+      | { uuid: string; documentFirstEnabled?: boolean }
       | null,
     agent: {
       uuid: "agent-1",
@@ -220,11 +220,19 @@ describe("document workflow start policy", () => {
     expect(prismaMock.document.findFirst).not.toHaveBeenCalled();
   });
 
-  it("rejects when the project does not have documentFirstEnabled", async () => {
+  it("starts even when the legacy documentFirstEnabled column is false (gate removed)", async () => {
     mocks.state.project = { uuid: projectUuid, documentFirstEnabled: false };
-    await expect(startDocumentWorkflowRun(startParams())).rejects.toThrow(
-      /disabled for this project/i,
-    );
+    const run = await startDocumentWorkflowRun(startParams());
+    expect(run.uuid).toBe("run-1");
+    expect(prismaMock.project.findFirst).toHaveBeenCalledWith({
+      where: { uuid: projectUuid, companyUuid },
+      select: { uuid: true },
+    });
+  });
+
+  it("rejects when the project does not exist in the caller company", async () => {
+    mocks.state.project = null;
+    await expect(startDocumentWorkflowRun(startParams())).rejects.toThrow(/Project not found/i);
   });
 
   it("requires the orchestrator assignee to hold every required capability", async () => {

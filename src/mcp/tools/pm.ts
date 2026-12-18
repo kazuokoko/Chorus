@@ -1499,7 +1499,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     "document:write",
     "chorus_pm_start_document_workflow",
     {
-      description: "Start a document-first workflow run on a Document. Requires document-first capability enabled on the project. If assignee is omitted defaults to the calling agent. document_and_code requires an online execution target with resolved host+cwd (explicit agent instance or project-fixed cwd). Human assignees (assigneeType=user) are rejected in v1.",
+      description: "Start a document-first workflow run on a Document. Requires document:write and project editor access; document-first is always available (no project capability gate). If assignee is omitted defaults to the calling agent. document_and_code requires an online execution target with resolved host+cwd (explicit agent instance or project-fixed cwd). Human assignees (assigneeType=user) are rejected in v1.",
       inputSchema: z.object({
         projectUuid: z.string().describe("Project UUID"),
         documentUuid: z.string().describe("Document UUID"),
@@ -1507,6 +1507,10 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         assigneeType: z.enum(["agent", "agent_instance"]).optional().describe("Orchestrator assignee type (default agent; user is not supported)"),
         assigneeUuid: z.string().optional().describe("Orchestrator agent/agent_instance UUID (defaults to the calling agent)"),
         repoScanConfig: z.record(z.string(), z.unknown()).optional().describe("Optional repo scan config include/exclude/depth/cwdHint"),
+        // Backward compatibility: legacy workflow-gate payload fields are
+        // accepted and ignored (no validation error for old clients).
+        documentFirstEnabled: z.unknown().optional().describe("Deprecated; accepted and ignored for backward compatibility (any value)"),
+        defaultWorkflowType: z.unknown().optional().describe("Deprecated; accepted and ignored for backward compatibility (any value)"),
       }),
     },
     async ({ projectUuid, documentUuid, surveyScope, assigneeType, assigneeUuid, repoScanConfig }) => {
