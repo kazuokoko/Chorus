@@ -74,6 +74,14 @@ describe("CreateProjectGroupDialog — Enter + IME composition", () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
+  it("does not render workflow settings in Create Group", () => {
+    render(
+      <CreateProjectGroupDialog open={true} onOpenChange={() => {}} />
+    );
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText(/workflow/i)).toBeNull();
+  });
+
   it("DOES submit on Enter when not composing (plain keystroke)", () => {
     render(
       <CreateProjectGroupDialog open={true} onOpenChange={() => {}} />

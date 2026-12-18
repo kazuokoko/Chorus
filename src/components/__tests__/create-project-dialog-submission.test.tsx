@@ -253,6 +253,16 @@ describe("CreateProjectDialog submission exclusion", () => {
   });
 });
 
+describe("CreateProjectDialog workflow settings removal", () => {
+  it("does not render workflow settings", () => {
+    setup();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(document.querySelector("#document-first-enabled")).toBeNull();
+    expect(document.querySelector("#default-workflow-type")).toBeNull();
+    expect(screen.queryByText(/workflow/i)).toBeNull();
+  });
+});
+
 describe("CreateProjectDialog error recovery", () => {
   it.each([
     "validation null", "validation rejection", "validation throw", "API error",

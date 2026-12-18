@@ -482,19 +482,6 @@
         "offline": "ホストはオフライン",
         "invalid": "ディレクトリを利用できません"
       }
-    },
-    "workflow": {
-      "title": "Document-first workflow",
-      "description": "Control whether projects can start document-first workflow runs, and which workflow type is preselected for new sessions.",
-      "enableLabel": "Enable document-first workflow",
-      "enableDescription": "Allowlist for the Implement document action and document-first run APIs. Disabling hides new entrypoints but does not corrupt in-flight runs.",
-      "defaultLabel": "Default workflow type",
-      "defaultDescription": "Preselect only. It never enables document-first by itself, and changing it does not change existing runs or proposals.",
-      "defaultIdeaFirst": "Idea-first",
-      "defaultDocumentFirst": "Document-first",
-      "disabledResetNote": "Document-first is disabled, so the default is atomically reset to Idea-first. Enable the capability first to choose Document-first as the default.",
-      "invariantError": "Document-first must be enabled before it can be the default workflow type.",
-      "saveFailed": "Failed to save workflow settings"
     }
   },
   "fixedCwdAnchor": {
@@ -1242,7 +1229,12 @@
     "documentsSubtext": "PRD・仕様書・メモ",
     "proposalsSubtext": "レビュー待ち {pending} 件",
     "deleteProject": "プロジェクトを削除",
-    "deleteProjectConfirm": "「{name}」を削除してもよろしいですか？この操作は取り消せず、関連するすべての着想・提案・課題・文書・アクティビティが完全に削除されます。"
+    "deleteProjectConfirm": "「{name}」を削除してもよろしいですか？この操作は取り消せず、関連するすべての着想・提案・課題・文書・アクティビティが完全に削除されます。",
+    "workflowRuns": {
+      "title": "ドキュメントワークフロー実行",
+      "untitledDocument": "無題のドキュメント",
+      "openRun": "ワークフロー実行を開く"
+    }
   },
   "personas": {
     "devPm": "開発重視の PM",
