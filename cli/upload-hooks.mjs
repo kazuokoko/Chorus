@@ -744,10 +744,131 @@ function extractCodexToolEvents(obj) {
 }
 
 /**
- * Extract tool events from one stream object emitted by Claude Code or Codex.
- * Returns an empty array for non-tool frames (thinking, text-only messages,
+ * Flatten ACP `ToolCallContent[]` (regular content blocks, diffs, terminal or
+ * session references) into one persisted output string.
+ * / Gộp nội dung ToolCallContent của ACP (content block, diff, terminal, session)
+ * thành một chuỗi output lưu DB.
+ *
+ * @param {unknown} content ACP `content` field. / Trường `content` của ACP.
+ * @returns {string|null} Flattened output text, or null when absent/empty. / Đầu ra đã gộp, hoặc null nếu thiếu.
+ */
+function acpToolContentToText(content) {
+  if (content === null || content === undefined) return null;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return toolValueToText(content);
+  const parts = [];
+  for (const item of content) {
+    if (typeof item === "string") {
+      if (item) parts.push(item);
+      continue;
+    }
+    if (!item || typeof item !== "object") continue;
+    if (item.type === "content") {
+      const inner = item.content;
+      if (typeof inner === "string") {
+        if (inner) parts.push(inner);
+        continue;
+      }
+      if (inner && typeof inner === "object" && inner.type === "text" && typeof inner.text === "string") {
+        if (inner.text) parts.push(inner.text);
+        continue;
+      }
+      const text = toolValueToText(inner);
+      if (text) parts.push(text);
+      continue;
+    }
+    // diff / terminal / session content items are persisted as compact JSON.
+    const text = toolValueToText(item);
+    if (text) parts.push(text);
+  }
+  return parts.length ? parts.join("\n") : null;
+}
+
+/**
+ * Normalize an ACP ToolCallStatus into the persisted lifecycle. A missing status
+ * yields `running` on the initial `tool_call` (ACP default is `pending`) and
+ * `undefined` on an update (leave the previously stored status unchanged).
+ * / Chuẩn hóa ToolCallStatus của ACP sang vòng đời đã lưu; thiếu status thì lần gọi
+ * đầu là `running` (mặc định `pending`), còn update trả `undefined` để giữ nguyên.
+ *
+ * @param {unknown} status Raw ACP status. / Trạng thái thô của ACP.
+ * @param {boolean} initial True for `tool_call`, false for `tool_call_update`. / True cho tool_call.
+ * @returns {"running"|"completed"|"error"|undefined} Normalized status.
+ */
+function normalizeAcpToolEventStatus(status, initial) {
+  if (typeof status !== "string" || !status.trim()) return initial ? "running" : undefined;
+  const normalized = status.trim().toLowerCase();
+  const known = [
+    "error", "failed", "failure", "declined", "cancelled", "canceled",
+    "running", "in_progress", "inprogress", "started", "pending",
+    "completed", "complete", "success", "succeeded", "done",
+  ];
+  // Unknown values are ignored on updates (never clobber prior status) and fall
+  // back to running on the creating frame.
+  if (!known.includes(normalized)) return initial ? "running" : undefined;
+  return normalizeToolEventStatus(normalized, undefined, initial);
+}
+
+/**
+ * Extract a normalized tool event from one ACP `tool_call` / `tool_call_update`
+ * frame forwarded by acp-spawner's UpdateTranslator. Both frames pair on
+ * `toolCallId` → `callId` and upsert into the same row server-side.
+ *
+ * ACP fields are optional: input comes from `rawInput` only (absent stays absent so
+ * an update never overwrites prior input); output prefers `rawOutput`, falling back
+ * to the tool-call `content` array; `name` uses ACP `name` (falling back to `title`
+ * / `kind` on the initial call only). See docs/DAEMON.md "ACP tool-call limitations".
+ * / Trích tool event đã chuẩn hóa từ frame ACP tool_call/tool_call_update; ghép theo
+ * toolCallId thành callId; input/output chỉ ghi khi ACP thực sự cung cấp.
+ *
+ * @param {any} obj ACP tool frame `{ type, update }`. / Frame tool của ACP.
+ * @returns {Array<{ callId: string, name?: string, input?: string|null, output?: string|null, status?: string }>}
+ */
+function extractAcpToolEvents(obj) {
+  const update = obj.update && typeof obj.update === "object" ? obj.update : null;
+  if (!update) return [];
+  const rawId = update.toolCallId ?? update.tool_call_id ?? obj.callId;
+  const callId = typeof rawId === "string" ? rawId.trim() : "";
+  if (!callId) return [];
+  const initial = obj.type === "acp.tool_call";
+  const nameCandidates = initial
+    ? [update.name, update.title, update.kind]
+    : [update.name];
+  const nameCandidate = nameCandidates.find(
+    (value) => typeof value === "string" && value.trim(),
+  );
+  const event = { callId };
+  if (nameCandidate) event.name = nameCandidate.trim();
+
+  if (
+    Object.hasOwn(update, "rawInput") &&
+    update.rawInput !== null &&
+    update.rawInput !== undefined
+  ) {
+    event.input = toolValueToText(update.rawInput);
+  }
+
+  if (
+    Object.hasOwn(update, "rawOutput") &&
+    update.rawOutput !== null &&
+    update.rawOutput !== undefined
+  ) {
+    event.output = toolValueToText(update.rawOutput);
+  } else if (Object.hasOwn(update, "content")) {
+    const contentText = acpToolContentToText(update.content);
+    if (contentText !== null) event.output = contentText;
+  }
+
+  const status = normalizeAcpToolEventStatus(update.status, initial);
+  if (status) event.status = status;
+  return [event];
+}
+
+/**
+ * Extract tool events from one stream object emitted by Claude Code, Codex, or
+ * ACP. Returns an empty array for non-tool frames (thinking, text-only messages,
  * lifecycle envelopes, dsh/pi tool frames) so callers can safely iterate.
- * / Trích tool event từ một đối tượng stream của Claude Code hoặc Codex; trả mảng rỗng
+ * / Trích tool event từ một đối tượng stream của Claude Code, Codex hoặc ACP; trả mảng rỗng
  * với frame không phải tool để bên gọi lặp an toàn.
  *
  * @param {any} obj One parsed stream NDJSON object. / Một đối tượng NDJSON đã parse.
@@ -758,7 +879,9 @@ export function extractToolEvents(obj) {
   if (!obj || typeof obj !== "object") return [];
   let events = [];
   try {
-    if (obj.type === "item.started" || obj.type === "item.completed") {
+    if (obj.type === "acp.tool_call" || obj.type === "acp.tool_call_update") {
+      events = extractAcpToolEvents(obj);
+    } else if (obj.type === "item.started" || obj.type === "item.completed") {
       events = extractCodexToolEvents(obj);
     } else if (CONVERSATION_TYPES.has(obj.type)) {
       events = extractClaudeToolEvents(obj);
@@ -779,7 +902,7 @@ export function extractToolEvents(obj) {
 /**
  * Build the transcript upload hooks (子1). The daemon's stream-json consumer calls
  * `onTranscriptMessage` for every NDJSON object; this keeps user/assistant text plus
- * Claude Code / Codex tool events and batch-POSTs them to `/api/daemon/transcript`,
+ * Claude Code / Codex / ACP tool events and batch-POSTs them to `/api/daemon/transcript`,
  * targeting the current turn by the session BUSINESS KEY (`sessionId` = directIdeaUuid
  * or the entity uuid — exactly what the waker anchors the Claude session on, and what
  * turn-reporter advances). The server resolves the agent's `(agentUuid, sessionId)`
@@ -988,7 +1111,7 @@ function createTurnTranscriptUploadHooks(opts) {
       lastUsage = null;
     },
     /**
-     * One stream-json object. Extract user/assistant text and Claude Code / Codex
+     * One stream-json object. Extract user/assistant text and Claude Code / Codex / ACP
      * tool events; queue them for a batched POST. Fire-and-forget + non-throwing:
      * any failure is logged inside `flush`/`upload`.
      * @param {{ rootIdeaKey: string, sessionId: string, message: any }} info
