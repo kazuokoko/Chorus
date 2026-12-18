@@ -92,3 +92,15 @@ export {
   type RosterSectionsResult,
   type RosterWorkgroupsState,
 } from "./roster-sections";
+export {
+  ROSTER_MODE_STORAGE_KEY,
+  isRosterGroupMode,
+  readStoredRosterMode,
+  writeStoredRosterMode,
+} from "./roster-mode-storage";
+export {
+  useAgentWorkgroups,
+  normalizeAgentWorkgroups,
+  type WorkgroupsState,
+  type WorkgroupsStatus,
+} from "./use-workgroups";

@@ -106,12 +106,25 @@ function conn(o: Record<string, unknown> & { uuid: string }) {
   };
 }
 
-function routeFetch(connections: unknown[], executions: unknown[] = []) {
+function routeFetch(
+  connections: unknown[],
+  executions: unknown[] = [],
+  workgroups: Record<string, unknown> = {},
+) {
   mockAuthFetch.mockImplementation((url: string) => {
     if (typeof url === "string" && url.startsWith("/api/daemon/executions")) {
       return Promise.resolve({
         ok: true,
         json: async () => ({ success: true, data: { executions } }),
+      });
+    }
+    if (
+      typeof url === "string" &&
+      url.startsWith("/api/agent-connections/workgroups")
+    ) {
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ success: true, data: { workgroups } }),
       });
     }
     return Promise.resolve({
@@ -121,8 +134,12 @@ function routeFetch(connections: unknown[], executions: unknown[] = []) {
   });
 }
 
-async function openPopover(connections: unknown[], executions: unknown[] = []) {
-  routeFetch(connections, executions);
+async function openPopover(
+  connections: unknown[],
+  executions: unknown[] = [],
+  workgroups: Record<string, unknown> = {},
+) {
+  routeFetch(connections, executions, workgroups);
   render(
     <AgentPresenceProvider>
       <DaemonPresenceEntry />
@@ -254,9 +271,9 @@ describe("presence pill drill-down", () => {
     expect(chip).toBeTruthy();
   });
 
-  it("online-only: hides an offline sibling instance and drops an all-offline agent", async () => {
+  it("full roster: shows both online and offline agents (offline leaves presence count alone)", async () => {
     await openPopover([
-      // Agent A: one online + one OFFLINE instance — only the online one shows.
+      // Agent A: one online + one OFFLINE instance — both are listed now.
       conn({
         uuid: "a-online",
         agentUuid: "A",
@@ -271,7 +288,7 @@ describe("presence pill drill-down", () => {
         cwd: "/home/u/dev/stale",
         effectiveStatus: "offline",
       }),
-      // Agent B: entirely offline — its header does not appear at all.
+      // Agent B: entirely offline — the full roster still renders its header.
       conn({
         uuid: "b-offline",
         agentUuid: "B",
@@ -280,20 +297,22 @@ describe("presence pill drill-down", () => {
         effectiveStatus: "offline",
       }),
     ]);
-    // Agent A is the only group; Agent B (all-offline) is absent.
+    // The trigger still counts ONLINE AGENTS only (Agent A).
+    expect(screen.getByLabelText("Online agents — open details")).toBeTruthy();
+    // Both agents are present in the roster.
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: /Show Agent A.*working directories/ }),
       ).toBeTruthy(),
     );
     expect(
-      screen.queryByRole("button", { name: /Agent B.*working directories/ }),
-    ).toBeNull();
-    // Expanding Agent A reveals only its ONLINE instance, never the offline one.
+      screen.getByRole("button", { name: /Show Agent B.*working directories/ }),
+    ).toBeTruthy();
+    // Expanding Agent A reveals BOTH its instances (online and offline).
     fireEvent.click(
       screen.getByRole("button", { name: /Show Agent A.*working directories/ }),
     );
     await waitFor(() => expect(screen.getByText("…/dev/live")).toBeTruthy());
-    expect(screen.queryByText("…/dev/stale")).toBeNull();
+    expect(screen.getByText("…/dev/stale")).toBeTruthy();
   });
 });
