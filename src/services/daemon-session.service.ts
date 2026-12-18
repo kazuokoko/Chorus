@@ -1244,6 +1244,154 @@ async function reconcileOrphanTurnsForSessions(
 // surfaces a 500. An empty list MUST mean genuinely zero rows, not a hidden error.
 
 /**
+ * Bộ lọc danh sách hội thoại dùng chung cho endpoint `/api/daemon-sessions` và
+ * các lớp đọc theo owner. Mọi trường đều tùy chọn và AND với nhau.
+ * Shared conversation-list filters for `/api/daemon-sessions` and owner-scoped
+ * readers. Every field is optional and filters are AND-composed.
+ */
+export interface SessionListFilters {
+  /** Project chứa hội thoại (suy ra từ idea/task/proposal/document của anchor). */
+  projectUuid?: string;
+  /** Idea neo trực tiếp của hội thoại (`directIdeaUuid` hoặc anchor idea). */
+  ideaUuid?: string;
+  /** Task được neo bởi hội thoại (`task:<uuid>`, `review:task:<uuid>` hoặc UUID trần). */
+  taskUuid?: string;
+  /** Proposal được neo, hoặc task thuộc proposal đó. */
+  proposalUuid?: string;
+  /** Người thực hiện: agent chạy phiên hoặc actor đã tạo một turn (ví dụ người gửi instruction). */
+  actorUuid?: string;
+  /** Cận dưới (bao gồm) của `lastTurnAt`. */
+  fromDate?: Date;
+  /** Cận trên (loại trừ) của `lastTurnAt`. */
+  toDateExclusive?: Date;
+}
+
+/**
+ * Chuẩn hóa UUID lọc: bỏ khoảng trắng và coi chuỗi rỗng là không lọc.
+ * Normalize a filter UUID: trim and treat blank strings as absent.
+ */
+function cleanFilterUuid(value: string | undefined | null): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/**
+ * Tạo các điều kiện Prisma cho bộ lọc danh sách hội thoại, vẫn giữ nguyên
+ * owner/company fence do caller ghép sau. Các truy vấn entity đều scope company.
+ * Build Prisma conditions for conversation-list filters while leaving the caller's
+ * owner/company fence in place. Every entity lookup is company-scoped.
+ */
+async function buildSessionFilterConditions(
+  auth: { type: string; companyUuid: string; actorUuid: string },
+  filters?: SessionListFilters,
+): Promise<Prisma.DaemonSessionWhereInput[]> {
+  if (!filters) return [];
+  const conditions: Prisma.DaemonSessionWhereInput[] = [];
+  const companyUuid = auth.companyUuid;
+
+  const ideaUuid = cleanFilterUuid(filters.ideaUuid);
+  if (ideaUuid) {
+    conditions.push({
+      OR: [
+        { directIdeaUuid: ideaUuid },
+        { sessionId: { in: [ideaUuid, `review:idea:${ideaUuid}`] } },
+      ],
+    });
+  }
+
+  const taskUuid = cleanFilterUuid(filters.taskUuid);
+  if (taskUuid) {
+    conditions.push({
+      sessionId: { in: [taskUuid, `task:${taskUuid}`, `review:task:${taskUuid}`] },
+    });
+  }
+
+  const proposalUuid = cleanFilterUuid(filters.proposalUuid);
+  if (proposalUuid) {
+    const tasks = await prisma.task.findMany({
+      where: { companyUuid, proposalUuid },
+      select: { uuid: true },
+    });
+    const sessionIds = new Set<string>([
+      proposalUuid,
+      `review:proposal:${proposalUuid}`,
+    ]);
+    for (const task of tasks) {
+      sessionIds.add(task.uuid);
+      sessionIds.add(`task:${task.uuid}`);
+      sessionIds.add(`review:task:${task.uuid}`);
+    }
+    conditions.push({ sessionId: { in: [...sessionIds] } });
+  }
+
+  const projectUuid = cleanFilterUuid(filters.projectUuid);
+  if (projectUuid) {
+    const [ideas, tasks, proposals, documents] = await Promise.all([
+      prisma.idea.findMany({ where: { companyUuid, projectUuid }, select: { uuid: true } }),
+      prisma.task.findMany({ where: { companyUuid, projectUuid }, select: { uuid: true } }),
+      prisma.proposal.findMany({ where: { companyUuid, projectUuid }, select: { uuid: true } }),
+      prisma.document.findMany({ where: { companyUuid, projectUuid }, select: { uuid: true } }),
+    ]);
+    const ideaUuids = ideas.map((row) => row.uuid);
+    const sessionIds = new Set<string>();
+    for (const idea of ideas) {
+      sessionIds.add(idea.uuid);
+      sessionIds.add(`review:idea:${idea.uuid}`);
+    }
+    for (const task of tasks) {
+      sessionIds.add(task.uuid);
+      sessionIds.add(`task:${task.uuid}`);
+      sessionIds.add(`review:task:${task.uuid}`);
+    }
+    for (const proposal of proposals) {
+      sessionIds.add(proposal.uuid);
+      sessionIds.add(`review:proposal:${proposal.uuid}`);
+    }
+    for (const document of documents) {
+      sessionIds.add(document.uuid);
+      sessionIds.add(`document:${document.uuid}`);
+    }
+    const projectOr: Prisma.DaemonSessionWhereInput[] = [];
+    if (ideaUuids.length > 0) {
+      projectOr.push({ directIdeaUuid: { in: ideaUuids } });
+    }
+    if (sessionIds.size > 0) {
+      projectOr.push({ sessionId: { in: [...sessionIds] } });
+    }
+    conditions.push(projectOr.length > 0 ? { OR: projectOr } : { uuid: { in: [] } });
+  }
+
+  const actorUuid = cleanFilterUuid(filters.actorUuid);
+  if (actorUuid) {
+    conditions.push({
+      OR: [
+        { agentUuid: actorUuid },
+        { turns: { some: { wakeNotification: { actorUuid } } } },
+        {
+          turns: {
+            some: {
+              wakeContext: { path: ["notification", "actorUuid"], equals: actorUuid },
+            },
+          },
+        },
+      ],
+    });
+  }
+
+  if (filters.fromDate || filters.toDateExclusive) {
+    conditions.push({
+      lastTurnAt: {
+        ...(filters.fromDate ? { gte: filters.fromDate } : {}),
+        ...(filters.toDateExclusive ? { lt: filters.toDateExclusive } : {}),
+      },
+    });
+  }
+
+  return conditions;
+}
+
+/**
  * List the daemon sessions visible to a caller, scoped EXACTLY like
  * `daemon-execution.service.getVisibleExecutions`:
  *  - a USER / super_admin caller sees only sessions of agents it owns
@@ -1253,15 +1401,24 @@ async function reconcileOrphanTurnsForSessions(
  * in a different company — are never returned. No new permission bit.
  *
  * Ordered most-recent-conversation first (`lastTurnAt` desc). A READ that does NOT
- * swallow — a query failure propagates.
+ * swallow — a query failure propagates. Optional `filters` narrow the caller's own
+ * sessions (project/idea/task/proposal/time/actor) without widening the owner fence.
  */
-export async function getVisibleSessions(auth: {
-  type: string;
-  companyUuid: string;
-  actorUuid: string;
-}): Promise<SessionView[]> {
+export async function getVisibleSessions(
+  auth: {
+    type: string;
+    companyUuid: string;
+    actorUuid: string;
+  },
+  filters?: SessionListFilters,
+): Promise<SessionView[]> {
+  const conditions = await buildSessionFilterConditions(auth, filters);
   const rows = await prisma.daemonSession.findMany({
-    where: { companyUuid: auth.companyUuid, ...ownerScope(auth) },
+    where: {
+      companyUuid: auth.companyUuid,
+      ...ownerScope(auth),
+      ...(conditions.length > 0 ? { AND: conditions } : {}),
+    },
     orderBy: { lastTurnAt: "desc" },
     include: CURRENT_BACKEND_INCLUDE,
   });
@@ -1358,15 +1515,21 @@ export async function getVisibleAgentIndex(auth: {
 export async function getSessionsPageForAgent(
   auth: { type: string; companyUuid: string; actorUuid: string },
   agentUuid: string,
-  opts?: { limit?: number; before?: string | null },
+  opts?: ({ limit?: number; before?: string | null } & SessionListFilters),
 ): Promise<SessionPage> {
   if (auth.type === "agent" && agentUuid !== auth.actorUuid) {
     return { sessions: [], nextCursor: null, hasMore: false };
   }
   const limit = clampSessionLimit(opts?.limit);
   const before = opts?.before ?? null;
+  const conditions = await buildSessionFilterConditions(auth, opts);
   const rows = await prisma.daemonSession.findMany({
-    where: { companyUuid: auth.companyUuid, ...ownerScope(auth), agentUuid },
+    where: {
+      companyUuid: auth.companyUuid,
+      ...ownerScope(auth),
+      agentUuid,
+      ...(conditions.length > 0 ? { AND: conditions } : {}),
+    },
     orderBy: [{ lastTurnAt: "desc" }, { uuid: "desc" }],
     ...(before ? { cursor: { uuid: before }, skip: 1 } : {}),
     take: limit + 1,
@@ -1740,6 +1903,561 @@ export async function getSessionDetail(
     hasMore,
     oldestTurnSeq: oldest ? oldest.turnSeq : null,
     oldestMsgSeq: oldest ? oldest.msgSeq : null,
+  };
+}
+
+// ===== Timeline đọc hội thoại (unified paginated timeline + full-text search) =====
+//
+// Timeline hợp nhất mọi sự kiện của một session theo thứ tự thời gian: tin nhắn
+// user/assistant (`DaemonTranscriptMessage`), tool event (`DaemonToolEvent` dùng chung
+// bộ đếm `seq`), trạng thái turn và lỗi turn (`DaemonSessionTurn`). Nguồn dữ liệu vẫn
+// ở đúng các bảng hiện có — không thêm bảng hay cột mới.
+
+/** Các loại sự kiện của timeline hội thoại. / Event kinds exposed by the conversation timeline. */
+export const TIMELINE_TYPES = ["user", "assistant", "tool", "status", "error"] as const;
+export type TimelineType = (typeof TIMELINE_TYPES)[number];
+
+/** Kích thước trang mặc định của timeline (số event). / Default timeline page size in events. */
+export const DEFAULT_TIMELINE_PAGE = 50;
+/** Giới hạn cứng kích thước trang timeline. / Hard upper bound for a timeline page size. */
+export const MAX_TIMELINE_PAGE = 200;
+
+/**
+ * Một vị trí khớp từ khoá trong một trường văn bản của event. Offset tính theo đơn vị
+ * UTF-16 của JavaScript để UI cắt chuỗi highlight trực tiếp.
+ * One search match inside an event's text field. Offset is UTF-16 (JS string index)
+ * so the UI can slice highlights directly.
+ */
+export interface TimelineEventMatch {
+  field: string;
+  offset: number;
+  length: number;
+}
+
+/** Vị trí khớp kèm id event để UI highlight và điều hướng prev/next. */
+export interface TimelineMatch extends TimelineEventMatch {
+  eventId: string;
+}
+
+/**
+ * Một event trong timeline hội thoại. `message`/`toolEvent` tái sử dụng đúng shape
+ * đọc hiện có; status/error dùng các trường phẳng `phase`/`turnStatus`/`text`.
+ */
+export interface TimelineEvent {
+  id: string;
+  type: TimelineType;
+  sessionUuid: string;
+  turnUuid: string;
+  turnSeq: number;
+  seq: number;
+  createdAt: string;
+  message?: TranscriptMessageView;
+  toolEvent?: ToolEventView;
+  phase?: "queued" | "started" | "terminal";
+  turnStatus?: string;
+  turnTrigger?: string;
+  interruptedReason?: string | null;
+  text?: string;
+  errorKind?: "wake_error" | "relay_error" | "interrupted";
+  matches?: TimelineEventMatch[];
+}
+
+/** Tùy chọn đọc timeline: lọc loại/thời gian, tìm kiếm và phân trang hai chiều. */
+export interface SessionTimelineOptions {
+  types?: TimelineType[];
+  q?: string | null;
+  fromDate?: Date;
+  toDateExclusive?: Date;
+  limit?: number;
+  before?: string | null;
+  after?: string | null;
+}
+
+/** Kết quả một trang timeline; `nextCursor` tải trang cũ hơn, `prevCursor` trang mới hơn. */
+export interface SessionTimelinePage {
+  sessionUuid: string;
+  events: TimelineEvent[];
+  hasMore: boolean;
+  nextCursor: string | null;
+  hasNewer: boolean;
+  prevCursor: string | null;
+  totalEvents: number;
+  matches: TimelineMatch[];
+  totalMatches: number;
+  query: string | null;
+  types: TimelineType[];
+}
+
+interface TimelineCursorKey {
+  turnSeq: number;
+  seq: number;
+  createdAt: string;
+  id: string;
+}
+
+interface TimelineTurnRow {
+  uuid: string;
+  sessionUuid: string;
+  seq: number;
+  trigger: string;
+  promptText: string | null;
+  status: string;
+  interruptedReason: string | null;
+  relayError: string | null;
+  wakeError: unknown;
+  startedAt: Date | null;
+  endedAt: Date | null;
+  createdAt: Date;
+}
+
+/**
+ * Mã hoá con trỏ keyset của timeline thành base64url.
+ * Encode a timeline keyset cursor as base64url.
+ */
+function encodeTimelineCursor(event: Pick<TimelineEvent, "turnSeq" | "seq" | "createdAt" | "id">): string {
+  return Buffer.from(
+    JSON.stringify({
+      v: 1,
+      turnSeq: event.turnSeq,
+      seq: event.seq,
+      createdAt: event.createdAt,
+      id: event.id,
+    }),
+  ).toString("base64url");
+}
+
+/**
+ * Giải mã con trỏ timeline; trả `null` nếu thiếu hoặc không hợp lệ.
+ * Decode a timeline cursor; returns null when absent or malformed.
+ */
+function decodeTimelineCursor(raw?: string | null): TimelineCursorKey | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as Record<string, unknown>;
+    if (
+      parsed.v !== 1 ||
+      typeof parsed.turnSeq !== "number" ||
+      !Number.isFinite(parsed.turnSeq) ||
+      typeof parsed.seq !== "number" ||
+      !Number.isFinite(parsed.seq) ||
+      typeof parsed.createdAt !== "string" ||
+      Number.isNaN(Date.parse(parsed.createdAt)) ||
+      typeof parsed.id !== "string"
+    ) {
+      return null;
+    }
+    return {
+      turnSeq: parsed.turnSeq,
+      seq: parsed.seq,
+      createdAt: parsed.createdAt,
+      id: parsed.id,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * So sánh hai khoá timeline theo thứ tự dựng hình: turnSeq, seq, createdAt, id.
+ * Compare two timeline keys in rendering order: turnSeq, seq, createdAt, id.
+ */
+function compareTimelineKeys(
+  a: Pick<TimelineEvent, "turnSeq" | "seq" | "createdAt" | "id">,
+  b: Pick<TimelineEvent, "turnSeq" | "seq" | "createdAt" | "id">,
+): number {
+  if (a.turnSeq !== b.turnSeq) return a.turnSeq - b.turnSeq;
+  if (a.seq !== b.seq) return a.seq - b.seq;
+  const timeA = Date.parse(a.createdAt);
+  const timeB = Date.parse(b.createdAt);
+  if (timeA !== timeB) return timeA - timeB;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/**
+ * Tìm mọi vị trí khớp không chồng lấn của `query` trong `value` (không phân biệt hoa thường).
+ * Find every non-overlapping case-insensitive occurrence of `query` inside `value`.
+ */
+function findTextMatchRanges(value: string, query: string): Array<{ offset: number; length: number }> {
+  if (!query) return [];
+  const haystack = value.toLowerCase();
+  const needle = query.toLowerCase();
+  if (!needle) return [];
+  const ranges: Array<{ offset: number; length: number }> = [];
+  let from = 0;
+  while (from <= haystack.length - needle.length) {
+    const index = haystack.indexOf(needle, from);
+    if (index === -1) break;
+    ranges.push({ offset: index, length: needle.length });
+    from = index + Math.max(1, needle.length);
+  }
+  return ranges;
+}
+
+/**
+ * Tính vị trí khớp của `q` trên các trường tìm kiếm được của một event.
+ * Compute `q` match positions across an event's searchable text fields.
+ */
+function buildTimelineEventMatches(event: TimelineEvent, query: string): TimelineEventMatch[] {
+  const matches: TimelineEventMatch[] = [];
+  if (event.message) {
+    for (const range of findTextMatchRanges(event.message.text, query)) {
+      matches.push({ field: "message.text", ...range });
+    }
+  }
+  if (event.toolEvent) {
+    if (event.toolEvent.name) {
+      for (const range of findTextMatchRanges(event.toolEvent.name, query)) {
+        matches.push({ field: "toolEvent.name", ...range });
+      }
+    }
+    for (const field of ["input", "output"] as const) {
+      const value = event.toolEvent[field];
+      if (typeof value === "string" && value.length > 0) {
+        for (const range of findTextMatchRanges(value, query)) {
+          matches.push({ field: `toolEvent.${field}`, ...range });
+        }
+      }
+    }
+  }
+  if (typeof event.text === "string" && event.text.length > 0) {
+    for (const range of findTextMatchRanges(event.text, query)) {
+      matches.push({ field: "text", ...range });
+    }
+  }
+  return matches;
+}
+
+/**
+ * Đọc timeline phân trang của một session theo owner scope như endpoint session.
+ * Trả `null` khi session không tồn tại/không thuộc company/không thuộc owner để route
+ * ánh xạ 404 không tiết lộ. Tìm kiếm `q` dùng Prisma `contains` + `mode: insensitive`
+ * trên các bảng message/tool (scope theo session), rồi tính offset khớp để highlight.
+ *
+ * Read a session's paginated timeline under the same owner/company fence as the
+ * existing session endpoint. Returns null when not visible (route maps 404). `q`
+ * search uses Prisma contains + mode insensitive on messages/tool events scoped to
+ * the session, then computes match offsets for highlighting and prev/next navigation.
+ */
+export async function getSessionTimeline(
+  auth: { type: string; companyUuid: string; actorUuid: string },
+  sessionUuid: string,
+  opts: SessionTimelineOptions = {},
+): Promise<SessionTimelinePage | null> {
+  const sessionRow = await prisma.daemonSession.findFirst({
+    where: { uuid: sessionUuid, companyUuid: auth.companyUuid, ...ownerScope(auth) },
+    select: {
+      uuid: true,
+      originConnectionUuid: true,
+      cliLeaseHolder: true,
+      cliLeaseExpiresAt: true,
+    },
+  });
+  if (!sessionRow) return null;
+
+  // Đồng bộ trạng thái lease/orphan turn trước khi dựng event status/error.
+  await drainExpiredCliLeases(auth.companyUuid, [sessionRow]);
+  await reconcileOrphanTurnsForSessions(auth.companyUuid, [
+    { uuid: sessionRow.uuid, originConnectionUuid: sessionRow.originConnectionUuid ?? null },
+  ]);
+
+  const selectedTypes =
+    opts.types && opts.types.length > 0 ? [...new Set(opts.types)] : null;
+  const includesType = (type: TimelineType) => !selectedTypes || selectedTypes.includes(type);
+  const query = typeof opts.q === "string" && opts.q.trim().length > 0 ? opts.q.trim() : null;
+
+  const allowedMessageRoles: TranscriptRole[] = [];
+  if (includesType("user")) allowedMessageRoles.push("user");
+  if (includesType("assistant")) allowedMessageRoles.push("assistant");
+  const includeTools = includesType("tool");
+
+  const messageWhere: Prisma.DaemonTranscriptMessageWhereInput = {
+    turn: { sessionUuid },
+  };
+  if (allowedMessageRoles.length === 1) messageWhere.role = allowedMessageRoles[0];
+  if (query) messageWhere.text = { contains: query, mode: "insensitive" };
+
+  const toolWhere: Prisma.DaemonToolEventWhereInput = {
+    turn: { sessionUuid },
+  };
+  if (query) {
+    toolWhere.OR = [
+      { name: { contains: query, mode: "insensitive" } },
+      { input: { contains: query, mode: "insensitive" } },
+      { output: { contains: query, mode: "insensitive" } },
+    ];
+  }
+
+  const [turns, messages, toolEvents] = await Promise.all([
+    prisma.daemonSessionTurn.findMany({
+      where: { sessionUuid },
+      orderBy: { seq: "asc" },
+      select: {
+        uuid: true,
+        sessionUuid: true,
+        seq: true,
+        trigger: true,
+        promptText: true,
+        status: true,
+        interruptedReason: true,
+        relayError: true,
+        wakeError: true,
+        startedAt: true,
+        endedAt: true,
+        createdAt: true,
+      },
+    }) as Promise<TimelineTurnRow[]>,
+    allowedMessageRoles.length > 0
+      ? prisma.daemonTranscriptMessage.findMany({
+          where: messageWhere,
+          orderBy: [{ turnUuid: "asc" }, { seq: "asc" }],
+        })
+      : Promise.resolve([]),
+    includeTools
+      ? prisma.daemonToolEvent.findMany({
+          where: toolWhere,
+          orderBy: [{ turnUuid: "asc" }, { seq: "asc" }],
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const turnByUuid = new Map<string, TimelineTurnRow>();
+  for (const turn of turns) turnByUuid.set(turn.uuid, turn);
+
+  const events: TimelineEvent[] = [];
+  for (const row of messages) {
+    const message = toTranscriptMessageView(row);
+    const turn = turnByUuid.get(message.turnUuid);
+    events.push({
+      id: message.uuid,
+      type: message.role === "assistant" ? "assistant" : "user",
+      sessionUuid,
+      turnUuid: message.turnUuid,
+      turnSeq: turn?.seq ?? 0,
+      seq: message.seq,
+      createdAt: message.createdAt,
+      message,
+    });
+  }
+  for (const row of toolEvents) {
+    const toolEvent = toToolEventView(row);
+    const turn = turnByUuid.get(toolEvent.turnUuid);
+    events.push({
+      id: toolEvent.uuid,
+      type: "tool",
+      sessionUuid,
+      turnUuid: toolEvent.turnUuid,
+      turnSeq: turn?.seq ?? 0,
+      seq: toolEvent.seq,
+      createdAt: toolEvent.createdAt,
+      toolEvent,
+    });
+  }
+
+  // Sự kiện tổng hợp theo turn: promptText (user), các pha trạng thái và lỗi turn.
+  const terminalStatusSeq = Number.MAX_SAFE_INTEGER - 1;
+  const errorEventSeq = Number.MAX_SAFE_INTEGER;
+  for (const turn of turns) {
+    const turnTrigger = turn.trigger;
+    const interruptedReason = turn.interruptedReason ?? null;
+
+    if (
+      includesType("user") &&
+      !isOperationTrigger(turnTrigger) &&
+      typeof turn.promptText === "string" &&
+      turn.promptText.length > 0
+    ) {
+      const createdAt = turn.createdAt.toISOString();
+      events.push({
+        id: `synthetic:${turn.uuid}`,
+        type: "user",
+        sessionUuid,
+        turnUuid: turn.uuid,
+        turnSeq: turn.seq,
+        seq: 0,
+        createdAt,
+        message: {
+          uuid: `synthetic:${turn.uuid}`,
+          turnUuid: turn.uuid,
+          role: "user",
+          text: turn.promptText,
+          seq: 0,
+          createdAt,
+        },
+      });
+    }
+
+    if (includesType("status")) {
+      events.push({
+        id: `status:${turn.uuid}:queued`,
+        type: "status",
+        sessionUuid,
+        turnUuid: turn.uuid,
+        turnSeq: turn.seq,
+        seq: 0,
+        createdAt: turn.createdAt.toISOString(),
+        phase: "queued",
+        turnStatus: "pending",
+        turnTrigger,
+        interruptedReason,
+        text: "Turn status: pending",
+      });
+      if (turn.startedAt) {
+        events.push({
+          id: `status:${turn.uuid}:started`,
+          type: "status",
+          sessionUuid,
+          turnUuid: turn.uuid,
+          turnSeq: turn.seq,
+          seq: 0,
+          createdAt: turn.startedAt.toISOString(),
+          phase: "started",
+          turnStatus: "running",
+          turnTrigger,
+          interruptedReason,
+          text: "Turn status: running",
+        });
+      }
+      if (turn.status === "ended" || turn.status === "interrupted" || turn.endedAt) {
+        const createdAt = (turn.endedAt ?? turn.createdAt).toISOString();
+        const reasonSuffix = interruptedReason ? ` (${interruptedReason})` : "";
+        events.push({
+          id: `status:${turn.uuid}:terminal`,
+          type: "status",
+          sessionUuid,
+          turnUuid: turn.uuid,
+          turnSeq: turn.seq,
+          seq: terminalStatusSeq,
+          createdAt,
+          phase: "terminal",
+          turnStatus: turn.status,
+          turnTrigger,
+          interruptedReason,
+          text: `Turn status: ${turn.status}${reasonSuffix}`,
+        });
+      }
+    }
+
+    if (includesType("error")) {
+      const wakeError = normalizeWakeError(turn.wakeError);
+      const errorTime = (turn.endedAt ?? turn.createdAt).toISOString();
+      if (wakeError) {
+        events.push({
+          id: `error:${turn.uuid}:wake`,
+          type: "error",
+          sessionUuid,
+          turnUuid: turn.uuid,
+          turnSeq: turn.seq,
+          seq: errorEventSeq,
+          createdAt: errorTime,
+          turnTrigger,
+          interruptedReason,
+          errorKind: "wake_error",
+          text: [wakeError.message, wakeError.details].filter(Boolean).join(" — "),
+        });
+      }
+      if (typeof turn.relayError === "string" && turn.relayError.length > 0) {
+        events.push({
+          id: `error:${turn.uuid}:relay`,
+          type: "error",
+          sessionUuid,
+          turnUuid: turn.uuid,
+          turnSeq: turn.seq,
+          seq: errorEventSeq,
+          createdAt: errorTime,
+          turnTrigger,
+          interruptedReason,
+          errorKind: "relay_error",
+          text: turn.relayError,
+        });
+      }
+      if (interruptedReason === "crash") {
+        events.push({
+          id: `error:${turn.uuid}:interrupted`,
+          type: "error",
+          sessionUuid,
+          turnUuid: turn.uuid,
+          turnSeq: turn.seq,
+          seq: errorEventSeq,
+          createdAt: errorTime,
+          turnTrigger,
+          interruptedReason,
+          errorKind: "interrupted",
+          text: "Turn interrupted: crash",
+        });
+      }
+    }
+  }
+
+  const fromMs = opts.fromDate ? opts.fromDate.getTime() : null;
+  const toMs = opts.toDateExclusive ? opts.toDateExclusive.getTime() : null;
+  const filtered: TimelineEvent[] = [];
+  let totalMatches = 0;
+  for (const event of events) {
+    if (selectedTypes && !selectedTypes.includes(event.type)) continue;
+    const eventMs = Date.parse(event.createdAt);
+    if (fromMs !== null && eventMs < fromMs) continue;
+    if (toMs !== null && eventMs >= toMs) continue;
+    if (query) {
+      const matches = buildTimelineEventMatches(event, query);
+      if (matches.length === 0) continue;
+      event.matches = matches;
+      totalMatches += matches.length;
+    } else {
+      delete event.matches;
+    }
+    filtered.push(event);
+  }
+  filtered.sort(compareTimelineKeys);
+
+  const limit =
+    opts.limit !== undefined && Number.isFinite(opts.limit)
+      ? Math.min(MAX_TIMELINE_PAGE, Math.max(1, Math.floor(opts.limit)))
+      : DEFAULT_TIMELINE_PAGE;
+
+  const beforeKey = decodeTimelineCursor(opts.before);
+  const afterKey = decodeTimelineCursor(opts.after);
+  let start = 0;
+  let end = filtered.length;
+  if (beforeKey) {
+    const boundary = filtered.findIndex((event) => compareTimelineKeys(event, beforeKey) >= 0);
+    end = boundary === -1 ? filtered.length : boundary;
+    start = Math.max(0, end - limit);
+  } else if (afterKey) {
+    const boundary = filtered.findIndex((event) => compareTimelineKeys(event, afterKey) > 0);
+    start = boundary === -1 ? filtered.length : boundary;
+    end = Math.min(filtered.length, start + limit);
+  } else {
+    start = Math.max(0, filtered.length - limit);
+    end = filtered.length;
+  }
+
+  const pageEvents = filtered.slice(start, end);
+  const hasOlder = start > 0;
+  const hasNewer = end < filtered.length;
+  const olderCursor = pageEvents.length > 0 ? encodeTimelineCursor(pageEvents[0]) : null;
+  const newerCursor =
+    pageEvents.length > 0 ? encodeTimelineCursor(pageEvents[pageEvents.length - 1]) : null;
+  const matches: TimelineMatch[] = pageEvents.flatMap((event) =>
+    (event.matches ?? []).map((match) => ({
+      eventId: event.id,
+      field: match.field,
+      offset: match.offset,
+      length: match.length,
+    })),
+  );
+
+  return {
+    sessionUuid,
+    events: pageEvents,
+    hasMore: hasOlder,
+    nextCursor: hasOlder ? olderCursor : null,
+    hasNewer,
+    prevCursor: hasNewer ? newerCursor : null,
+    totalEvents: filtered.length,
+    matches,
+    totalMatches: query ? totalMatches : 0,
+    query,
+    types: selectedTypes ?? [...TIMELINE_TYPES],
   };
 }
 

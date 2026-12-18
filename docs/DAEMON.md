@@ -634,6 +634,29 @@ oldest events (no data-mutating migration). Older daemons that send only
 | `pi` | No | Only `message_end` assistant text is uploaded; `tool_execution_end` / tool-result events are not captured. |
 | `kiro` | No | Transcript ingestion keeps assistant text blocks only. |
 
+### Conversation list filters and timeline search
+
+`GET /api/daemon-sessions` accepts optional filters on both the legacy full list and
+the per-agent paginated mode (`agentUuid` + `limit` + `before`):
+`projectUuid`, `ideaUuid`, `taskUuid`, `proposalUuid`, `actorUuid`, `from`, `to`.
+Project/idea/task/proposal filters resolve the session's anchor
+(`idea`, `task:<uuid>`, `review:<entity>:<uuid>`, `document:<uuid>`), including
+proposal tasks; `actorUuid` matches the session agent or a turn triggered by that
+actor; `from`/`to` filter `lastTurnAt` as a half-open `[from, to)` range. The
+existing owner/company fence is always applied (never widened by a filter).
+
+`GET /api/daemon-sessions/[sessionUuid]/timeline` returns a unified paginated
+timeline of `DaemonTranscriptMessage` (user/assistant), `DaemonToolEvent` (tool,
+sharing `seq` with messages), and `DaemonSessionTurn` status/error events:
+- `type`: comma-separated or repeated `user|assistant|tool|status|error`.
+- `q`: case-insensitive full-text search (Prisma `contains` + `mode: insensitive`
+  scoped to the session) returning `matches[]` with `eventId`, `field`, `offset`,
+  `length` for highlight/prev-next navigation.
+- `from`/`to`: event `createdAt` half-open range.
+- `limit` (1..200, default 50), `before` (older page via `nextCursor`), `after`
+  (newer page via `prevCursor`); events are returned in ascending timeline order.
+The same owner-scoped non-disclosure 404 applies to invisible sessions.
+
 ---
 
 ## Multiple agents in one daemon (`agents[]`)

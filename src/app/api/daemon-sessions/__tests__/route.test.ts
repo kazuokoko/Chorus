@@ -148,4 +148,45 @@ describe("GET /api/daemon-sessions", () => {
     await GET(getRequest(`?agentUuid=${agentUuid}&limit=abc`), emptyCtx);
     expect(mockGetVisibleSessionsPageWithOrigin.mock.calls[0][2].limit).toBeUndefined();
   });
+
+  it("per-agent page mode forwards project/idea/task/proposal/actor/time filters", async () => {
+    await GET(
+      getRequest(
+        `?agentUuid=${agentUuid}&projectUuid=proj-1&ideaUuid=idea-1&taskUuid=task-1&proposalUuid=prop-1&actorUuid=user-2&from=2026-06-01&to=2026-06-15`,
+      ),
+      emptyCtx,
+    );
+    const opts = mockGetVisibleSessionsPageWithOrigin.mock.calls[0][2];
+    expect(opts).toEqual({
+      limit: undefined,
+      before: null,
+      projectUuid: "proj-1",
+      ideaUuid: "idea-1",
+      taskUuid: "task-1",
+      proposalUuid: "prop-1",
+      actorUuid: "user-2",
+      fromDate: new Date("2026-06-01T00:00:00.000Z"),
+      toDateExclusive: new Date("2026-06-16T00:00:00.000Z"),
+    });
+  });
+
+  it("legacy full-list mode forwards filters to the service", async () => {
+    await GET(
+      getRequest("?ideaUuid=idea-1&actorUuid=user-2&from=2026-06-01&to=2026-06-15"),
+      emptyCtx,
+    );
+    expect(mockGetVisibleSessionsWithOrigin).toHaveBeenCalledWith(userAuth, {
+      ideaUuid: "idea-1",
+      actorUuid: "user-2",
+      fromDate: new Date("2026-06-01T00:00:00.000Z"),
+      toDateExclusive: new Date("2026-06-16T00:00:00.000Z"),
+    });
+  });
+
+  it("rejects an invalid from/to date range with 400 and no read", async () => {
+    const res = await GET(getRequest("?from=2026-06-15&to=2026-06-01"), emptyCtx);
+    expect(res.status).toBe(400);
+    expect(mockGetVisibleSessionsWithOrigin).not.toHaveBeenCalled();
+    expect(mockGetVisibleSessionsPageWithOrigin).not.toHaveBeenCalled();
+  });
 });
