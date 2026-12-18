@@ -5,7 +5,11 @@ import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { FileText, ArrowUpRight, Workflow } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { docTypeConfig } from "../../documents/doc-type-config";
+import {
+  documentTypeLabel,
+  resolveDocumentTypePresentation,
+  type ProjectDocumentType,
+} from "@/lib/document-types";
 
 interface SourceDocument {
   uuid: string;
@@ -17,12 +21,14 @@ interface SourceDocumentsCardProps {
   documents: SourceDocument[];
   projectUuid: string;
   workflowRunUuid?: string | null;
+  customTypes?: ProjectDocumentType[];
 }
 
 export async function SourceDocumentsCard({
   documents,
   projectUuid,
   workflowRunUuid,
+  customTypes = [],
 }: SourceDocumentsCardProps) {
   const t = await getTranslations();
   if (documents.length === 0 && !workflowRunUuid) return null;
@@ -49,7 +55,7 @@ export async function SourceDocumentsCard({
               {doc.title}
             </span>
             <span className="shrink-0 text-[10px] text-muted-foreground">
-              {t(docTypeConfig[doc.type]?.labelKey || "documents.typeOther")}
+              {documentTypeLabel(resolveDocumentTypePresentation(doc.type, customTypes), t)}
             </span>
             <ArrowUpRight className="h-3 w-3 shrink-0 text-muted-foreground" />
           </Link>

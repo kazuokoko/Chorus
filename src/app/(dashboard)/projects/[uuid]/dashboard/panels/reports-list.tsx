@@ -7,8 +7,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useRealtimeEntityTypeEvent } from "@/contexts/realtime-context";
 import { clientLogger } from "@/lib/logger-client";
-import { DOC_TYPE_I18N_KEYS } from "./utils";
 import { getReportsForIdeaAction } from "./actions";
+import { useDocumentTypes } from "@/contexts/document-types-context";
+import {
+  documentTypeLabel,
+  resolveDocumentTypePresentation,
+  type ProjectDocumentType,
+} from "@/lib/document-types";
 import type { ProposalData } from "./proposal-view";
 
 interface ReportItem {
@@ -35,6 +40,7 @@ interface ReportsListProps {
    * already knows how to render the content as Markdown via MarkdownContent.
    */
   onDocClick: (doc: { title: string; type: string; content: string }) => void;
+  customTypes?: ProjectDocumentType[];
 }
 
 /**
@@ -49,9 +55,12 @@ export function ReportsList({
   ideaUuid,
   proposals,
   onDocClick,
+  customTypes,
 }: ReportsListProps) {
   const tIdea = useTranslations("idea");
-  const tDocs = useTranslations("documents");
+  const t = useTranslations();
+  const context = useDocumentTypes();
+  const catalogTypes = customTypes ?? context.customTypes;
 
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -147,9 +156,9 @@ export function ReportsList({
             <ChevronLeft className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <Badge
               variant="outline"
-              className="shrink-0 text-[10px] font-medium border-border text-muted-foreground bg-secondary px-2 py-0.5 font-mono"
+              className={`shrink-0 text-[10px] font-medium border-border px-2 py-0.5 font-mono ${resolveDocumentTypePresentation(r.type, catalogTypes).colorClass}`}
             >
-              {tDocs(DOC_TYPE_I18N_KEYS[r.type] || "typeOther")}
+              {documentTypeLabel(resolveDocumentTypePresentation(r.type, catalogTypes), t)}
             </Badge>
             <span className="flex-1 min-w-0 text-left text-[13px] text-foreground truncate">
               {r.title}

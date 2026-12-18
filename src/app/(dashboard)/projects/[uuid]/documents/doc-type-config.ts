@@ -1,13 +1,60 @@
-import { ClipboardList, FileEdit, Palette, BookOpen, FileText, FileCog, ScrollText, type LucideIcon } from "lucide-react";
+// Built-in document type presentation fallback. Custom project types are
+// resolved through src/lib/document-types.ts; this map remains the fixed
+// built-in fallback used by legacy callers and unknown-type rendering.
+import {
+  BookMarked,
+  BookOpen,
+  ClipboardList,
+  Code,
+  FileCheck,
+  FileCog,
+  FileEdit,
+  FileText,
+  Layers,
+  Layout,
+  Map as MapIcon,
+  Palette,
+  ScrollText,
+  Shield,
+  Wrench,
+  Database,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  BUILT_IN_DOCUMENT_TYPE_META,
+  BUILT_IN_DOCUMENT_TYPE_ORDER,
+} from "@/lib/document-types";
 
-export const docTypeConfig: Record<string, { labelKey: string; color: string; icon: LucideIcon }> = {
-  prd: { labelKey: "documents.typePrd", color: "bg-[#E3F2FD] text-[#1976D2] dark:bg-[#13253a] dark:text-[#5AA9F0]", icon: ClipboardList },
-  spec: { labelKey: "documents.typeSpec", color: "bg-[#E8F5E9] text-[#5A9E6F] dark:bg-[#14281a] dark:text-[#6FD19A]", icon: FileEdit },
-  tech_design: { labelKey: "documents.typeTechDesign", color: "bg-[#EDE7F6] text-[#6A4FB6] dark:bg-[#221833] dark:text-[#A99FF0]", icon: FileCog },
-  adr: { labelKey: "documents.typeAdr", color: "bg-[#FCE4EC] text-[#AD1457] dark:bg-[#331620] dark:text-[#F48FB1]", icon: ScrollText },
-  guide: { labelKey: "documents.typeGuide", color: "bg-[#E0F2F1] text-[#00796B] dark:bg-[#12292a] dark:text-[#4FD1C0]", icon: BookOpen },
-  design: { labelKey: "documents.typeDesign", color: "bg-[#F3E5F5] text-[#7B1FA2] dark:bg-[#281630] dark:text-[#C98FE0]", icon: Palette },
-  note: { labelKey: "documents.typeNote", color: "bg-[#FFF3E0] text-[#E65100] dark:bg-[#3a2a12] dark:text-[#F0A050]", icon: BookOpen },
-  report: { labelKey: "documents.typeReport", color: "bg-[#FFF8E1] text-[#9A6B00] dark:bg-[#332a12] dark:text-[#E0B44E]", icon: FileText },
-  other: { labelKey: "documents.typeOther", color: "bg-[#F5F5F5] text-[#6B6B6B] dark:bg-[#1e1e20] dark:text-[#aba29a]", icon: FileText },
+const ICONS: Record<string, LucideIcon> = {
+  ClipboardList,
+  FileEdit,
+  FileCog,
+  ScrollText,
+  BookOpen,
+  BookMarked,
+  FileCheck,
+  Palette,
+  FileText,
+  Code,
+  Layers,
+  Wrench,
+  Shield,
+  Database,
+  Layout,
+  Map: MapIcon,
 };
+
+export const docTypeConfig: Record<string, { labelKey: string; color: string; icon: LucideIcon }> =
+  Object.fromEntries(
+    BUILT_IN_DOCUMENT_TYPE_ORDER.map((key) => {
+      const meta = BUILT_IN_DOCUMENT_TYPE_META[key];
+      return [
+        key,
+        {
+          labelKey: meta.labelKey,
+          color: meta.colorClass,
+          icon: ICONS[meta.icon] ?? FileText,
+        },
+      ];
+    }),
+  );

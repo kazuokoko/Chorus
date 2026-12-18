@@ -7,8 +7,15 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { MarkdownContent } from "@/components/markdown-content";
-import { normalizeNewlines, DOC_TYPE_I18N_KEYS } from "./utils";
+import { normalizeNewlines } from "./utils";
 import { PANEL_WIDTH_PX } from "../utils";
+import { useDocumentTypes } from "@/contexts/document-types-context";
+import {
+  documentTypeLabel,
+  resolveDocumentTypePresentation,
+  type ProjectDocumentType,
+} from "@/lib/document-types";
+import { DocTypeIcon } from "@/components/documents/doc-type-icon";
 
 interface DocumentPanelProps {
   title: string;
@@ -17,10 +24,14 @@ interface DocumentPanelProps {
   mode?: "overlay" | "sidebyside";
   onClose: () => void;
   onBack?: () => void;
+  customTypes?: ProjectDocumentType[];
 }
 
-export function DocumentPanel({ title, type, content, mode = "overlay", onClose, onBack }: DocumentPanelProps) {
-  const tDocs = useTranslations("documents");
+export function DocumentPanel({ title, type, content, mode = "overlay", onClose, onBack, customTypes }: DocumentPanelProps) {
+  const t = useTranslations();
+  const context = useDocumentTypes();
+  const catalogTypes = customTypes ?? context.customTypes;
+  const typePresentation = resolveDocumentTypePresentation(type, catalogTypes);
 
   const [hasAnimated, setHasAnimated] = useState(false);
   useEffect(() => {
@@ -82,9 +93,13 @@ export function DocumentPanel({ title, type, content, mode = "overlay", onClose,
             <div className="mt-1.5">
               <Badge
                 variant="outline"
-                className="text-[10px] font-medium border-border text-muted-foreground bg-secondary px-2 py-0.5 font-mono"
+                className={`text-[10px] font-medium border-border px-2 py-0.5 font-mono ${typePresentation.colorClass}`}
+                title={typePresentation.purpose || undefined}
               >
-                {tDocs(DOC_TYPE_I18N_KEYS[type] || "typeOther")}
+                <span className="flex items-center gap-1">
+                  <DocTypeIcon icon={typePresentation.icon} className="h-3 w-3" />
+                  {documentTypeLabel(typePresentation, t)}
+                </span>
               </Badge>
             </div>
           </div>

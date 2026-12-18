@@ -38,6 +38,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
+import { useDocumentTypes } from "@/contexts/document-types-context";
 import { Plus, Minus, Maximize } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -473,6 +474,7 @@ export function MindMapCanvas({
   const activeSessionsByIdea =
     agentPresence?.activeSessionsByIdea ?? EMPTY_ACTIVE_SESSIONS;
   const t = useTranslations();
+  const { customTypes: customDocumentTypes } = useDocumentTypes();
 
   // Localized type-eyebrow labels (e.g. zh 想法/提案/任务/文档). The painter is a
   // plain function and can't call the t() hook, so resolve the four labels here
@@ -501,6 +503,7 @@ export function MindMapCanvas({
       const visual: NodeStatusVisual = resolveNodeStatusVisual(
         node.type,
         node.status,
+        customDocumentTypes,
       );
       // Canvas 2D can't honor `dark:` classes, so pick the dark hex pair when
       // <html> carries `.dark` — resolved live at paint time, the same way
@@ -511,10 +514,10 @@ export function MindMapCanvas({
       return {
         bg: dark ? visual.darkBg : visual.bg,
         fg: dark ? visual.darkFg : visual.fg,
-        label: t(visual.labelKey),
+        label: visual.label ?? t(visual.labelKey),
       };
     },
-    [t],
+    [t, customDocumentTypes],
   );
 
   const containerRef = useRef<HTMLDivElement>(null);
