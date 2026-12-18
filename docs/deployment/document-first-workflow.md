@@ -1,19 +1,21 @@
 # Document-first workflow rollout and migration
 
-This note covers deploying the additive document-first workflow: database migration and backfill behavior, Prisma Client generation, feature-flag rollout, agent/CLI ordering, and rollback constraints. For design details see [ARCHITECTURE.md §7.5](../ARCHITECTURE.md#75-document-first-workflow-document--survey--proposal--tasks) and [PRD_Chorus.md §F5.1](../PRD_Chorus.md#f51-document-first-workflow-document--survey--proposal--tasks); for MCP surface changes see [MCP_TOOLS.md](../MCP_TOOLS.md).
+This note covers deploying the additive document-first workflow: database migration and backfill behavior, Prisma Client generation, permission-based rollout (`document_first` always-on), agent/CLI ordering, and rollback constraints. For design details see [ARCHITECTURE.md §7.5](../ARCHITECTURE.md#75-document-first-workflow-document--survey--proposal--tasks) and [PRD_Chorus.md §F5.1](../PRD_Chorus.md#f51-document-first-workflow-document--survey--proposal--tasks); for MCP surface changes see [MCP_TOOLS.md](../MCP_TOOLS.md).
+
+> **Release/migration note — `document_first` always-on (decision D2):** this release removes the `documentFirstEnabled` project gate. Document-first becomes available to every project according to existing permissions (`document:write`, project/document editor access, and a capable orchestrator agent holding the required capabilities + project editor access), including projects that previously had `documentFirstEnabled=false` on purpose. That exposure is an accepted risk per decision D2; the legacy `documentFirstEnabled`/`defaultWorkflowType` fields are accepted-and-ignored on REST/MCP input and kept only as deprecated columns. Project Settings/Create Project no longer expose workflow configuration, and in-flight runs are unaffected.
 
 ## 1. What ships
 
-The migration is `prisma/migrations/20261216010000_document_first_workflow/migration.sql`. It is additive and preserves all existing idea-first data and semantics:
+The original migration is `prisma/migrations/20261216010000_document_first_workflow/migration.sql`; the multi-document bundle addition is `prisma/migrations/20261218000000_document_workflow_input_document_uuids/migration.sql`. Both are additive and preserve all existing idea-first data and semantics:
 
 | Object | Change |
 | --- | --- |
 | `Document` | Adds `sourceType TEXT NOT NULL DEFAULT 'internal'` and `sourceMetadata JSONB` |
 | `Proposal` | Adds `workflowType TEXT NOT NULL DEFAULT 'idea_first'` and `documentWorkflowRunUuid TEXT` (+ index) |
-| `Project` | Adds `defaultWorkflowType TEXT NOT NULL DEFAULT 'idea_first'` and `documentFirstEnabled BOOLEAN NOT NULL DEFAULT false` |
+| `Project` | Adds `defaultWorkflowType TEXT NOT NULL DEFAULT 'idea_first'` and `documentFirstEnabled BOOLEAN NOT NULL DEFAULT false` (both now deprecated and no longer read as gate/default) |
 | `ElaborationRound` | Adds `targetType TEXT NOT NULL DEFAULT 'idea'` and `targetUuid TEXT`, backfills `targetUuid = ideaUuid`, makes `ideaUuid` nullable, makes `targetUuid` `NOT NULL` (+ index on `(targetType, targetUuid)`) |
 | `DocumentVersion` | New append-only snapshot table (weak `documentUuid` scalar reference; no foreign key) |
-| `DocumentWorkflowRun` | New run/state/audit table (weak `documentUuid`/`proposalUuid` scalar references; no foreign keys) |
+| `DocumentWorkflowRun` | New run/state/audit table (weak `documentUuid`/`proposalUuid` scalar references; no foreign keys); adds `inputDocumentUuids TEXT[] NOT NULL DEFAULT '[]'` for optional multi-document bundles (empty for legacy runs) |
 | Partial unique index | Raw-SQL `document_workflow_run_one_active` on `DocumentWorkflowRun ("projectUuid", "documentUuid") WHERE "status" IN ('surveying', 'clarifying', 'survey_review', 'planning', 'proposal_review', 'implementing', 'verifying')` |
 
 The project uses Prisma `relationMode = "prisma"` (application-level relations, no database FKs), so the two new tables intentionally carry no DB foreign keys. `DocumentVersion` has no cascade relationship to `Document`: deleting a Document must not delete its audit snapshots.
@@ -21,7 +23,7 @@ The project uses Prisma `relationMode = "prisma"` (application-level relations, 
 ## 2. Backfill behavior
 
 - **`ElaborationRound` (performed in the migration)**: every existing row gets `targetType = 'idea'` (column default) and `targetUuid = ideaUuid` via `UPDATE ... WHERE targetUuid IS NULL`, preserving the legacy `ideaUuid` mirror. `targetUuid` is then tightened to `NOT NULL`, and `ideaUuid` becomes nullable so document-workflow rounds can have `ideaUuid = NULL`. New rows must always supply `targetType` and `targetUuid`.
-- **`Project`**: existing projects default to `documentFirstEnabled = false` and `defaultWorkflowType = 'idea_first'` (opt-in rollout; no project is auto-enabled).
+- **`Project`**: existing projects keep `documentFirstEnabled = false` and `defaultWorkflowType = 'idea_first'` as schema defaults for backward compatibility only; both columns are deprecated and no longer read as a gate/default. Document-first is available to every project by permission; no backfill or per-project enablement is required.
 - **`Proposal`**: existing proposals default to `workflowType = 'idea_first'` with `documentWorkflowRunUuid = NULL`; their behavior is unchanged.
 - **`Document`**: existing documents default to `sourceType = 'internal'` with `sourceMetadata = NULL`.
 - **`DocumentVersion`**: the shipped migration does **not** backfill snapshot rows for existing documents (no full history reconstruction). Existing documents acquire a snapshot on the next `create`/`update`/`import` service call, or at document-workflow boundaries (`survey_input` at run start, `normalized_output` at survey submit, `proposal_materialized` for newly materialized additional documents). The schema reserves `snapshotReason = 'backfill_current'` if an operator later chooses to add a baseline snapshot via a separate, explicitly reviewed data script; no such script is shipped here.
@@ -64,31 +66,29 @@ Suggested upgrade order:
 1. Back up the database.
 2. Apply the migration (`pnpm db:migrate`; Docker handles this automatically on startup).
 3. Run `pnpm db:generate` and restart the server/dev process.
-4. Deploy the server build. Verify `prisma migrate status` reports the migration applied and the partial index exists. At this point all projects are disabled for document-first and idea-first behavior is unchanged.
-5. Upgrade CLI daemons/agents before enabling document-first on any project (see §4).
-6. Enable `documentFirstEnabled` per project in Project Settings (or `PATCH /api/projects/:uuid`), and optionally set `defaultWorkflowType = "document_first"`.
-7. Smoke-test externally and internally if desired:
+4. Deploy the server build. Verify `prisma migrate status` reports both migrations applied and the partial index exists. Document-first is now available to every project according to existing permissions; idea-first behavior is unchanged.
+5. Upgrade CLI daemons/agents before using document-first (see §4). No per-project enablement step is needed.
+6. Smoke-test externally and internally if desired:
 
 ```sh
 # Run the document-first integration checkpoint (requires a local DB or PGlite test setup as in the repo)
 npx vitest run src/services/__tests__/document-workflow.integration-checkpoint.test.ts --maxWorkers=1
 ```
 
-## 4. Feature flag, default workflow type, and agent/CLI rollout
+## 4. Always-on permission-based rollout and agent/CLI ordering
 
-### Project settings: opt-in vs preselect
+### Start A Feature entrypoint and deprecated project fields
 
-`Project` has two independent settings with a server-enforced invariant:
+Document-first is available to every project according to existing permissions (decision D2, accepted risk):
 
-- **`documentFirstEnabled`** (`Boolean`, default `false`): capability allowlist. When `false`, the UI hides document-first entrypoints and start requests are rejected with `Document-first workflow is disabled for this project` (HTTP 400). Disabling does **not** retroactively freeze/corrupt in-flight runs: reading, cancelling, and the remaining transitions of an existing run continue to work so it can finish or be cleaned up safely. A disabled project cannot start a new run even if its historical default is `document_first`.
-- **`defaultWorkflowType`** (`idea_first` | `document_first`, default `idea_first`): **preselect only** for the workflow type in the run start dialog; it is not an allowlist. `Proposal.workflowType` is snapshotted at creation time and does not change when the project default changes later.
-
-Invariant enforced atomically in the settings service (`resolveWorkflowSettingsUpdate`, used by project update/settings paths):
-
-- A project can never be stored with `documentFirstEnabled = false` and `defaultWorkflowType = document_first`.
-- Turning the capability off (`documentFirstEnabled: false`) **atomically resets** `defaultWorkflowType` to `idea_first` in the same update, unless the caller explicitly requested `defaultWorkflowType: document_first`, which is rejected (`400 Cannot set defaultWorkflowType=document_first while documentFirstEnabled is false`).
-- Setting `defaultWorkflowType: document_first` while the capability is disabled is rejected with the same clear validation error.
-- The settings UI copy explains the reset consequence when toggling the capability off.
+- **No project gate**: start authorization is permission-based only — caller needs `document:write`, project/document `editor` access, and a capable orchestrator assignee. There is no `Document-first workflow is disabled for this project` rejection path for new runs, including projects that previously had `documentFirstEnabled=false` intentionally.
+- **UI**: Project Settings and Create Project no longer have a workflow section; ProjectGroup has no workflow config. The Project Overview CTA opens the unified **Start A Feature** dialog with two always-enabled branches:
+  - **Feature-first** (`idea_first`): keeps the existing Form + Conversation tabs (Conversation only when a daemon is online; derive-child remains form-only).
+  - **Document-first** (`document_first`): form-only; feature title + short description plus an optional multi-document bundle (paste Markdown/text, upload `.md`/`.txt`, pick existing project documents; active-run documents are marked/locked). Submit validates everything first (no-orphan guard + per-document active-run guard), creates/imports the seed and bundle documents, starts the run, closes the dialog, and shows a toast with **View document** / **View run** links. On success the Project Overview **Document Workflow Runs** section lists the active run with a status badge and link.
+- **Preselect**: the last workflow branch chosen is remembered per browser in `localStorage` under `chorus:lastWorkflowChoice:{companyUuid}:{userUuid}` (default Feature-first), across projects. This is UI-only and not an API/DB default.
+- **Deprecated columns**: `Project.documentFirstEnabled` and `Project.defaultWorkflowType` remain in Prisma for backward compatibility but are not read or written as effective config. REST/MCP payloads (`POST/PATCH /api/projects`, `chorus_admin_create_project`, `chorus_pm_start_document_workflow`, etc.) accept and ignore both fields without validation errors; storing them does not gate or preselect anything. Run in-flight is unaffected.
+- **Multi-doc contract**: `StartDocumentWorkflowRunParams` / `chorus_pm_start_document_workflow` accept optional additive `inputDocumentUuids[]`; each attached document is scope-checked (same project) and active-run-guarded before the run is created (no partial start), persisted on `DocumentWorkflowRun.inputDocumentUuids`.
+- **`Proposal.workflowType`** is a snapshot at creation time and does not change later.
 
 ### Agent-only run assignee decision (v1)
 
@@ -109,7 +109,7 @@ The resolved owning agent must hold the minimum orchestrator capabilities `docum
 
 ### CLI daemon / agent upgrade ordering
 
-Upgrade the server first, then CLI daemons/agents, **before enabling document-first on any project**:
+Upgrade the server first, then CLI daemons/agents, **before using document-first** (document-first is available immediately by permission after deploy):
 
 - New wake routing uses the canonical `document_workflow` trigger and `document:<documentUuid>` session anchor, with action-specific prompts for the eight agent-actionable `document_workflow_*` actions. The updated CLI (`cli/event-router.mjs`, `cli/prompts.mjs`, `cli/session-anchor.mjs`) recognizes these.
 - An older daemon ignores the server-delivered `sessionId` field and falls back to legacy Feature/entity routing, and does not know the `document_workflow` trigger/action prompts; wake delivery/interpretation may be degraded for document-first runs. Agents on old CLI builds should stay on idea-first until upgraded.
@@ -121,19 +121,20 @@ Upgrade the server first, then CLI daemons/agents, **before enabling document-fi
 
 Treat this migration as forward-only in production:
 
-- **Application rollback before enabling document-first** is low risk: the schema change is additive, so pre-document-first server code ignores the new columns/tables and idea-first continues to work. Even so, keep the generated Prisma Client matched to the deployed schema/code (regenerate and restart after changing the build).
-- **Before rolling back to a pre-document-first server build**: with the new build, disable `documentFirstEnabled` on every project where it was turned on (this atomically resets `defaultWorkflowType` to `idea_first`), stop creating new document-first runs, and finish or cancel active runs. Do not leave active document-first runs expecting old code to advance them: old code cannot process `DocumentWorkflowRun` state, elaboration `targetType=document_workflow_run`, or document-workflow wake actions.
+- **Application rollback before using document-first** is low risk: the schema change is additive, so pre-document-first server code ignores the new columns/tables and idea-first continues to work. Even so, keep the generated Prisma Client matched to the deployed schema/code (regenerate and restart after changing the build).
+- **Before rolling back to a pre-document-first server build**: stop creating new document-first runs (the new build cannot re-close the gate — `documentFirstEnabled` is accepted-and-ignored and always-on by permission), and finish or cancel active runs first. Do not leave active document-first runs expecting old code to advance them: old code cannot process `DocumentWorkflowRun` state, elaboration `targetType=document_workflow_run`, or document-workflow wake actions. After rollback, the older build's gate default (`documentFirstEnabled=false`) blocks new starts until it is re-enabled by an operator.
 - **Do not drop the new tables, columns, or partial index via a manual down migration while data exists.** `DocumentWorkflowRun` is the state/audit root and `DocumentVersion` is the append-only audit/snapshot ledger (weak references intentionally survive Document deletion). Dropping `DocumentVersion`/`DocumentWorkflowRun` destroys approved-plan traceability and can break references held by `Proposal.documentWorkflowRunUuid`, `DocumentWorkflowRun.inputDocumentVersionUuid`/`normalizedDocumentVersionUuid`, and normalized input snapshots. If a schema rollback is unavoidable, archive/export `DocumentWorkflowRun` and `DocumentVersion` rows and restore from the pre-migration backup only after confirming the audit/snapshot retention requirement (or obtain explicit data-retention approval).
 - **Never run `prisma migrate reset` or `prisma db push` against production** for this change: reset drops data; `db push` does not create the raw-SQL partial unique index `document_workflow_run_one_active`.
 - **Rolling back CLI daemons independently**: older CLI behavior for idea-first remains supported; however, do not expect old daemons to consume `document_workflow` wakes or the `document:<documentUuid>` anchor. Keep a compatible server deployed until any in-flight document-workflow turns have drained/been cancelled, and do not rewrite terminal turn history.
-- **Data retained for audit**: even after cancelling runs and disabling the feature, keep the additive schema in place; leaving the columns/tables/index in the database is harmless to old code paths and required for audit/traceability.
+- **Data retained for audit**: even after cancelling runs, keep the additive schema in place; leaving the columns/tables/index in the database is harmless to old code paths and required for audit/traceability.
 
 ## 6. Verification checklist
 
-- [ ] `pnpm db:migrate` (or container startup) applied `20261216010000_document_first_workflow` with no error.
+- [ ] `pnpm db:migrate` (or container startup) applied `20261216010000_document_first_workflow` and `20261218000000_document_workflow_input_document_uuids` with no error.
 - [ ] `pnpm db:generate` completed and server/worker processes restarted.
-- [ ] Partial unique index `document_workflow_run_one_active` present on `DocumentWorkflowRun`.
+- [ ] Partial unique index `document_workflow_run_one_active` present on `DocumentWorkflowRun`; `inputDocumentUuids` column present with default `{}`.
 - [ ] Legacy elaboration rounds have `targetType='idea'` and `targetUuid=ideaUuid`; no `ElaborationRound` row has a null `targetUuid`.
-- [ ] Project defaults: `documentFirstEnabled=false`, `defaultWorkflowType='idea_first'` for all pre-existing projects; disabling capability resets default; invalid combinations rejected.
+- [ ] Deprecated project columns are no longer effective: a project with `documentFirstEnabled=false` can still start a document-first run when permissions allow; `documentFirstEnabled`/`defaultWorkflowType` in REST/MCP payloads are accepted and ignored; Project Settings/Create Project show no workflow section.
+- [ ] Start A Feature dialog offers both branches always enabled, remembers the last choice per user in `localStorage`, and Document-first supports a multi-document bundle with toast links (View document / View run) and active runs on Project Overview.
 - [ ] Feature-first regression suites still pass and document-first tests pass (`npx vitest run src/services/__tests__/document-workflow.integration-checkpoint.test.ts --maxWorkers=1`).
-- [ ] CLI daemons upgraded before enabling document-first on a project; run a smoke start/import in a test project and confirm the assignee agent receives `document_workflow_survey_requested` under the `document:<documentUuid>` session anchor.
+- [ ] CLI daemons upgraded before using document-first; run a smoke start/import in a test project and confirm the assignee agent receives `document_workflow_survey_requested` under the `document:<documentUuid>` session anchor.

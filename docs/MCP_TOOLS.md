@@ -1416,7 +1416,7 @@ logical agent without emitting a duplicate `assigned` Activity.
 - `inputType` must be `"document"` (otherwise `documentWorkflowRunUuid requires inputType=document`).
 - The run must belong to the same company/project, be `workflowType=document_first`, have an approved survey (`surveyReviewedAt` set and `status=planning`), have a valid bound normalized snapshot whose `documentType` is `tech_design` or `spec`, and have no other active (`draft`/`pending`/`approved`) proposal. The run row is locked (`SELECT ... FOR UPDATE`) so concurrent creates cannot violate the single-active-proposal rule.
 - `inputUuids` must include the run's normalized input Document; all inputs must belong to the same project. Additional `documentDrafts` become new Documents on approval, each with a `proposal_materialized` `DocumentVersion`; the normalized input Document is never duplicated or re-materialized.
-- Proposal `workflowType` is a snapshot at creation time; it does **not** change when the project default changes later.
+- Proposal `workflowType` is a snapshot at creation time; it does **not** change later (there is no effective project-level default).
 
 **Example (document-first)**:
 ```json

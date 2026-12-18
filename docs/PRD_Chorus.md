@@ -8,6 +8,8 @@
 **Updated**: 2026-02-18
 **Status**: Implemented (iterating)
 
+> **Terminology — Feature (formerly Idea):** user-facing and domain language uses **Feature**; canonical API/DB/route/MCP identifiers keep their `idea*` names. See [FEATURE_ALIAS.md](./FEATURE_ALIAS.md) for the Feature ⇄ Idea alias mapping and deprecation window.
+
 ---
 
 ## 1. Product Vision
@@ -777,12 +779,13 @@ Every Document and Task records its source Proposal, enabling full traceability
 
 **User journeys**:
 
-1. **Internal Document**: open Document → *Implement document* → choose workflow type `document_first`, orchestrator agent/agent_instance, survey scope (`document_only` or `document_and_code`), optional repo scan config → run starts and snapshots the current Document version → agent surveys, records findings/attestation, opens conflict elaboration if needed → human answers in the Document workflow panel → agent auto-resumes → agent normalizes Document to `tech_design`/`spec` and submits survey → human approves survey or requests changes → agent creates document-input Proposal with task drafts → human approves Proposal → tasks materialize with dependencies/AC and implementation starts.
-2. **External document**: Documents page → *Import external document* → paste Markdown/text or upload `.md`/`.txt`, enter title, type (default `spec`), optional source name/URL/note → Document version 1 materialized with import snapshot → continue as internal journey.
-3. **No conflicts**: if no required conflict exists, the agent skips elaboration, records assumptions/risks in the survey report/normalized design, and submits the survey gate directly.
-4. **Survey request changes**: human requests changes with a note → run returns to `surveying`, `revisionCount` increments, agent is woken to address feedback, update the normalized Document, and resubmit.
-5. **No repo scan (`document_only`)**: agent must record an explicit no-code-scan attestation in findings; it must not claim a code scan. When the agent is offline, the UI shows waiting/offline and the `document_only` wake is queued per existing offline policy.
-6. **Code scan (`document_and_code`)**: requires an online execution target with resolved host+cwd (explicit ready agent instance or project-fixed cwd). Start is rejected with a clear error when target is offline/unresolved; agent attests repo metadata (host/cwd, remote, branch, commit hash, scannedAt, scope, file count, manifest hash, evidence paths, exclusions) without uploading file contents or secrets.
+1. **Start A Feature → Document-first**: Project Overview → *Start A Feature* → choose **Document-first** (available to every project by existing permissions; the legacy `documentFirstEnabled`/`defaultWorkflowType` fields are ignored) → enter feature title + short description, optionally attach a multi-document bundle (paste Markdown/text, upload `.md`/`.txt`, or pick existing project documents; existing documents with an active run are marked/locked) → choose orchestrator agent/agent_instance, survey scope (`document_only` or `document_and_code`), optional repo scan config → submit validates all inputs first (no-orphan guard; per-document scope + active-run guard for the whole bundle), materializes/imports the seed + bundle documents, starts the run, closes the dialog, and shows a toast with **View document** / **View run** links. The last chosen workflow branch is remembered per user in `localStorage` (`chorus:lastWorkflowChoice:{companyUuid}:{userUuid}`, default Feature-first). From then on the run snapshots the current Document version → agent surveys, records findings/attestation, opens conflict elaboration if needed → human answers in the Document workflow panel → agent auto-resumes → agent normalizes Document to `tech_design`/`spec` and submits survey → human approves survey or requests changes → agent creates document-input Proposal with task drafts → human approves Proposal → tasks materialize with dependencies/AC and implementation starts.
+2. **Internal Document**: open Document → *Implement document* → choose workflow type `document_first`, orchestrator agent/agent_instance, survey scope (`document_only` or `document_and_code`), optional repo scan config → same run lifecycle as above.
+3. **External document**: Documents page → *Import external document* → paste Markdown/text or upload `.md`/`.txt`, enter title, type (default `spec`), optional source name/URL/note → Document version 1 materialized with import snapshot → continue as internal journey.
+4. **No conflicts**: if no required conflict exists, the agent skips elaboration, records assumptions/risks in the survey report/normalized design, and submits the survey gate directly.
+5. **Survey request changes**: human requests changes with a note → run returns to `surveying`, `revisionCount` increments, agent is woken to address feedback, update the normalized Document, and resubmit.
+6. **No repo scan (`document_only`)**: agent must record an explicit no-code-scan attestation in findings; it must not claim a code scan. When the agent is offline, the UI shows waiting/offline and the `document_only` wake is queued per existing offline policy.
+7. **Code scan (`document_and_code`)**: requires an online execution target with resolved host+cwd (explicit ready agent instance or project-fixed cwd). Start is rejected with a clear error when target is offline/unresolved; agent attests repo metadata (host/cwd, remote, branch, commit hash, scannedAt, scope, file count, manifest hash, evidence paths, exclusions) without uploading file contents or secrets.
 
 **Gates and lifecycle semantics**:
 
@@ -797,9 +800,11 @@ Every Document and Task records its source Proposal, enabling full traceability
 
 **Project configuration**:
 
-- `documentFirstEnabled` (default `false`): per-project opt-in capability. When disabled, UI hides document-first entrypoints and new starts are rejected; in-flight runs remain readable/cancellable and can complete transitions. Disabling does not retroactively corrupt existing runs.
-- `defaultWorkflowType` (`idea_first` | `document_first`, default `idea_first`): preselect only. Invariant: disabling the capability atomically resets the default to `idea_first`; an update trying to set `defaultWorkflowType=document_first` while disabled is rejected.
-- Proposal `workflowType` is a snapshot at creation time and does not change when the project default changes later.
+- Document-first is **always available according to existing permissions** — there is no per-project enable gate or persistent workflow default. Project Settings and Create Project expose no workflow section; ProjectGroup has no workflow config.
+- `documentFirstEnabled` and `defaultWorkflowType` remain in the Prisma schema as deprecated columns only; reads/writes through REST/MCP accept and ignore them for backward compatibility (no validation error, not a gate).
+- Workflow preselect is remembered per user in `localStorage` (`chorus:lastWorkflowChoice:{companyUuid}:{userUuid}`, default Feature-first) and applies across projects.
+- Proposal `workflowType` is a snapshot at creation time and does not change later.
+- Project Overview lists active **Document Workflow Runs** with status badge and link beside Features.
 
 **Traceability**:
 
@@ -810,7 +815,7 @@ Every Document and Task records its source Proposal, enabling full traceability
 
 **Out of scope for v1**: fetching arbitrary external URLs, parsing binary Office/PDF, custom user-defined workflow state machine templates, server-side repo clone/scan, Quick Tasks as direct document-first implementation plans, auto-resolving required conflicts by assumption, and changing idea-first workflow semantics.
 
-**Rollout and operations**: see [deployment/document-first-workflow.md](./deployment/document-first-workflow.md) for migration/backfill, generated Prisma Client, feature-flag rollout, agent/CLI upgrade order, and rollback constraints.
+**Rollout and operations**: see [deployment/document-first-workflow.md](./deployment/document-first-workflow.md) for migration/backfill, generated Prisma Client, permission-based always-on rollout, agent/CLI upgrade order, and rollback constraints.
 
 #### F5.5: Agent Management Page
 **Description**: A global view displaying all Agents within the organization, their permissions, and persona definitions

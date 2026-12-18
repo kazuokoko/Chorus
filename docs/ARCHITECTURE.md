@@ -5,6 +5,8 @@
 **Version**: 2.0
 **Updated**: 2026-02-18
 
+> **Terminology — Feature (formerly Idea):** user-facing and domain language uses **Feature**; canonical API/DB/route/MCP identifiers keep their `idea*` names. See [FEATURE_ALIAS.md](./FEATURE_ALIAS.md) for the Feature ⇄ Idea alias mapping and deprecation window.
+
 ---
 
 ## 1. System Overview
@@ -852,8 +854,8 @@ model Task {
 #### Project
 - Project container, parent of all business data
 - `companyUuid`: Parent company UUID
-- `documentFirstEnabled`: capability allowlist for starting new document-first runs (default `false`, opt-in per project). Disabling hides UI entrypoints and rejects new starts, without corrupting in-flight runs.
-- `defaultWorkflowType`: `idea_first` | `document_first` preselect only (default `idea_first`). Invariant: `documentFirstEnabled=false` cannot coexist with `defaultWorkflowType=document_first`; disabling the capability atomically resets the default to `idea_first`.
+- `documentFirstEnabled` (deprecated column, default `false`): legacy per-project capability gate retained for backward compatibility but **no longer read as a gate**. Document-first runs start by existing permissions (`document:write`, project/document editor access, and an orchestrator agent holding the required capabilities + project editor access). REST/MCP payloads accept and ignore the field.
+- `defaultWorkflowType` (deprecated column, default `idea_first`): legacy preselect retained for backward compatibility and **no longer read**. Workflow preselect is remembered per browser in `localStorage` under `chorus:lastWorkflowChoice:{companyUuid}:{userUuid}` (default Feature-first); REST/MCP payloads accept and ignore the field.
 - Contains Features, Documents, Tasks, Proposals, Activities, `DocumentWorkflowRun`s, `DocumentVersion`s
 
 #### Feature
@@ -918,7 +920,7 @@ model Task {
   - `outputType`: `document` | `task`
   - `outputData`: Proposed content (Document draft or Task list)
 - `status`: `draft` | `pending` | `approved` | `closed` (rejection/revoke return to `draft`; the earlier `rejected`/`revised` labels are not stored values)
-- `workflowType`: `idea_first` (default) | `document_first` — snapshot at creation time, does not change when the project default changes
+- `workflowType`: `idea_first` (default) | `document_first` — snapshot at creation time, does not change later (no project-level default is used)
 - `documentWorkflowRunUuid`: optional weak link to a `DocumentWorkflowRun` for document-first proposals (max one active proposal per run)
 - `createdByUuid`: Creator Agent UUID
 - `reviewedByUuid`: Reviewer User UUID
@@ -1649,7 +1651,7 @@ stateDiagram-v2
 
 Key transitions and guards:
 
-- **Start** (`POST .../workflow-runs` or `chorus_pm_start_document_workflow`): requires project `documentFirstEnabled=true`, project/document editor access, an agent or agent_instance assignee that resolves to an owning agent holding the required orchestrator permissions (`document:read/write`, `proposal:read/write`, `task:read/write`, `project:read`) and project editor access. `assigneeType=user` is rejected. At most one active run per `(project, document)` (Document row lock + partial unique index; done/cancelled runs do not block a new run). Always appends a `survey_input` `DocumentVersion` snapshot and emits `document_workflow_survey_requested`.
+- **Start** (`POST .../workflow-runs` or `chorus_pm_start_document_workflow`): document-first is always available according to existing permissions — there is no project-level enable gate (legacy `documentFirstEnabled`/`defaultWorkflowType` input fields are accepted and ignored). Requires project/document editor access and an agent or agent_instance assignee that resolves to an owning agent holding the required orchestrator permissions (`document:read/write`, `proposal:read/write`, `task:read/write`, `project:read`) and project editor access. `assigneeType=user` is rejected. At most one active run per `(project, document)` (Document row lock + partial unique index; done/cancelled runs do not block a new run). Optional `inputDocumentUuids[]` attaches additional bundle documents and enforces the same scope + active-run guard for every attached document before any run is created (no partial start). Always appends a `survey_input` `DocumentVersion` snapshot and emits `document_workflow_survey_requested`. In the UI, humans start from **Start A Feature → Document-first** (minimal seed document + optional multi-document bundle) or from **Implement document** on a Document.
 - **Survey scope**: `document_only` records an explicit no-code-scan attestation (e.g. `repoScanAttestation.requested=false`) and never claims a repo scan; while the assignee is offline the wake is queued/recorded and the UI shows waiting/offline. `document_and_code` requires a resolved online execution target with `host` + `cwd` — explicit ready `agent_instance` or project-fixed cwd — and persists `cwdSource`/`cwdHost`/`runtimeCwd`; offline/unconfigured targets are rejected at start. Repo scan data is agent-side attestation metadata/hashes only (server never clones or stores file contents).
 - **Conflict elaboration**: agent opens a round on the run (`document_workflow_run` target, 1-15 questions, 2-5 options, 10-round cap, at most one pending round). Opening moves `surveying → clarifying` and emits a human notification-only event. Human answers are submitted through the UI/REST; the transaction that saves the final required answer marks the round `answered`, moves the run `clarifying → surveying`, records `document_workflow_elaboration_answered`, and emits the resume wake — no Feature resolve/verify step and no `validating` state. Partial answers keep the run `clarifying`; follow-up needs open a new round.
 - **Survey submit**: agent-only MCP action requires owning-agent assignment, `surveying` status, no pending round, non-empty `surveyReport`, and current Document type `tech_design` or `spec` (type updates are allowed via `chorus_pm_update_document` in the same transaction path as content changes). Submit always appends a fresh `normalized_output` snapshot and moves to `survey_review`.
@@ -1679,7 +1681,7 @@ Key transitions and guards:
 | Implementation gate | Proposal approval + Start Development | Proposal approval is the implementation gate (single implementation wake) |
 | Session anchor | Direct Feature UUID / task anchors | `document:<documentUuid>` for run/document/proposal orchestration; `task:<taskUuid>` for tasks |
 | Proposal E1 | Requires ≥1 document draft | Bound normalized input Document satisfies the design-artifact requirement; do not copy into `documentDrafts` |
-| Backward compatibility | Unchanged | Additive tables/columns/tools/actions/triggers; `documentFirstEnabled=false` by default; Quick Tasks, Feature elaboration, generic proposal wakes, Start Development/Yolo unchanged |
+| Backward compatibility | Unchanged | Additive tables/columns/tools/actions/triggers; document-first always available by permission (legacy `documentFirstEnabled`/`defaultWorkflowType` accepted-and-ignored); Quick Tasks, Feature elaboration, generic proposal wakes, Start Development/Yolo unchanged |
 
 Document-first MCP tool/elaboration split is detailed in [MCP_TOOLS.md](./MCP_TOOLS.md#document-first-workflow-tool-split-from-idea-elaboration-tools); agent operating instructions live in the `chorus` skill docs on every host surface; daemon session anchors and wake routing are in [DAEMON.md](./DAEMON.md); migration/rollout/rollback details are in [deployment/document-first-workflow.md](./deployment/document-first-workflow.md).
 
