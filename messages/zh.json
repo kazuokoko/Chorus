@@ -655,6 +655,7 @@
     "markAsVerified": "标记为已验证",
     "taskCompleted": "任务已完成",
     "noActionsAvailable": "无可用操作",
+    "activityAndComments": "动态与评论",
     "onlySelectedAgentCanWork": "仅选定的智能体可以处理此任务",
     "selectAgent": "选择智能体",
     "selectUser": "选择用户",

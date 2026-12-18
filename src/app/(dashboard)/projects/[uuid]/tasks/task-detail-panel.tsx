@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import { useRouter } from "@/hooks/use-progress-router";
 import { useTranslations } from "next-intl";
-import { X, Pencil, CheckCircle, Play, Eye, User, Send, FileText, Loader2, Check, Trash2, GitBranch, Plus, ArrowLeft, ArrowRight, Activity as ActivityIcon, CircleCheck, Timer, CircleX, AlertTriangle, Lightbulb } from "lucide-react";
+import { X, Pencil, CheckCircle, Play, Eye, User, Send, FileText, Loader2, Check, Trash2, GitBranch, Plus, ArrowLeft, ArrowRight, Activity as ActivityIcon, CircleCheck, Timer, CircleX, AlertTriangle, Lightbulb, ChevronRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select,
   SelectContent,
@@ -245,6 +251,162 @@ function formatActivityMessage(activity: ActivityResponse, t: any): string {
     default:
       return `${actorName}: ${action}`;
   }
+}
+
+/**
+ * Collapsible shell for a task-detail section. / Khung thu gọn cho một vùng trong chi tiết task.
+ *
+ * Renders a full-width trigger row (chevron + uppercase label) and mounts its
+ * children only while expanded. Collapse state is local and intentionally not
+ * persisted. / Hiển thị hàng trigger toàn chiều rộng (chevron + nhãn in hoa) và
+ * chỉ mount nội dung khi mở rộng. Trạng thái thu gọn là cục bộ, cố ý không lưu lại.
+ *
+ * @param props - Section configuration. / Cấu hình của vùng.
+ * @param props.title - Visible bilingual section label. / Nhãn vùng hiển thị theo ngôn ngữ.
+ * @param props.defaultOpen - Whether the section starts expanded. / Vùng có mở sẵn không.
+ * @param props.headerAccessory - Optional right-aligned header content (e.g. a badge). / Nội dung tùy chọn căn phải ở header (ví dụ badge).
+ * @param props.children - Section body rendered only when expanded. / Nội dung vùng, chỉ render khi mở rộng.
+ * @returns The collapsible section element. / Phần tử vùng có thể thu gọn.
+ */
+function TaskDetailCollapsible({
+  title,
+  defaultOpen = false,
+  headerAccessory,
+  children,
+}: {
+  title: string;
+  defaultOpen?: boolean;
+  headerAccessory?: ReactNode;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="mt-5">
+      <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 rounded-md py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+        <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground transition-colors group-hover:text-foreground">
+          <ChevronRight
+            className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
+            aria-hidden="true"
+          />
+          {title}
+        </span>
+        {headerAccessory}
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="mt-2">{children}</div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/**
+ * Combined Activity/Comments block body. / Nội dung block gộp Activity/Comments.
+ *
+ * Uses controlled tabs so the default tab is always Comments when a task is
+ * opened, while keeping both panels mounted to preserve comment drafts and
+ * avoid refetching when switching tabs. / Dùng tabs có điều khiển để tab mặc
+ * định luôn là Comments khi mở task, đồng thời giữ cả hai panel được mount để
+ * không mất bản nháp bình luận và không refetch khi chuyển tab.
+ *
+ * @param props - Block data and identity. / Dữ liệu và định danh của block.
+ * @param props.taskUuid - Task identifier for comments. / UUID task cho phần bình luận.
+ * @param props.currentUserUuid - Current user identifier for comment ownership. / UUID người dùng hiện tại để xác định quyền sở hữu bình luận.
+ * @param props.activities - Activity timeline entries. / Danh sách hoạt động.
+ * @param props.isLoadingActivities - Whether the activity request is in flight. / Có đang tải hoạt động không.
+ * @returns The tabs element containing Comments and Activity panels. / Phần tử tabs chứa panel Comments và Activity.
+ */
+function TaskActivityCommentsTabs({
+  taskUuid,
+  currentUserUuid,
+  activities,
+  isLoadingActivities,
+}: {
+  taskUuid: string;
+  currentUserUuid: string;
+  activities: ActivityResponse[];
+  isLoadingActivities: boolean;
+}) {
+  const t = useTranslations();
+  const [activeTab, setActiveTab] = useState<"comments" | "activity">("comments");
+
+  return (
+    <Tabs
+      value={activeTab}
+      onValueChange={(value) => setActiveTab(value as "comments" | "activity")}
+    >
+      <TabsList>
+        <TabsTrigger value="comments">{t("comments.title")}</TabsTrigger>
+        <TabsTrigger value="activity">{t("common.activity")}</TabsTrigger>
+      </TabsList>
+      <TabsContent
+        value="comments"
+        forceMount
+        hidden={activeTab !== "comments"}
+      >
+        <UnifiedComments
+          targetType="task"
+          targetUuid={taskUuid}
+          currentUserUuid={currentUserUuid}
+          compact
+        />
+      </TabsContent>
+      <TabsContent
+        value="activity"
+        forceMount
+        hidden={activeTab !== "activity"}
+        className="mt-1"
+      >
+        <div className="space-y-3">
+          {isLoadingActivities ? (
+            <div className="flex items-center justify-center py-4">
+              <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+            </div>
+          ) : activities.length === 0 ? (
+            <p className="text-sm text-muted-foreground italic">{t("common.noActivity")}</p>
+          ) : (
+            activities.map((activity) => (
+              <div key={activity.uuid} className="flex items-start gap-2.5">
+                <div className="flex h-5 w-5 items-center justify-center rounded-full bg-secondary">
+                  <div className={`h-2 w-2 rounded-full ${getActivityDotColor(activity.action)}`} />
+                </div>
+                <div className="flex-1">
+                  <p className="text-xs text-foreground">
+                    {formatActivityMessage(activity, t)}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground">{formatRelativeTime(activity.createdAt, t)}</p>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+/**
+ * Resolve the icon for an acceptance-criterion status. / Chọn icon cho trạng thái tiêu chí chấp nhận.
+ *
+ * @param status - Criterion status (`passed`, `failed`, or pending). / Trạng thái tiêu chí (`passed`, `failed`, hoặc chờ).
+ * @returns The matching status icon element. / Phần tử icon tương ứng với trạng thái.
+ */
+function criterionStatusIcon(status: string): ReactNode {
+  if (status === "passed") return <CircleCheck className="h-4 w-4 text-green-600 dark:text-[#6FD19A]" />;
+  if (status === "failed") return <CircleX className="h-4 w-4 text-red-600 dark:text-[#F08078]" />;
+  return <Timer className="h-4 w-4 text-yellow-600 dark:text-[#E0B44E]" />;
+}
+
+/**
+ * Resolve the theme-aware badge color classes for an acceptance-criterion status. / Chọn class màu badge theo theme cho trạng thái tiêu chí.
+ *
+ * @param status - Criterion status (`passed`, `failed`, or pending). / Trạng thái tiêu chí (`passed`, `failed`, hoặc chờ).
+ * @returns Tailwind classes for both light and dark themes. / Class Tailwind dùng cho cả light và dark theme.
+ */
+function criterionStatusColor(status: string): string {
+  if (status === "passed") return "bg-green-50 text-green-700 dark:bg-[#14281a] dark:text-[#6FD19A]";
+  if (status === "failed") return "bg-red-50 text-red-700 dark:bg-[#331619] dark:text-[#F08078]";
+  return "bg-yellow-50 text-yellow-700 dark:bg-[#332a12] dark:text-[#E0B44E]";
 }
 
 export function TaskDetailPanel({
@@ -631,6 +793,11 @@ export function TaskDetailPanel({
     t => !pendingDeps.some(d => d.uuid === t.uuid)
   );
 
+  // Acceptance Criteria renders as one collapsible block: structured items take
+  // precedence, otherwise fall back to legacy markdown.
+  const hasStructuredCriteria = (task?.acceptanceCriteriaItems?.length ?? 0) > 0;
+  const hasAcceptanceCriteria = hasStructuredCriteria || Boolean(task?.acceptanceCriteria);
+
   // Render the edit/create form
   const renderEditForm = () => (
     <div className="space-y-5">
@@ -900,7 +1067,7 @@ export function TaskDetailPanel({
             {isEditing ? (
               renderEditForm()
             ) : task ? (
-              <motion.div variants={fadeIn} initial="initial" animate="animate">
+              <motion.div key={task.uuid} variants={fadeIn} initial="initial" animate="animate">
                 {/* Assignee Section */}
                 <div>
                   <label className="text-[11px] font-medium uppercase tracking-wide text-[#9A9A9A]">
@@ -971,95 +1138,66 @@ export function TaskDetailPanel({
                 )}
 
                 {/* Description Section */}
-                <div className="mt-5">
-                  <label className="text-[11px] font-medium uppercase tracking-wide text-[#9A9A9A]">
-                    {t("common.description")}
-                  </label>
-                  <div className="mt-2">
-                    {task.description ? (
-                      <div className="prose prose-sm max-w-none text-[13px] leading-relaxed text-foreground">
-                        <MarkdownContent>{task.description}</MarkdownContent>
-                      </div>
-                    ) : (
-                      <p className="text-sm italic text-[#9A9A9A]">{t("common.noDescription")}</p>
-                    )}
-                  </div>
-                </div>
-
-                {/* Acceptance Criteria Section - legacy only (structured criteria shown below dependencies) */}
-                {task.acceptanceCriteria && !(task.acceptanceCriteriaItems && task.acceptanceCriteriaItems.length > 0) && (
-                  <div className="mt-5">
-                    <label className="text-[11px] font-medium uppercase tracking-wide text-[#9A9A9A]">
-                      {t("tasks.acceptanceCriteria")}
-                    </label>
-                    <div className="mt-2">
-                      <div className="prose prose-sm max-w-none text-[13px] leading-relaxed text-foreground">
-                        <MarkdownContent>{task.acceptanceCriteria}</MarkdownContent>
-                      </div>
+                <TaskDetailCollapsible title={t("common.description")}>
+                  {task.description ? (
+                    <div className="prose prose-sm max-w-none text-[13px] leading-relaxed text-foreground">
+                      <MarkdownContent>{task.description}</MarkdownContent>
                     </div>
-                  </div>
-                )}
+                  ) : (
+                    <p className="text-sm italic text-muted-foreground">{t("common.noDescription")}</p>
+                  )}
+                </TaskDetailCollapsible>
 
                 {/* Idea Section - Quick Task directly linked to an Idea */}
                 {ideaSource && (
-                  <div className="mt-5">
-                    <label className="text-[11px] font-medium uppercase tracking-wide text-[#9A9A9A]">
-                      {t("tasks.ideaLink.sourceLabel")}
-                    </label>
+                  <TaskDetailCollapsible title={t("tasks.ideaLink.sourceLabel")}>
                     <a
                       href={`/projects/${projectUuid}/dashboard?panel=${ideaSource.uuid}`}
-                      className="mt-2 flex items-center justify-between rounded-lg bg-background p-3 hover:bg-[#F0EDE5] dark:hover:bg-[#26241f] transition-colors"
+                      className="flex items-center justify-between rounded-lg bg-background p-3 hover:bg-[#F0EDE5] dark:hover:bg-[#26241f] transition-colors"
                     >
                       <div className="flex min-w-0 items-center gap-2">
                         <Lightbulb className="h-3.5 w-3.5 shrink-0 text-primary" />
                         <span className="truncate text-xs text-foreground">{ideaSource.title}</span>
                       </div>
                     </a>
-                  </div>
+                  </TaskDetailCollapsible>
                 )}
 
                 {/* Source Section - only show if from proposal */}
                 {source && (
-                  <div className="mt-5">
-                    <label className="text-[11px] font-medium uppercase tracking-wide text-[#9A9A9A]">
-                      {t("common.source")}
-                    </label>
+                  <TaskDetailCollapsible title={t("common.source")}>
                     <a
                       href={`/projects/${projectUuid}/proposals/${source.uuid}`}
-                      className="mt-2 flex items-center justify-between rounded-lg bg-background p-3 hover:bg-[#F0EDE5] dark:hover:bg-[#26241f] transition-colors"
+                      className="flex items-center justify-between rounded-lg bg-background p-3 hover:bg-[#F0EDE5] dark:hover:bg-[#26241f] transition-colors"
                     >
                       <div className="flex items-center gap-2">
                         <FileText className="h-3.5 w-3.5 text-primary" />
                         <span className="text-xs text-foreground">{source.title}</span>
                       </div>
                     </a>
-                  </div>
+                  </TaskDetailCollapsible>
                 )}
 
                 {/* Dependencies Section */}
-                <div className="mt-5">
-                  <label className="text-[11px] font-medium uppercase tracking-wide text-[#9A9A9A]">
-                    {t("tasks.dependencies")}
-                  </label>
-
+                <TaskDetailCollapsible title={t("tasks.dependencies")}>
                   {depError && (
-                    <div className="mt-2 rounded-lg bg-destructive/10 p-2.5 text-xs text-destructive">
+                    <div className="rounded-lg bg-destructive/10 p-2.5 text-xs text-destructive">
                       {depError}
                     </div>
                   )}
 
                   {isLoadingDeps ? (
-                    <div className="mt-2 flex items-center justify-center py-4">
-                      <Loader2 className="h-4 w-4 animate-spin text-[#9A9A9A]" />
+                    <div className="flex items-center justify-center py-4">
+                      <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
                     </div>
                   ) : (
                     <>
                       {/* Depends On */}
                       {dependsOn.length > 0 && (
-                        <div className="mt-2">
+                        <div>
                           <div className="flex items-center gap-1.5 mb-1.5">
-                            <ArrowRight className="h-3 w-3 text-[#9A9A9A]" />
-                            <span className="text-[10px] font-medium uppercase tracking-wide text-[#9A9A9A]">
+                            <ArrowRight className="h-3 w-3 text-muted-foreground" />
+                            <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                               {t("tasks.dependsOn")}
                             </span>
                           </div>
@@ -1098,8 +1236,8 @@ export function TaskDetailPanel({
                       {dependedBy.length > 0 && (
                         <div className="mt-3">
                           <div className="flex items-center gap-1.5 mb-1.5">
-                            <ArrowRight className="h-3 w-3 rotate-180 text-[#9A9A9A]" />
-                            <span className="text-[10px] font-medium uppercase tracking-wide text-[#9A9A9A]">
+                            <ArrowRight className="h-3 w-3 rotate-180 text-muted-foreground" />
+                            <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                               {t("tasks.blockedByThis")}
                             </span>
                           </div>
@@ -1135,7 +1273,7 @@ export function TaskDetailPanel({
                       )}
 
                       {dependsOn.length === 0 && dependedBy.length === 0 && (
-                        <p className="mt-2 text-sm italic text-[#9A9A9A]">{t("tasks.noDependencies")}</p>
+                        <p className="text-sm italic text-muted-foreground">{t("tasks.noDependencies")}</p>
                       )}
 
                       {/* Add Dependency */}
@@ -1163,24 +1301,13 @@ export function TaskDetailPanel({
                       )}
                     </>
                   )}
-                </div>
+                </TaskDetailCollapsible>
 
-                {/* Structured Acceptance Criteria Section */}
-                {task && task.acceptanceCriteriaItems && task.acceptanceCriteriaItems.length > 0 && (() => {
-                  const items = task.acceptanceCriteriaItems!;
+                {/* Acceptance Criteria Section - structured items or legacy markdown */}
+                {hasAcceptanceCriteria && (() => {
+                  const items = task.acceptanceCriteriaItems ?? [];
                   const summary = task.acceptanceSummary;
-
-                  const criterionStatusIcon = (status: string) => {
-                    if (status === "passed") return <CircleCheck className="h-4 w-4 text-green-600 dark:text-[#6FD19A]" />;
-                    if (status === "failed") return <CircleX className="h-4 w-4 text-red-600 dark:text-[#F08078]" />;
-                    return <Timer className="h-4 w-4 text-yellow-600 dark:text-[#E0B44E]" />;
-                  };
-
-                  const criterionStatusColor = (status: string) => {
-                    if (status === "passed") return "bg-green-50 text-green-700 dark:bg-[#14281a] dark:text-[#6FD19A]";
-                    if (status === "failed") return "bg-red-50 text-red-700 dark:bg-[#331619] dark:text-[#F08078]";
-                    return "bg-yellow-50 text-yellow-700 dark:bg-[#332a12] dark:text-[#E0B44E]";
-                  };
+                  const hasStructured = items.length > 0;
 
                   const handleMarkCriterion = async (criterionUuid: string, newStatus: "passed" | "failed") => {
                     const result = await markCriteriaAction(task.uuid, [{ uuid: criterionUuid, status: newStatus }]);
@@ -1190,188 +1317,150 @@ export function TaskDetailPanel({
                   };
 
                   return (
-                    <div className="mt-5">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[11px] font-medium uppercase tracking-wide text-[#9A9A9A]">
-                          {t("acceptanceCriteria.title")}
-                        </label>
-                        {summary && (
-                          <Badge className={criterionStatusColor(task.acceptanceStatus || "pending")} variant="secondary">
-                            {t("acceptanceCriteria.progress", { passed: summary.passed, total: summary.total })}
-                          </Badge>
-                        )}
-                      </div>
-
-                      <div className="mt-2 space-y-2">
-                        {items.map((item) => (
-                          <Card key={item.uuid} className="p-3">
-                            <div className="flex items-start gap-2">
-                              <div className="mt-0.5 shrink-0">
-                                {criterionStatusIcon(item.status)}
-                              </div>
-                              <div className="flex-1 min-w-0">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="text-xs text-foreground">{item.description}</span>
-                                  <Badge variant="outline" className="text-[10px] shrink-0">
-                                    {item.required ? t("acceptanceCriteria.required") : t("acceptanceCriteria.optional")}
-                                  </Badge>
+                    <TaskDetailCollapsible
+                      title={t("acceptanceCriteria.title")}
+                      headerAccessory={hasStructured && summary ? (
+                        <Badge className={criterionStatusColor(task.acceptanceStatus || "pending")} variant="secondary">
+                          {t("acceptanceCriteria.progress", { passed: summary.passed, total: summary.total })}
+                        </Badge>
+                      ) : undefined}
+                    >
+                      {hasStructured ? (
+                        <div className="space-y-2">
+                          {items.map((item) => (
+                            <Card key={item.uuid} className="p-3">
+                              <div className="flex items-start gap-2">
+                                <div className="mt-0.5 shrink-0">
+                                  {criterionStatusIcon(item.status)}
                                 </div>
-
-                                {/* Dual-track rows */}
-                                <div className="mt-2 space-y-1">
-                                  <div className="flex items-center gap-2 text-[10px]">
-                                    <span className="text-[#9A9A9A] w-20 shrink-0">{t("acceptanceCriteria.devSelfCheck")}</span>
-                                    <Badge className={`text-[10px] ${criterionStatusColor(item.devStatus)}`} variant="secondary">
-                                      {criterionStatusIcon(item.devStatus)}
-                                      <span className="ml-1">{t(`acceptanceCriteria.status.${item.devStatus}`)}</span>
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="text-xs text-foreground">{item.description}</span>
+                                    <Badge variant="outline" className="text-[10px] shrink-0">
+                                      {item.required ? t("acceptanceCriteria.required") : t("acceptanceCriteria.optional")}
                                     </Badge>
                                   </div>
-                                  <div className="flex items-center gap-2 text-[10px]">
-                                    <span className="text-[#9A9A9A] w-20 shrink-0">{t("acceptanceCriteria.verification")}</span>
-                                    <Badge className={`text-[10px] ${criterionStatusColor(item.status)}`} variant="secondary">
-                                      {criterionStatusIcon(item.status)}
-                                      <span className="ml-1">{t(`acceptanceCriteria.status.${item.status}`)}</span>
-                                    </Badge>
+
+                                  {/* Dual-track rows */}
+                                  <div className="mt-2 space-y-1">
+                                    <div className="flex items-center gap-2 text-[10px]">
+                                      <span className="text-muted-foreground w-20 shrink-0">{t("acceptanceCriteria.devSelfCheck")}</span>
+                                      <Badge className={`text-[10px] ${criterionStatusColor(item.devStatus)}`} variant="secondary">
+                                        {criterionStatusIcon(item.devStatus)}
+                                        <span className="ml-1">{t(`acceptanceCriteria.status.${item.devStatus}`)}</span>
+                                      </Badge>
+                                    </div>
+                                    <div className="flex items-center gap-2 text-[10px]">
+                                      <span className="text-muted-foreground w-20 shrink-0">{t("acceptanceCriteria.verification")}</span>
+                                      <Badge className={`text-[10px] ${criterionStatusColor(item.status)}`} variant="secondary">
+                                        {criterionStatusIcon(item.status)}
+                                        <span className="ml-1">{t(`acceptanceCriteria.status.${item.status}`)}</span>
+                                      </Badge>
+                                    </div>
                                   </div>
+
+                                  {/* Evidence — show both tracks separately */}
+                                  {item.devEvidence && (
+                                    <div className="mt-2 rounded bg-background p-2">
+                                      <span className="text-[10px] font-medium text-muted-foreground">{t("acceptanceCriteria.devEvidence")}</span>
+                                      <p className="text-[11px] text-foreground mt-0.5">{item.devEvidence}</p>
+                                    </div>
+                                  )}
+                                  {item.evidence && (
+                                    <div className="mt-2 rounded bg-background p-2">
+                                      <span className="text-[10px] font-medium text-muted-foreground">{t("acceptanceCriteria.verifyEvidence")}</span>
+                                      <p className="text-[11px] text-foreground mt-0.5">{item.evidence}</p>
+                                    </div>
+                                  )}
+
+                                  {/* Admin action buttons (hidden for Viewers) */}
+                                  {!canEdit ? null : item.status === "pending" ? (
+                                    <div className="mt-2 flex gap-2">
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-8 min-h-[44px] sm:min-h-0 flex-1 sm:flex-none text-xs text-green-700 dark:text-[#6FD19A] border-green-200 dark:border-[#2a4a34] hover:bg-green-50 dark:hover:bg-[#14281a]"
+                                        onClick={() => handleMarkCriterion(item.uuid, "passed")}
+                                      >
+                                        <CircleCheck className="h-3.5 w-3.5 mr-1" />
+                                        {t("acceptanceCriteria.pass")}
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-8 min-h-[44px] sm:min-h-0 flex-1 sm:flex-none text-xs text-red-700 dark:text-[#F08078] border-red-200 dark:border-[#5a2a2e] hover:bg-red-50 dark:hover:bg-[#331619]"
+                                        onClick={() => handleMarkCriterion(item.uuid, "failed")}
+                                      >
+                                        <CircleX className="h-3.5 w-3.5 mr-1" />
+                                        {t("acceptanceCriteria.fail")}
+                                      </Button>
+                                    </div>
+                                  ) : (
+                                    <div className="mt-2">
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        className="h-7 min-h-[44px] sm:min-h-0 text-xs text-muted-foreground hover:text-foreground"
+                                        onClick={async () => {
+                                          const result = await resetCriterionAction(task.uuid, item.uuid);
+                                          if (result.success) router.refresh();
+                                        }}
+                                      >
+                                        {t("acceptanceCriteria.undoVerification")}
+                                      </Button>
+                                    </div>
+                                  )}
                                 </div>
-
-                                {/* Evidence — show both tracks separately */}
-                                {item.devEvidence && (
-                                  <div className="mt-2 rounded bg-background p-2">
-                                    <span className="text-[10px] font-medium text-[#9A9A9A]">{t("acceptanceCriteria.devEvidence")}</span>
-                                    <p className="text-[11px] text-foreground mt-0.5">{item.devEvidence}</p>
-                                  </div>
-                                )}
-                                {item.evidence && (
-                                  <div className="mt-2 rounded bg-background p-2">
-                                    <span className="text-[10px] font-medium text-[#9A9A9A]">{t("acceptanceCriteria.verifyEvidence")}</span>
-                                    <p className="text-[11px] text-foreground mt-0.5">{item.evidence}</p>
-                                  </div>
-                                )}
-
-                                {/* Admin action buttons (hidden for Viewers) */}
-                                {!canEdit ? null : item.status === "pending" ? (
-                                  <div className="mt-2 flex gap-2">
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      className="h-8 min-h-[44px] sm:min-h-0 flex-1 sm:flex-none text-xs text-green-700 dark:text-[#6FD19A] border-green-200 dark:border-[#2a4a34] hover:bg-green-50 dark:hover:bg-[#14281a]"
-                                      onClick={() => handleMarkCriterion(item.uuid, "passed")}
-                                    >
-                                      <CircleCheck className="h-3.5 w-3.5 mr-1" />
-                                      {t("acceptanceCriteria.pass")}
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      className="h-8 min-h-[44px] sm:min-h-0 flex-1 sm:flex-none text-xs text-red-700 dark:text-[#F08078] border-red-200 dark:border-[#5a2a2e] hover:bg-red-50 dark:hover:bg-[#331619]"
-                                      onClick={() => handleMarkCriterion(item.uuid, "failed")}
-                                    >
-                                      <CircleX className="h-3.5 w-3.5 mr-1" />
-                                      {t("acceptanceCriteria.fail")}
-                                    </Button>
-                                  </div>
-                                ) : (
-                                  <div className="mt-2">
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      className="h-7 min-h-[44px] sm:min-h-0 text-xs text-[#9A9A9A] hover:text-foreground"
-                                      onClick={async () => {
-                                        const result = await resetCriterionAction(task.uuid, item.uuid);
-                                        if (result.success) router.refresh();
-                                      }}
-                                    >
-                                      {t("acceptanceCriteria.undoVerification")}
-                                    </Button>
-                                  </div>
-                                )}
                               </div>
+                            </Card>
+                          ))}
+
+                          {/* Gate warning */}
+                          {summary && (summary.requiredPending > 0 || summary.requiredFailed > 0) && (
+                            <div className="flex items-center gap-2 rounded-lg bg-yellow-50 dark:bg-[#332a12] p-3 mt-2">
+                              <AlertTriangle className="h-4 w-4 text-yellow-600 dark:text-[#E0B44E] shrink-0" />
+                              <span className="text-xs text-yellow-700 dark:text-[#E0B44E]">
+                                {t("acceptanceCriteria.gateBlocked", { count: summary.requiredPending + summary.requiredFailed })}
+                              </span>
                             </div>
-                          </Card>
-                        ))}
-
-                        {/* Gate warning */}
-                        {summary && (summary.requiredPending > 0 || summary.requiredFailed > 0) && (
-                          <div className="flex items-center gap-2 rounded-lg bg-yellow-50 dark:bg-[#332a12] p-3 mt-2">
-                            <AlertTriangle className="h-4 w-4 text-yellow-600 dark:text-[#E0B44E] shrink-0" />
-                            <span className="text-xs text-yellow-700 dark:text-[#E0B44E]">
-                              {t("acceptanceCriteria.gateBlocked", { count: summary.requiredPending + summary.requiredFailed })}
-                            </span>
-                          </div>
-                        )}
-                        {summary && summary.requiredPending === 0 && summary.requiredFailed === 0 && summary.required > 0 && (
-                          <div className="flex items-center gap-2 rounded-lg bg-green-50 dark:bg-[#14281a] p-3 mt-2">
-                            <CircleCheck className="h-4 w-4 text-green-600 dark:text-[#6FD19A] shrink-0" />
-                            <span className="text-xs text-green-700 dark:text-[#6FD19A]">
-                              {t("acceptanceCriteria.gateReady")}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
+                          )}
+                          {summary && summary.requiredPending === 0 && summary.requiredFailed === 0 && summary.required > 0 && (
+                            <div className="flex items-center gap-2 rounded-lg bg-green-50 dark:bg-[#14281a] p-3 mt-2">
+                              <CircleCheck className="h-4 w-4 text-green-600 dark:text-[#6FD19A] shrink-0" />
+                              <span className="text-xs text-green-700 dark:text-[#6FD19A]">
+                                {t("acceptanceCriteria.gateReady")}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="prose prose-sm max-w-none text-[13px] leading-relaxed text-foreground">
+                          <MarkdownContent>{task.acceptanceCriteria ?? ""}</MarkdownContent>
+                        </div>
+                      )}
+                    </TaskDetailCollapsible>
                   );
                 })()}
 
-                {/* Activity Section - fills remaining space */}
-                <div className="mt-5 flex-1">
-                  <label className="text-[11px] font-medium uppercase tracking-wide text-[#9A9A9A]">
-                    {t("common.activity")}
-                  </label>
-                  <div className="mt-2 space-y-3">
-                    {isLoadingActivities ? (
-                      <div className="flex items-center justify-center py-4">
-                        <Loader2 className="h-4 w-4 animate-spin text-[#9A9A9A]" />
-                      </div>
-                    ) : activities.length === 0 ? (
-                      <p className="text-sm text-[#9A9A9A] italic">{t("common.noActivity")}</p>
-                    ) : (
-                      activities.map((activity) => (
-                        <div key={activity.uuid} className="flex items-start gap-2.5">
-                          <div className="flex h-5 w-5 items-center justify-center rounded-full bg-secondary">
-                            <div className={`h-2 w-2 rounded-full ${getActivityDotColor(activity.action)}`} />
-                          </div>
-                          <div className="flex-1">
-                            <p className="text-xs text-foreground">
-                              {formatActivityMessage(activity, t)}
-                            </p>
-                            <p className="text-[10px] text-[#9A9A9A]">{formatRelativeTime(activity.createdAt, t)}</p>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
+                {/* References Section - external evidence */}
+                <TaskDetailCollapsible title={t("references.title")}>
+                  <ReferencesSection
+                    targetType="task"
+                    targetUuid={task.uuid}
+                    canWrite
+                    compact
+                  />
+                </TaskDetailCollapsible>
 
-                {/* References Section - external evidence, before Comments */}
-                <div className="mt-5">
-                  <label className="text-[11px] font-medium uppercase tracking-wide text-[#9A9A9A]">
-                    {t("references.title")}
-                  </label>
-                  <div className="mt-2">
-                    <ReferencesSection
-                      targetType="task"
-                      targetUuid={task.uuid}
-                      canWrite
-                      compact
-                    />
-                  </div>
-                </div>
-
-                {/* Comments Section - at bottom */}
-                <div className="mt-5">
-                  <label className="text-[11px] font-medium uppercase tracking-wide text-[#9A9A9A]">
-                    {t("comments.title")}
-                  </label>
-                  <div className="mt-3">
-                    <UnifiedComments
-                      targetType="task"
-                      targetUuid={task.uuid}
-                      currentUserUuid={currentUserUuid}
-                      compact
-                    />
-                  </div>
-                </div>
+                {/* Activity & Comments Section - expanded by default, Comments tab active */}
+                <TaskDetailCollapsible title={t("tasks.activityAndComments")} defaultOpen>
+                  <TaskActivityCommentsTabs
+                    taskUuid={task.uuid}
+                    currentUserUuid={currentUserUuid}
+                    activities={activities}
+                    isLoadingActivities={isLoadingActivities}
+                  />
+                </TaskDetailCollapsible>
               </motion.div>
             ) : null}
           </div>

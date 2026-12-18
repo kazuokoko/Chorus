@@ -655,6 +655,7 @@
     "markAsVerified": "Mark as Verified",
     "taskCompleted": "Task completed",
     "noActionsAvailable": "No actions available",
+    "activityAndComments": "Activity & Comments",
     "onlySelectedAgentCanWork": "Only the selected agent can work on this task",
     "selectAgent": "Select an agent",
     "selectUser": "Select a user",

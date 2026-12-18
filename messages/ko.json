@@ -655,6 +655,7 @@
     "markAsVerified": "검증 완료로 표시",
     "taskCompleted": "작업 완료됨",
     "noActionsAvailable": "사용 가능한 작업이 없습니다",
+    "activityAndComments": "활동 및 댓글",
     "onlySelectedAgentCanWork": "선택한 에이전트만 이 작업을 처리할 수 있습니다",
     "selectAgent": "에이전트 선택",
     "selectUser": "사용자 선택",
