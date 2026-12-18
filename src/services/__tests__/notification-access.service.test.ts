@@ -251,6 +251,24 @@ describe("historical notification access", () => {
     expect((await list(context)).notifications.map((row) => row.uuid)).toEqual(["instruction"]);
   });
 
+  it("lets agents with document:read list, count, and markRead document_workflow_run notifications", async () => {
+    const recipient = { recipientType: "agent", recipientUuid: "agent" };
+    add("doc-run", "public", {
+      ...recipient,
+      entityType: "document_workflow_run",
+      entityUuid: "run-1",
+      action: "document_workflow_survey_requested",
+    });
+    expect((await list(agentAuth(["task:read"]))).notifications).toEqual([]);
+    expect(await notifications.getUnreadCount("c", "agent", "agent", agentAuth(["task:read"]))).toBe(0);
+
+    const context = agentAuth(["document:read"]);
+    expect((await list(context)).notifications.map((row) => row.uuid)).toEqual(["doc-run"]);
+    expect(await notifications.getUnreadCount("c", "agent", "agent", context)).toBe(1);
+    await notifications.markRead("doc-run", "c", "agent", "agent", context);
+    expect(await notifications.getUnreadCount("c", "agent", "agent", context)).toBe(0);
+  });
+
   it("allows ownerless agents to read capable public resources and owner-scoped instructions", async () => {
     add("private", "private", { recipientType: "agent", recipientUuid: "agent" });
     add("public", "public", { recipientType: "agent", recipientUuid: "agent" });

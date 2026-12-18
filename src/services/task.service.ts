@@ -894,6 +894,18 @@ export async function updateTask(
 
   eventBus.emitChange({ companyUuid: task.companyUuid, projectUuid: task.project.uuid, entityType: "task", entityUuid: task.uuid, action: "updated" });
 
+  // Document-first workflow task-rollup projector: react to task status
+  // transitions of linked approved proposals. Best-effort (task update already
+  // committed); projector is a no-op for non-workflow proposals.
+  if (data.status && task.proposalUuid) {
+    try {
+      const { projectDocumentWorkflowTaskRollup } = await import("@/services/document-workflow.service");
+      await projectDocumentWorkflowTaskRollup(task.uuid);
+    } catch (err) {
+      logger.warn({ err, taskUuid: task.uuid }, "Document workflow task rollup failed");
+    }
+  }
+
   // Process new @mentions in description (append-only: only new mentions)
   if (data.description !== undefined && actorContext && data.description) {
     processNewMentions(

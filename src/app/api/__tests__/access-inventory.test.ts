@@ -37,6 +37,7 @@ const GROUP_ACCESS = /\b(requireGroupOperation|getGroupAccess)\b|project-group(-
 const PROJECT_OR_ENTITY_ROUTE = [
   /^src\/app\/api\/projects\/\[uuid\]\//,
   /^src\/app\/api\/(tasks|ideas|proposals|documents|references)\/\[uuid\]\//,
+  /^src\/app\/api\/document-workflow-runs\//,
   /^src\/app\/api\/(comments|references)\/route\.ts$/,
   /^src\/app\/api\/entities\//,
   /^src\/app\/api\/mentionables\/route\.ts$/,

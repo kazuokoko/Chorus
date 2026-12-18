@@ -702,7 +702,7 @@ describe.skipIf(!url)("Research real database integration", () => {
       status, assigneeType: null, assigneeUuid: null, elaborationStatus: "pending_answers",
     } });
     const round = await db.elaborationRound.create({ data: {
-      companyUuid: state.company, ideaUuid: idea, roundNumber: 1, createdByType: "agent", createdByUuid: agent,
+      companyUuid: state.company, ideaUuid: idea, targetType: "idea", targetUuid: idea, roundNumber: 1, createdByType: "agent", createdByUuid: agent,
       questions: { create: {
         questionId: "q1", text: "Preserve this question", category: "scope",
         options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], selectedOptionId: "a",

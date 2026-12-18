@@ -21,6 +21,7 @@ import { projectExists } from "@/services/project.service";
 import { getProjectAccess } from "@/services/project-access.service";
 import * as ideaService from "@/services/idea.service";
 import * as documentService from "@/services/document.service";
+import * as documentWorkflowService from "@/services/document-workflow.service";
 import * as taskService from "@/services/task.service";
 import * as proposalService from "@/services/proposal.service";
 import * as referenceArtifactService from "@/services/reference-artifact.service";
@@ -324,6 +325,55 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
       return {
         content: [{ type: "text", text: JSON.stringify(document, null, 2) }],
       };
+    }
+  );
+
+  // chorus_get_document_workflow - Get current/latest run or a specific run
+  server.registerTool(
+    "chorus_get_document_workflow",
+    {
+      description: "Get a document-first workflow run: state/config plus input and normalized DocumentVersion references and snapshot content/metadata. Pass runUuid for a specific run or documentUuid for the active/latest run of that document.",
+      inputSchema: z.object({
+        documentUuid: z.string().optional().describe("Document UUID (returns active/latest run)"),
+        runUuid: z.string().optional().describe("Document workflow run UUID"),
+      }),
+    },
+    async ({ documentUuid, runUuid }) => {
+      try {
+        let run;
+        if (runUuid) {
+          run = await documentWorkflowService.getDocumentWorkflowRun({ companyUuid: auth.companyUuid, runUuid });
+        } else if (documentUuid) {
+          run = await documentWorkflowService.getCurrentDocumentWorkflowRun({ companyUuid: auth.companyUuid, documentUuid });
+        } else {
+          return { content: [{ type: "text", text: "Either runUuid or documentUuid is required" }], isError: true };
+        }
+        if (!run) {
+          return { content: [{ type: "text", text: "Document workflow run not found" }], isError: true };
+        }
+        return { content: [{ type: "text", text: JSON.stringify(run, null, 2) }] };
+      } catch (error) {
+        return { content: [{ type: "text", text: `Failed to get document workflow: ${error instanceof Error ? error.message : "Unknown error"}` }], isError: true };
+      }
+    }
+  );
+
+  // chorus_get_document_workflow_elaboration - Read elaboration rounds/questions for a run
+  server.registerTool(
+    "chorus_get_document_workflow_elaboration",
+    {
+      description: "Get the conflict-elaboration rounds, questions, answers, and summary for a document workflow run.",
+      inputSchema: z.object({
+        runUuid: z.string().describe("Document workflow run UUID"),
+      }),
+    },
+    async ({ runUuid }) => {
+      try {
+        const result = await documentWorkflowService.getDocumentWorkflowElaboration({ companyUuid: auth.companyUuid, runUuid });
+        return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
+      } catch (error) {
+        return { content: [{ type: "text", text: `Failed to get document workflow elaboration: ${error instanceof Error ? error.message : "Unknown error"}` }], isError: true };
+      }
     }
   );
 

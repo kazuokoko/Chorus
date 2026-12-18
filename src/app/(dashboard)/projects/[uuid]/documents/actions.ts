@@ -32,6 +32,7 @@ export async function createDocumentAction(input: {
       title: input.title,
       content: input.content,
       createdByUuid: auth.actorUuid,
+      createdByType: auth.type,
     });
 
     await createActivity({
@@ -81,7 +82,11 @@ export async function deleteDocumentAction(
       return { success: false, error: "forbidden" };
     }
 
-    await deleteDocument(document.uuid);
+    await deleteDocument(document.uuid, {
+      companyUuid: auth.companyUuid,
+      actorUuid: auth.actorUuid,
+      actorType: auth.type,
+    });
     revalidatePath(`/projects/${document.projectUuid}/documents`);
     return { success: true, projectUuid: document.projectUuid };
   } catch (error) {

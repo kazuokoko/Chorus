@@ -120,7 +120,11 @@ describe("deleteDocumentAction", () => {
 
     expect(result).toEqual({ success: true, projectUuid: PROJECT_UUID });
     expect(mockGetDocumentByUuidUnscoped).toHaveBeenCalledWith(DOCUMENT_UUID);
-    expect(mockDeleteDocument).toHaveBeenCalledWith(DOCUMENT_UUID);
+    expect(mockDeleteDocument).toHaveBeenCalledWith(DOCUMENT_UUID, {
+      companyUuid: "company-a",
+      actorUuid: "user-1",
+      actorType: "user",
+    });
     expect(mockRevalidatePath).toHaveBeenCalledWith(DOCUMENTS_PATH);
   });
 

@@ -32,7 +32,7 @@ export function executionMatchesSession(
   // the composer's stuck-turn control (see `sessionControlTarget`), so the entity the UI
   // sends and the entity the matcher accepts can never drift.
   const anchor = parseSessionAnchor(session.sessionId, session.directIdeaUuid);
-  if (anchor.kind === "task" || anchor.kind === "review") {
+  if (anchor.kind === "task" || anchor.kind === "review" || anchor.kind === "document") {
     return exec.sessionId === session.sessionId;
   }
   // Old snapshots omit the discriminator; both missing and empty mean the legacy lane.
@@ -75,9 +75,9 @@ export function executionMatchesSession(
 export function sessionControlTarget(session: {
   sessionId: string;
   directIdeaUuid: string | null;
-}): { entityType: "idea" | "task" | "proposal" | "daemon_session"; entityUuid: string; sessionId?: string } {
+}): { entityType: "idea" | "task" | "proposal" | "document" | "daemon_session"; entityUuid: string; sessionId?: string } {
   const anchor = parseSessionAnchor(session.sessionId, session.directIdeaUuid);
-  if (anchor.kind === "task" || anchor.kind === "review") {
+  if (anchor.kind === "task" || anchor.kind === "review" || anchor.kind === "document") {
     return { entityType: anchor.entityType, entityUuid: anchor.entityUuid, sessionId: session.sessionId };
   }
   const ideaUuid =
@@ -113,7 +113,7 @@ export function sessionExecutionsForComposer(
   session: { sessionId: string; directIdeaUuid: string | null; originConnectionUuid: string | null; agentUuid: string },
 ): ExecutionView[] {
   const anchor = parseSessionAnchor(session.sessionId, session.directIdeaUuid);
-  const scoped = anchor.kind === "task" || anchor.kind === "review";
+  const scoped = anchor.kind === "task" || anchor.kind === "review" || anchor.kind === "document";
   const matchesAgent = (execution: ExecutionView) => !scoped || execution.agentUuid === session.agentUuid;
   const ownSlice = (session.originConnectionUuid ? executionsByConnection[session.originConnectionUuid] ?? [] : []).filter(matchesAgent);
   const matched = executionsForSession(ownSlice, session);

@@ -89,6 +89,59 @@ export const ACTIVITY_ACTION_DISPLAY: Record<string, ActivityActionDisplay> = {
   elaboration_requested: { i18nKey: "activity.actionRequested", color: INFO },
   elaboration_followup: { i18nKey: "activity.actionRequested", color: INFO },
 
+  document_workflow_survey_requested: {
+    i18nKey: "notifications.types.document_workflow_survey_requested",
+    color: INFO,
+  },
+  document_workflow_survey_submitted: {
+    i18nKey: "notifications.types.document_workflow_survey_submitted",
+    color: INFO,
+  },
+  document_workflow_survey_approved: {
+    i18nKey: "notifications.types.document_workflow_survey_approved",
+    color: POSITIVE,
+  },
+  document_workflow_changes_requested: {
+    i18nKey: "notifications.types.document_workflow_changes_requested",
+    color: INFO,
+  },
+  document_workflow_proposal_submitted: {
+    i18nKey: "notifications.types.document_workflow_proposal_submitted",
+    color: INFO,
+  },
+  document_workflow_proposal_rejected: {
+    i18nKey: "notifications.types.document_workflow_proposal_rejected",
+    color: DANGER,
+  },
+  document_workflow_proposal_revoked: {
+    i18nKey: "notifications.types.document_workflow_proposal_revoked",
+    color: DANGER,
+  },
+  document_workflow_proposal_closed: {
+    i18nKey: "notifications.types.document_workflow_proposal_closed",
+    color: INFO,
+  },
+  document_workflow_implementation_started: {
+    i18nKey: "notifications.types.document_workflow_implementation_started",
+    color: POSITIVE,
+  },
+  document_workflow_elaboration_requested: {
+    i18nKey: "notifications.types.document_workflow_elaboration_requested",
+    color: INFO,
+  },
+  document_workflow_elaboration_answered: {
+    i18nKey: "notifications.types.document_workflow_elaboration_answered",
+    color: INFO,
+  },
+  document_workflow_cancelled: {
+    i18nKey: "notifications.types.document_workflow_cancelled",
+    color: DANGER,
+  },
+  document_workflow_done: {
+    i18nKey: "notifications.types.document_workflow_done",
+    color: TEAL,
+  },
+
   comment_added: { i18nKey: "activity.actionCommented", color: INFO },
   review_requested: { i18nKey: "activity.actionRequested", color: INFO },
   report_created: { i18nKey: "activity.actionCreated", color: POSITIVE },

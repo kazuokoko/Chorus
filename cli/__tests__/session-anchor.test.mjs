@@ -43,13 +43,14 @@ describe("scoped session anchors", () => {
     ["review:task:T", { kind: "review", entityType: "task", entityUuid: "T" }],
     ["review:proposal:P", { kind: "review", entityType: "proposal", entityUuid: "P" }],
     ["review:idea:I", { kind: "review", entityType: "idea", entityUuid: "I" }],
+    ["document:D", { kind: "document", entityType: "document", entityUuid: "D" }],
     ["11111111-1111-4111-8111-111111111111", null],
     [undefined, null], [null, null], ["", null], ["task:", null],
     ["review:document:D", null], ["review:task:", null], ["task:T:extra", null],
-    ["task: T", null], ["task:T\n", null],
+    ["task: T", null], ["task:T\n", null], ["document:", null], ["document:D X", null],
   ])("parses %j", (value, expected) => expect(parseScopedAnchor(value)).toEqual(expected));
 
-  it.each(["task:T", "review:task:T", "review:proposal:P", "review:idea:I"])("keys scoped %s separately", async (sessionId) => {
+  it.each(["task:T", "review:task:T", "review:proposal:P", "review:idea:I", "document:D"])("keys scoped %s separately", async (sessionId) => {
     const waker = makeWaker({});
     expect(await waker.keyFor(notification(sessionId))).toEqual({ ...attribution, key: `session:${sessionId}` });
   });
@@ -147,6 +148,78 @@ describe("scoped session anchors", () => {
     expect(waker.buildExecutionSnapshot()).toEqual([expect.objectContaining({ sessionId: "task:T2", status: "running" })]);
     runs[2].finish();
     await Promise.all(pending);
+  });
+
+  it("tracks document-scoped executions separately and targets document interrupt/resume exactly", async () => {
+    const { spawner, runs } = controlledSpawner();
+    const reportInterrupt = vi.fn();
+    const waker = makeWaker(spawner, { reportInterrupt });
+    const docSessionId = "document:D-1";
+    const wake = {
+      ...notification(docSessionId, "D-1"),
+      entityType: "document",
+      action: "document_workflow_survey_requested",
+    };
+    const resolved = await waker.keyFor(wake);
+    expect(resolved.key).toBe(`session:${docSessionId}`);
+    waker.markQueued(wake, resolved.key, { rootIdeaUuid: null, directIdeaUuid: null });
+    expect(waker.buildExecutionSnapshot()).toEqual([
+      expect.objectContaining({
+        entityType: "document",
+        entityUuid: "D-1",
+        sessionId: docSessionId,
+        rootIdeaUuid: null,
+        directIdeaUuid: null,
+        status: "queued",
+      }),
+    ]);
+    const pending = waker.wakeBatch([wake], resolved.key, resolved);
+    await vi.waitFor(() => expect(runs).toHaveLength(1));
+    expect(waker.buildExecutionSnapshot()).toEqual([
+      expect.objectContaining({
+        entityType: "document",
+        entityUuid: "D-1",
+        sessionId: docSessionId,
+        status: "running",
+      }),
+    ]);
+    const killer = vi.fn(async () => runs[0].finish(130));
+    const redispatchResume = vi.fn();
+    const onControl = createControlHandler({
+      waker,
+      killer,
+      getConnectionUuid: () => "connection",
+      redispatchResume,
+    });
+    onControl({
+      type: "control",
+      command: "resume",
+      targetConnectionUuid: "connection",
+      entityType: "document",
+      entityUuid: "D-1",
+      sessionId: docSessionId,
+      resumeReason: "user",
+    });
+    expect(redispatchResume).toHaveBeenCalledWith(
+      "document",
+      "D-1",
+      "user",
+      undefined,
+      null,
+      docSessionId,
+    );
+    onControl({
+      type: "control",
+      command: "interrupt",
+      targetConnectionUuid: "connection",
+      entityType: "document",
+      entityUuid: "D-1",
+      sessionId: docSessionId,
+    });
+    expect(killer).toHaveBeenCalledTimes(1);
+    expect(killer.mock.calls[0][0]).toBe(runs[0].child);
+    await pending;
+    expect(reportInterrupt).toHaveBeenCalledWith("document", "D-1", "user", docSessionId);
   });
 
   it("scoped resume forwards its session and a missing child settles only that session", () => {

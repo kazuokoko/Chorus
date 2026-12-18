@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { OPERATION_ACTIONS, validateOperation } from "./operation.mjs";
+import { parseScopedAnchor } from "./session-anchor.mjs";
 
 const NOOP_LOGGER = { info() {}, warn() {}, error() {} };
-const ACTION_TO_TURN_TRIGGER = {
+export const ACTION_TO_TURN_TRIGGER = {
   mentioned: "mentioned", elaboration_verified: "elaboration_verified",
   start_development: "start_development", yolo_requested: "yolo_requested",
   elaboration_requested: "elaboration", elaboration_answered: "elaboration",
@@ -10,6 +11,14 @@ const ACTION_TO_TURN_TRIGGER = {
   idea_creation_requested: "idea_creation_requested", research_requested: "research_requested",
   task_reopened: "task_assigned", task_verified: "task_assigned", idea_claimed: "task_assigned",
   proposal_approved: "task_assigned", proposal_rejected: "task_assigned",
+  document_workflow_survey_requested: "document_workflow",
+  document_workflow_elaboration_answered: "document_workflow",
+  document_workflow_survey_approved: "document_workflow",
+  document_workflow_changes_requested: "document_workflow",
+  document_workflow_proposal_rejected: "document_workflow",
+  document_workflow_proposal_revoked: "document_workflow",
+  document_workflow_proposal_closed: "document_workflow",
+  document_workflow_implementation_started: "document_workflow",
 };
 const nonempty = (value) => typeof value === "string" && value.length > 0;
 
@@ -266,7 +275,14 @@ export class EventRouter {
           ...(instruction.startsWith("[Chorus Tracker Research]") ? { researchOnly: true } : {}),
           ...this.#transport(pending),
         };
-        const key = directIdeaUuid ? `idea:${directIdeaUuid}` : `entity:daemon_session:${pending.sessionId}`;
+        // Mirror waker.keyFor's serialization lane: typed scoped anchors (task/review/
+        // document) share the `session:<anchor>` queue with autonomous wakes, so a
+        // human_instruction cannot run concurrently with a document_workflow turn.
+        const key = parseScopedAnchor(pending.sessionId)
+          ? `session:${pending.sessionId}`
+          : directIdeaUuid
+            ? `idea:${directIdeaUuid}`
+            : `entity:daemon_session:${pending.sessionId}`;
         return this.#enqueue(detail, { key, rootIdeaUuid: directIdeaUuid, directIdeaUuid }, scope, pending, detail.researchOnly);
       }
       if (!notification) {

@@ -31,7 +31,7 @@ import { getDocumentByUuid } from "@/services/document.service";
 import { getIdeaByUuid } from "@/services/idea.service";
 
 /** Entity kinds the resolver accepts as a starting point. */
-export type LineageEntityType = "task" | "document" | "proposal" | "idea";
+export type LineageEntityType = "task" | "document" | "proposal" | "idea" | "document_workflow_run";
 
 /** Why the resolution produced (or failed to produce) a root idea. */
 export type ResolvedVia =
@@ -42,6 +42,7 @@ export type ResolvedVia =
   | "no_proposal" // task with neither proposalUuid nor ideaUuid (unlinked quick task)
   | "proposal_input_not_idea" // proposal's inputType !== "idea" (or no input ideas)
   | "standalone_document" // document with no proposalUuid
+  | "document_workflow_run" // document-first run has no Idea ancestor by design
   | "not_found"; // entity uuid not found in this company
 
 /** One hop on the resolved lineage path, ordered child (input entity) → root. */
@@ -147,6 +148,9 @@ export async function resolveDirectIdeaUuid(
     }
     case "proposal":
       return directIdeaOfProposal(companyUuid, entityUuid);
+    case "document_workflow_run":
+      // Document-first runs deliberately have no Idea ancestor/direct idea.
+      return null;
     default:
       // Unreachable for typed callers; defensive for runtime (e.g. MCP input).
       return null;
@@ -189,6 +193,11 @@ async function resolveRootIdeaInner(
       return resolveFromTask(companyUuid, entityUuid);
     case "document":
       return resolveFromDocument(companyUuid, entityUuid);
+    case "document_workflow_run":
+      // The CLI LineageResolver calls this endpoint before deriving the session anchor.
+      // A document-first run is a successful "no idea ancestor" result (never a 400),
+      // so the wake can proceed to the stable document:<documentUuid> anchor.
+      return { rootIdeaUuid: null, lineage: [], resolvedVia: "document_workflow_run" };
     default:
       // Unreachable for typed callers; defensive for runtime (e.g. MCP input).
       return { rootIdeaUuid: null, lineage: [], resolvedVia: "not_found" };

@@ -86,6 +86,7 @@ export const POST = withErrorHandler<{ uuid: string }>(
       title: body.title.trim(),
       content: body.content?.trim() || null,
       createdByUuid: auth.actorUuid,
+      createdByType: auth.type,
     });
 
     return success(document);

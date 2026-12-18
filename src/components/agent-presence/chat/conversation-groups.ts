@@ -3,7 +3,9 @@ import type { ConversationRow } from "./conversation-list";
 
 export function conversationKey(session: { sessionId: string; directIdeaUuid: string | null }): string {
   const anchor = parseSessionAnchor(session.sessionId, session.directIdeaUuid);
-  if (anchor.kind === "task" || anchor.kind === "review") return `daemon_session:${session.sessionId}`;
+  if (anchor.kind === "task" || anchor.kind === "review" || anchor.kind === "document") {
+    return `daemon_session:${session.sessionId}`;
+  }
   return session.directIdeaUuid ? `idea:${session.directIdeaUuid}` : `daemon_session:${session.sessionId}`;
 }
 

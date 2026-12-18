@@ -53,6 +53,7 @@ const entityTypeConfig: Record<string, { i18nKey: string; color: string }> = {
   task: { i18nKey: "activity.entityTask", color: "bg-[#E3F2FD] dark:bg-[#13253a] text-[#1976D2] dark:text-[#5AA9F0]" },
   document: { i18nKey: "activity.entityDocument", color: "bg-[#E8F5E9] dark:bg-[#14281a] text-[#5A9E6F] dark:text-[#6FD19A]" },
   project: { i18nKey: "activity.entityProject", color: "bg-[#FFF3E0] dark:bg-[#3a2a12] text-[#E65100] dark:text-[#F0A050]" },
+  document_workflow_run: { i18nKey: "activity.entityDocumentWorkflowRun", color: "bg-[#F3E5F5] dark:bg-[#281630] text-[#7B1FA2] dark:text-[#C98FE0]" },
 };
 
 const EMPTY_FILTER_OPTIONS: ActivityFilterOptions = {

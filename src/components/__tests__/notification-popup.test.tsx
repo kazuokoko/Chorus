@@ -182,6 +182,30 @@ describe("NotificationPopup — report_created deep link", () => {
     );
   });
 
+  it("links document_workflow_run notifications to the workflow run detail page", async () => {
+    const workflowNotification = {
+      ...reportNotification(),
+      uuid: "n-workflow",
+      entityType: "document_workflow_run",
+      entityUuid: "33333333-3333-3333-3333-333333333333",
+      entityTitle: "Design doc",
+      action: "document_workflow_survey_approved",
+    };
+    fixtureQueue.push(
+      { notifications: [workflowNotification], unreadCount: 1 },
+      { notifications: [workflowNotification], unreadCount: 1 },
+    );
+    render(<NotificationPopup onClose={vi.fn()} />);
+    const label = await screen.findByText("Survey approved");
+    const row = label.closest("button");
+    expect(row).not.toBeNull();
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    await user.click(row!);
+    await waitFor(() => expect(pushSpy).toHaveBeenCalledWith(
+      `/projects/${PROJECT_UUID}/workflow-runs/33333333-3333-3333-3333-333333333333`,
+    ));
+  });
+
   it("renders the Chinese report_created label under the zh locale", async () => {
     currentLocale = "zh";
     primeFixtures();

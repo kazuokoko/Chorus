@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { getServerAuthContext } from "@/lib/auth-server";
 import { deleteProject } from "@/services/project.service";
+import { ApiError } from "@/lib/api-handler";
 import {
   CwdServiceError,
   type ProjectAgentCwdMutations,
@@ -42,6 +43,8 @@ export async function updateProjectAction(
   data: {
     name?: string;
     description?: string | null;
+    documentFirstEnabled?: boolean;
+    defaultWorkflowType?: string;
     agentCwds: ProjectAgentCwdMutations;
   },
 ): Promise<
@@ -67,6 +70,8 @@ export async function updateProjectAction(
     const updated = await updateProjectWithAgentCwds({
       name: data.name,
       description: data.description,
+      documentFirstEnabled: data.documentFirstEnabled,
+      defaultWorkflowType: data.defaultWorkflowType,
       agentCwds: data.agentCwds,
       companyUuid: auth.companyUuid,
       userUuid: auth.actorUuid,
@@ -85,6 +90,9 @@ export async function updateProjectAction(
           ...(error.agentUuid ? { agentUuid: error.agentUuid } : {}),
         },
       };
+    }
+    if (error instanceof ApiError) {
+      return { success: false, error: { code: error.code, message: error.message } };
     }
     logger.error({ err: error }, "Failed to update project");
     return {

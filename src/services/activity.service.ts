@@ -221,6 +221,73 @@ async function getActivityEntityOptions(
       });
       return rows.map((row) => ({ uuid: row.uuid, title: row.title }));
     }
+    case "document_workflow_run": {
+      const contains = (value: string) => ({
+        contains: value,
+        mode: "insensitive" as const,
+      });
+
+      // Run options display the linked document title, so the shared search
+      // also matches document title/UUID in addition to run/document UUIDs.
+      // Option của run hiển thị title document liên kết nên search dùng chung
+      // còn khớp title/UUID của document ngoài UUID của run/document.
+      let matchedDocumentUuids: string[] | undefined;
+      if (search) {
+        const matchedDocuments = await prisma.document.findMany({
+          where: {
+            companyUuid,
+            projectUuid,
+            OR: [{ title: contains(search) }, { uuid: contains(search) }],
+          },
+          select: { uuid: true },
+          take: limit,
+        });
+        matchedDocumentUuids = matchedDocuments.map((doc) => doc.uuid);
+      }
+
+      const rows = await prisma.documentWorkflowRun.findMany({
+        where: {
+          companyUuid,
+          projectUuid,
+          ...(search
+            ? {
+                OR: [
+                  { uuid: contains(search) },
+                  { documentUuid: contains(search) },
+                  ...(matchedDocumentUuids && matchedDocumentUuids.length > 0
+                    ? [{ documentUuid: { in: matchedDocumentUuids } }]
+                    : []),
+                ],
+              }
+            : {}),
+        },
+        select: { uuid: true, documentUuid: true },
+        orderBy: { createdAt: "desc" },
+        take: limit,
+      });
+
+      const documentUuids = [...new Set(rows.map((row) => row.documentUuid))];
+      const documents = documentUuids.length
+        ? await prisma.document.findMany({
+            where: {
+              companyUuid,
+              projectUuid,
+              uuid: { in: documentUuids },
+            },
+            select: { uuid: true, title: true },
+          })
+        : [];
+      const titleByDocumentUuid = new Map(
+        documents.map((doc) => [doc.uuid, doc.title]),
+      );
+
+      return rows.map((row) => ({
+        uuid: row.uuid,
+        title:
+          titleByDocumentUuid.get(row.documentUuid) ??
+          `Workflow run ${row.uuid.slice(0, 8)}`,
+      }));
+    }
   }
 }
 

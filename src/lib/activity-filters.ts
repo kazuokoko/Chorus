@@ -10,6 +10,7 @@ export const ACTIVITY_TARGET_TYPES = [
   "proposal",
   "document",
   "project",
+  "document_workflow_run",
 ] as const;
 
 export type ActivityTargetType = (typeof ACTIVITY_TARGET_TYPES)[number];

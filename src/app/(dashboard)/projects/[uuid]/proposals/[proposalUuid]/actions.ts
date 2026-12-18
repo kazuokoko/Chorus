@@ -43,7 +43,7 @@ export async function approveProposalAction(proposalUuid: string, reviewNote?: s
       return { success: false, error: "Proposal is not pending review" };
     }
 
-    await approveProposal(proposalUuid, auth.companyUuid, auth.actorUuid, reviewNote || null);
+    await approveProposal(proposalUuid, auth.companyUuid, auth.actorUuid, reviewNote || null, auth.type);
 
     await createActivity({
       companyUuid: auth.companyUuid,
@@ -123,7 +123,7 @@ export async function rejectProposalAction(proposalUuid: string, reviewNote?: st
       return { success: false, error: "Proposal is not pending review" };
     }
 
-    await rejectProposal(proposalUuid, auth.actorUuid, reviewNote || "");
+    await rejectProposal(proposalUuid, auth.actorUuid, reviewNote || "", auth.type);
 
     await createActivity({
       companyUuid: auth.companyUuid,
@@ -154,17 +154,21 @@ export async function closeProposalAction(proposalUuid: string, reviewNote: stri
   const denied = await denyUnlessEntityAccess(auth, "proposal", proposalUuid, "editor");
   if (denied) return denied;
 
+  if (!reviewNote || reviewNote.trim() === "") {
+    return { success: false, error: "Review note is required when closing" };
+  }
+
   try {
     const proposal = await getProposalByUuid(auth.companyUuid, proposalUuid);
     if (!proposal) {
       return { success: false, error: "Proposal not found" };
     }
 
-    if (proposal.status !== "pending") {
-      return { success: false, error: "Proposal is not pending review" };
+    if (proposal.status !== "draft" && proposal.status !== "pending") {
+      return { success: false, error: "Only draft or pending proposals can be closed" };
     }
 
-    await closeProposal(proposalUuid, auth.actorUuid, reviewNote);
+    await closeProposal(proposalUuid, auth.actorUuid, reviewNote.trim(), auth.type);
 
     revalidatePath(`/projects/${proposal.projectUuid}/proposals/${proposalUuid}`);
     revalidatePath(`/projects/${proposal.projectUuid}/proposals`);
@@ -194,7 +198,7 @@ export async function revokeProposalAction(proposalUuid: string, reviewNote?: st
       return { success: false, error: "Proposal is not approved" };
     }
 
-    const result = await revokeProposal(proposalUuid, auth.companyUuid, auth.actorUuid, reviewNote);
+    const result = await revokeProposal(proposalUuid, auth.companyUuid, auth.actorUuid, reviewNote, auth.type);
 
     await createActivity({
       companyUuid: auth.companyUuid,
@@ -233,6 +237,10 @@ export async function deleteProposalAction(proposalUuid: string, projectUuid: st
     const proposal = await getProposalByUuid(auth.companyUuid, proposalUuid);
     if (!proposal) {
       return { success: false, error: "Proposal not found" };
+    }
+
+    if (proposal.status !== "draft" && proposal.status !== "closed") {
+      return { success: false, error: "Only draft or closed proposals can be deleted" };
     }
 
     await deleteProposal(proposalUuid, auth.companyUuid);

@@ -8,6 +8,7 @@ import { getServerAuthContext } from "@/lib/auth-server";
 import * as projectService from "@/services/project.service";
 import { isProjectVisibility, type ProjectVisibility } from "@/services/project-access.service";
 import { denyUnlessProjectOperation } from "@/lib/project-access-action";
+import { ApiError } from "@/lib/api-handler";
 
 // Error response type
 export interface ActionError {
@@ -54,7 +55,7 @@ export async function createProject(
 // Update project action
 export async function updateProject(
   uuid: string,
-  data: { name?: string; description?: string }
+  data: { name?: string; description?: string; documentFirstEnabled?: boolean; defaultWorkflowType?: string }
 ): Promise<ActionSuccess<{ uuid: string }> | ActionError> {
   const auth = await getServerAuthContext();
 
@@ -64,7 +65,15 @@ export async function updateProject(
   const denied = await denyUnlessProjectOperation(auth, uuid, "manage_project");
   if (denied) return denied;
 
-  const project = await projectService.updateProject(auth.companyUuid, uuid, data);
+  let project;
+  try {
+    project = await projectService.updateProject(auth.companyUuid, uuid, data);
+  } catch (error) {
+    if (error instanceof ApiError) {
+      return { success: false, error: error.message };
+    }
+    return { success: false, error: "Failed to update project" };
+  }
   if (!project) {
     return { success: false, error: "Project not found" };
   }

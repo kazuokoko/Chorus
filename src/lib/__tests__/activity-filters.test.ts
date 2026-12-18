@@ -6,7 +6,7 @@ import {
 
 describe("isActivityTargetType", () => {
   it("accepts known activity target types and rejects others", () => {
-    for (const type of ["idea", "task", "proposal", "document", "project"]) {
+    for (const type of ["idea", "task", "proposal", "document", "project", "document_workflow_run"]) {
       expect(isActivityTargetType(type)).toBe(true);
     }
     expect(isActivityTargetType("comment")).toBe(false);

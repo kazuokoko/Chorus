@@ -36,9 +36,9 @@ export const POST = withErrorHandler<{ uuid: string }>(
       return errors.notFound("Proposal");
     }
 
-    // Only pending Proposals can be closed
-    if (proposal.status !== "pending") {
-      return errors.badRequest("Can only close pending proposals");
+    // Draft and pending Proposals can be closed; approved/closed are terminal or require revoke
+    if (proposal.status !== "draft" && proposal.status !== "pending") {
+      return errors.badRequest("Can only close draft or pending proposals");
     }
 
     const body = await parseBody<{
@@ -55,7 +55,8 @@ export const POST = withErrorHandler<{ uuid: string }>(
     const updated = await closeProposal(
       proposal.uuid,
       auth.actorUuid,
-      body.reviewNote.trim()
+      body.reviewNote.trim(),
+      auth.type
     );
 
     return success(updated);

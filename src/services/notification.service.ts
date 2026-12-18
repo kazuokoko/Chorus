@@ -433,6 +433,13 @@ async function recipientNotificationWhere(
   if (context.type === "agent") {
     const permissions = (context as AgentAuthContext).permissions ?? [];
     const resources = RESOURCES.filter((resource) => permissions.includes(`${resource}:read`));
+    // Document-workflow notifications target the run entity; they are gated by the
+    // same `document:read` capability as the underlying Document (TOOL_READ_PERMISSIONS
+    // for chorus_get_document_workflow). Keep them within the agent's read surface so
+    // MCP list/backfill, unread counts, markRead, and archive all see them.
+    const entityTypes: string[] = resources.includes("document")
+      ? [...resources, "document_workflow_run"]
+      : [...resources];
     // Comment notifications carry their target's read capability. Unknown target
     // types and deleted comments cannot prove that capability and fail closed.
     // Only resolve this recipient's comment references in visible projects. This
@@ -459,7 +466,7 @@ async function recipientNotificationWhere(
     }) : [];
     entityAccess = {
       OR: [
-        { entityType: { in: resources } },
+        { entityType: { in: entityTypes } },
         { entityType: "comment", entityUuid: { in: comments.map((comment) => comment.uuid) } },
       ],
     };

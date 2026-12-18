@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { eventBus, controlEventName } from "@/lib/event-bus";
-import { guardProjectCreation, initProjectAccess, logProjectCreated, lockProjectManagement } from "@/services/project.service";
+import { guardProjectCreation, initProjectAccess, logProjectCreated, lockProjectManagement, resolveWorkflowSettingsUpdate } from "@/services/project.service";
 import type { ProjectVisibility } from "@/services/project-access.service";
 import type { AuthContext } from "@/types/auth";
 import {
@@ -275,6 +275,8 @@ export async function updateProjectWithAgentCwds(params: {
   projectUuid: string;
   name?: string;
   description?: string | null;
+  documentFirstEnabled?: boolean;
+  defaultWorkflowType?: string;
   agentCwds: ProjectAgentCwdMutations;
   auth?: AuthContext;
 }) {
@@ -298,16 +300,36 @@ export async function updateProjectWithAgentCwds(params: {
 
   return prisma.$transaction(async (tx) => {
     await lockProjectManagement(tx, params.companyUuid, params.projectUuid, params.auth);
+    const current = await tx.project.findFirst({
+      where: { uuid: params.projectUuid, companyUuid: params.companyUuid },
+      select: { documentFirstEnabled: true, defaultWorkflowType: true },
+    });
+    const workflowSettings =
+      params.documentFirstEnabled !== undefined || params.defaultWorkflowType !== undefined
+        ? resolveWorkflowSettingsUpdate(
+            {
+              documentFirstEnabled: current?.documentFirstEnabled ?? false,
+              defaultWorkflowType: current?.defaultWorkflowType ?? "idea_first",
+            },
+            {
+              documentFirstEnabled: params.documentFirstEnabled,
+              defaultWorkflowType: params.defaultWorkflowType,
+            },
+          )
+        : {};
     const project = await tx.project.update({
       where: { uuid: params.projectUuid },
       data: {
         ...(params.name !== undefined ? { name: params.name } : {}),
         ...(params.description !== undefined ? { description: params.description } : {}),
+        ...workflowSettings,
       },
       select: {
         uuid: true,
         name: true,
         description: true,
+        documentFirstEnabled: true,
+        defaultWorkflowType: true,
         createdAt: true,
         updatedAt: true,
       },

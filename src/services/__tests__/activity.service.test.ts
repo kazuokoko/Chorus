@@ -12,6 +12,7 @@ const mockPrisma = vi.hoisted(() => ({
   task: { findMany: vi.fn() },
   proposal: { findMany: vi.fn() },
   document: { findMany: vi.fn() },
+  documentWorkflowRun: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -263,6 +264,7 @@ describe("getActivityFilterOptions", () => {
     mockPrisma.task.findMany.mockResolvedValue([]);
     mockPrisma.proposal.findMany.mockResolvedValue([]);
     mockPrisma.document.findMany.mockResolvedValue([]);
+    mockPrisma.documentWorkflowRun.findMany.mockResolvedValue([]);
   });
 
   it("returns scoped distinct actors/actions and entities for the targetType", async () => {
@@ -535,7 +537,38 @@ describe("getActivityFilterOptions", () => {
     expect(mockPrisma.task.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.proposal.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.document.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.documentWorkflowRun.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.project.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("returns document workflow run options titled by the linked document", async () => {
+    mockPrisma.activity.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+    mockPrisma.documentWorkflowRun.findMany.mockResolvedValue([
+      { uuid: "run-1", documentUuid: "doc-1" },
+      { uuid: "run-2", documentUuid: "doc-missing" },
+    ]);
+    mockPrisma.document.findMany.mockResolvedValue([
+      { uuid: "doc-1", title: "Tech design spec" },
+    ]);
+
+    const result = await getActivityFilterOptions({
+      companyUuid,
+      projectUuid,
+      targetType: "document_workflow_run",
+    });
+
+    expect(mockPrisma.documentWorkflowRun.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { companyUuid, projectUuid },
+        take: 100,
+      })
+    );
+    expect(result.entities).toEqual([
+      { uuid: "run-1", title: "Tech design spec" },
+      { uuid: "run-2", title: "Workflow run run-2" },
+    ]);
   });
 });
 

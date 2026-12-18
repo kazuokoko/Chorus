@@ -349,14 +349,15 @@ The table below shows default tool availability for each preset (no custom permi
 | `chorus_add_comment` / `chorus_get_comments` | (public) | Yes | Yes | Yes |
 | `chorus_update_task` (field edits + status) | (public; assignee required for status) | Yes | Yes | Yes |
 | `chorus_claim_task` / `chorus_release_task` / `chorus_submit_for_verify` / `chorus_report_work` / `chorus_report_criteria_self_check` | `task:write` | Yes | Yes | Yes |
-| `chorus_claim_idea` / `chorus_release_idea` / `chorus_move_idea` / `chorus_pm_create_idea` / `chorus_edit_idea` / `chorus_pm_*_elaboration` | `idea:write` | No | Yes | Yes |
+| `chorus_claim_idea` / `chorus_release_idea` / `chorus_move_idea` / `chorus_pm_create_idea` / `chorus_edit_idea` / `chorus_pm_start_elaboration` / `chorus_pm_skip_elaboration` | `idea:write` | No | Yes | Yes |
 | `chorus_pm_create_proposal` / `chorus_pm_*_proposal` / `chorus_pm_*_draft` / `chorus_create_tasks` / `chorus_pm_assign_task` / `chorus_update_task` (dependency edits via `addDependsOn`/`removeDependsOn`) | `proposal:write` | No | Yes | Yes |
 | `chorus_pm_create_document` / `chorus_pm_update_document` / `chorus_create_report` | `document:write` | No | Yes | Yes |
+| `chorus_pm_start_document_workflow` / `chorus_pm_update_document_workflow_survey` / `chorus_pm_submit_document_survey` / `chorus_pm_start_document_workflow_elaboration` | `document:write` | No | Yes | Yes |
 | `chorus_add_reference` / `chorus_update_reference` / `chorus_remove_reference` | `document:write` | No | Yes | Yes |
 | `chorus_admin_create_project` / `chorus_admin_*_project_group` / `chorus_admin_move_project_to_group` | `project:write` | No | Yes | Yes |
 | `chorus_admin_approve_proposal` / `chorus_admin_close_proposal` | `proposal:admin` | No | No | Yes |
 | `chorus_admin_verify_task` / `chorus_admin_reopen_task` / `chorus_admin_close_task` / `chorus_mark_acceptance_criteria` / `chorus_admin_delete_task` | `task:admin` | No | No | Yes |
-| `chorus_admin_delete_idea` | `idea:admin` | No | No | Yes |
+| `chorus_admin_delete_idea` / `chorus_pm_validate_elaboration` | `idea:admin` | No | No | Yes |
 | `chorus_admin_delete_document` | `document:admin` | No | No | Yes |
 
 ### 5. Review Subagent Configuration
@@ -407,6 +408,58 @@ To turn OpenSpec off, set `CHORUS_OPENSPEC_MODE=off` — the mode then falls bac
 
 ---
 
+## Document-first workflow (Document → Survey → Proposal → Tasks)
+
+When a project has `documentFirstEnabled`, a Document (an existing internal Document or an imported external document) can start a document-first workflow run instead of an Idea. External import (Markdown/text paste or `.md`/`.txt` upload) and the **Implement document** entrypoint are human UI/REST actions; if you are asked to start a run via MCP, use `chorus_pm_start_document_workflow`. A document-first workflow has NO synthetic Idea and NEVER uses an Idea UUID as its session or lineage anchor; its stable orchestrator conversation anchor is `document:<documentUuid>`, and task execution still uses task-scoped `task:<taskUuid>` sessions. Human gates (survey approve/request-changes, proposal approval per project workflow) are not self-service for agents: never approve your own survey or bypass a human gate.
+
+### 1. Read the run, config, and bound snapshots first
+
+- Call `chorus_get_document_workflow` with `runUuid` (or `documentUuid` for the active/latest run) and read `status`, `workflowType`, `surveyScope`, `repoScanConfig`, `surveyFindings`, `surveyReport`, `repoSnapshot`, the input/normalized `DocumentVersion` refs, and the resolved `cwdSource`/`cwdHost`/`runtimeCwd`.
+- Read the exact bound `inputDocumentVersion` / `normalizedDocumentVersion` snapshot content and hash (`inputSnapshot` / `normalizedSnapshot`) BEFORE reading the current Document. These snapshots are the immutable plan artifact. If `currentDocument.divergedFromNormalized` is `true` (the Document was edited after the gate), do not silently adopt later edits as approved: keep working from the bound snapshot, flag the divergence to the human, and note that incorporating post-gate edits requires cancelling the run and starting a new run in v1.
+- Wake routing: survey wakes (`document_workflow_survey_requested`, `document_workflow_elaboration_answered`, `document_workflow_changes_requested`) continue the survey; proposal wakes (`document_workflow_survey_approved`, `document_workflow_proposal_rejected`, `document_workflow_proposal_revoked`, `document_workflow_proposal_closed`) author or revise the plan; `document_workflow_implementation_started` orchestrates implementation. Human notification-only actions never wake you.
+
+### 2. Start policy and survey scope (when starting or continuing a run)
+
+- `chorus_pm_start_document_workflow` requires `document:write`, project/document `editor` access, and a project with `documentFirstEnabled=true`. `assigneeType` is `agent` (default; omitting `assigneeUuid` assigns the calling agent) or `agent_instance` (requires `assigneeUuid`). Human assignees (`assigneeType: "user"`) are rejected in v1 — do not suggest a human as the run assignee; humans answer elaboration, pass gates, and may cancel runs.
+- The owning orchestrator agent must hold `document:read/write`, `proposal:read/write`, `task:read/write`, `project:read` and project editor access.
+- `surveyScope: "document_and_code"` requires an online execution target with resolved host+cwd (explicit ready `agent_instance` or project-fixed cwd); reject/repair offline or unconfigured targets or suggest `document_only`. `surveyScope: "document_only"` may start while the assignee is offline (queued wake; UI shows waiting/offline) and must record an explicit no-code-scan attestation.
+- `repoScanConfig.cwdHint` is a hint only; it never overrides the resolved execution target. Starting a run snapshots the current Document version as `survey_input` and emits `document_workflow_survey_requested`.
+
+### 3. Survey the document and optional repo
+
+- Survey the bound input Document for scope understood, existing implementation, missing pieces, contradictions, ambiguities, assumptions, and risks.
+- When `surveyScope` is `document_and_code`, scan the real workspace/repo from the daemon cwd. When `surveyScope` is `document_only`, do not scan or claim a repo scan; record an explicit attestation such as `findings.repoScanAttestation = { requested: false, scanPerformed: false, reason: "surveyScope=document_only" }` (or equivalent structured findings/report wording).
+- If a configured repo scan is unavailable, record the reason in the attestation instead of silently claiming it was scanned.
+
+### 4. Record structured findings and repo attestation
+
+- Call `chorus_pm_update_document_workflow_survey` with `runUuid`, structured `findings` (contradiction / ambiguity / assumption / risk groups plus scope/existing/missing/recommended changes and attestation), a Markdown `surveyReport`, and optional `repoSnapshot` attestation. Only the run's assigned owning agent can call this, and only while the run is `surveying` or `clarifying`.
+- `repoSnapshot` is agent-attested metadata only: host/cwd, repo remote, branch, commit hash, scannedAt, include/exclude/depth, file count, manifest hash, notable evidence paths, and exclusions. Never upload file contents or secrets.
+
+### 5. Open and resume conflict elaboration correctly
+
+- If contradictions or missing information need a human decision, call `chorus_pm_start_document_workflow_elaboration` with `runUuid`, `depth`, and `questions[]` (1-15 questions, 2-5 options each). This targets the run (`document_workflow_run`), not an Idea; do NOT use the Idea elaboration tools (`chorus_pm_start_elaboration`, `chorus_get_elaboration`, `chorus_answer_elaboration`, `chorus_pm_validate_elaboration`, `chorus_pm_skip_elaboration`) or call `chorus_pm_validate_elaboration`.
+- A run can have at most one `pending_answers` round at a time (10-round cap). Opening a round moves `surveying → clarifying` and sends a human notification; answers are submitted by a human editor/admin via UI/REST (`POST /api/document-workflow-runs/:runUuid/elaboration/answers`), not by the agent.
+- On `document_workflow_elaboration_answered`, read `chorus_get_document_workflow` and `chorus_get_document_workflow_elaboration` (`runUuid`), then RESUME THE SURVEY from the answers (not Idea elaboration validation and not immediate proposal authoring). When all required answers are saved, the round becomes `answered`, the run atomically auto-transitions `clarifying → surveying`, and the agent is woken — there is no separate resolve/verify step. If gaps remain after the answers, open a new follow-up round with `chorus_pm_start_document_workflow_elaboration`; otherwise update findings/report and continue normalization.
+
+### 6. Normalize the design artifact and submit the survey
+
+- Normalize the Document to type `tech_design` or `spec` (never `report`); update its type/title/content with `chorus_pm_update_document` when needed (type change is allowed for editable types and increments version with an `update` snapshot). Submit-time validation rejects other types.
+- Record the updated findings/report/repo attestation with `chorus_pm_update_document_workflow_survey`, then call `chorus_pm_submit_document_survey` (`runUuid`). Submission requires: caller is the assigned owning agent, run is `surveying`, no pending conflict-elaboration round, a non-empty `surveyReport`, and the Document type is `tech_design` or `spec`. It always appends a `normalized_output` `DocumentVersion` snapshot and moves the run to `survey_review`.
+- Stop at the human survey gate. Survey approval and request-changes are human UI/REST actions with a review note; do not self-approve or fake approval. On `document_workflow_changes_requested`, read the review note, update the normalized Document/findings, answer or resolve conflicts if any, and resubmit.
+
+### 7. Author the proposal after survey approval (without duplicating the input Document)
+
+- On `document_workflow_survey_approved`, read the approved normalized snapshot with `chorus_get_document_workflow`, then call `chorus_pm_create_proposal` with `inputType: "document"`, `inputUuids` containing the normalized input Document UUID, and `documentWorkflowRunUuid: "<runUuid>"`. This handler requires both `proposal:write` (registration) and runtime `document:write` plus project editor access; the run must be in `planning` with an approved survey and no other active proposal.
+- `documentDrafts` must only contain ADDITIONAL new documents (add via `chorus_pm_add_document_draft`); never copy or re-materialize the normalized input Document into `documentDrafts`. Linked document-first proposals are exempt from the E1 "at least one document draft" error because the normalized input Document is the required design artifact. Add implementation task drafts with `chorus_pm_add_task_draft` (structured acceptance criteria and `kind`) and dependencies via `dependsOnDraftUuids`, then `chorus_pm_validate_proposal` and `chorus_pm_submit_proposal`. Submission moves the run `planning → proposal_review` and notifies humans.
+- On `document_workflow_proposal_rejected` or `document_workflow_proposal_revoked`, read `chorus_get_proposal` and the run, revise the SAME draft proposal (update/remove/add drafts as needed, keep the normalized input Document referenced and out of `documentDrafts`), then validate and resubmit. A revoked approved proposal has already closed its materialized tasks and rolled back additional documents; its normalized input Document remains. On `document_workflow_proposal_closed`, create a REPLACEMENT proposal linked to the same run; do not reopen the closed proposal.
+- Closing an approved linked proposal during implementation/verification is rejected (revoke first). Cancelling a run is not a plan rollback: it leaves materialized tasks open and needs explicit confirmation when tasks are still non-terminal; revoke the proposal if the plan should be rolled back.
+
+### 8. Orchestrate implementation after approval
+
+- Proposal approval is the implementation gate for document-first: on `document_workflow_implementation_started`, read the run (`chorus_get_document_workflow`), proposal (`chorus_get_proposal`), and materialized tasks (`chorus_list_tasks` / `chorus_get_unblocked_tasks`), then orchestrate/claim tasks in dependency order following the develop workflow.
+- Approval materializes tasks with dependencies and acceptance criteria and emits exactly one implementation wake; it never creates a duplicate Document for the normalized input, and the generic `proposal_approved` agent wake is suppressed for linked document-first proposals.
+- Do not assume an Idea exists, do not expect a separate Start Development click, and do not call Idea-only tools for document-first runs. Leave task verification and human gates on their normal workflow. Run state rolls up from linked approved-proposal task statuses (`implementing`/`verifying`/`done`); cancelled/done runs never resurrect.
 ## Status Lifecycle Reference
 
 ### Idea Status Flow

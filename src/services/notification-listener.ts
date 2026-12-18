@@ -17,6 +17,12 @@ const nlLogger = logger.child({ module: "notification-listener" });
 // The activity action names from MCP tools are bare (e.g., "assigned", "submitted")
 // while notification types are prefixed (e.g., "task_assigned").
 function resolveNotificationType(action: string, targetType: string): string | null {
+  // Document-first workflow run actions are already canonical notification
+  // actions (all 13 lifecycle actions; 8 are agent-actionable wakes, the rest
+  // are human notification-only / audit).
+  if (targetType === "document_workflow_run" && action.startsWith("document_workflow_")) {
+    return action;
+  }
   const key = `${targetType}:${action}`;
   const mapping: Record<string, string> = {
     "task:assigned": "task_assigned",
@@ -129,6 +135,20 @@ async function resolveEntityTitle(
         select: { title: true },
       });
       return doc?.title ?? "Unknown Document";
+    }
+    case "document_workflow_run": {
+      const run = await prisma.documentWorkflowRun.findUnique({
+        where: { uuid: targetUuid },
+        select: { documentUuid: true },
+      });
+      if (run) {
+        const doc = await prisma.document.findUnique({
+          where: { uuid: run.documentUuid },
+          select: { title: true },
+        });
+        if (doc?.title) return doc.title;
+      }
+      return "Document Workflow";
     }
     default:
       return "Unknown";
@@ -291,8 +311,14 @@ async function resolveRecipients(
     case "proposal_rejected": {
       const proposal = await prisma.proposal.findUnique({
         where: { uuid: targetUuid },
-        select: { createdByUuid: true, createdByType: true },
+        select: { createdByUuid: true, createdByType: true, workflowType: true, documentWorkflowRunUuid: true },
       });
+      // Linked document-first proposals have dedicated run-target wakes
+      // (document_workflow_implementation_started / _proposal_rejected);
+      // suppress the generic proposal wake to avoid duplicate turns.
+      if (proposal && proposal.workflowType === "document_first" && proposal.documentWorkflowRunUuid) {
+        return [];
+      }
       if (proposal) {
         return [{ type: proposal.createdByType, uuid: proposal.createdByUuid }];
       }
@@ -503,6 +529,73 @@ async function resolveRecipients(
       return recipients.filter((r) => r.uuid !== actorUuid);
     }
 
+    case "document_workflow_survey_requested":
+    case "document_workflow_elaboration_answered":
+    case "document_workflow_survey_approved":
+    case "document_workflow_changes_requested":
+    case "document_workflow_proposal_rejected":
+    case "document_workflow_proposal_revoked":
+    case "document_workflow_proposal_closed":
+    case "document_workflow_implementation_started": {
+      // Agent-actionable wake: recipient is only the run assignee (owning agent
+      // for agent_instance; never the raw instance uuid).
+      const run = await prisma.documentWorkflowRun.findUnique({
+        where: { uuid: targetUuid },
+        select: { assigneeType: true, assigneeUuid: true },
+      });
+      if (!run) return [];
+      const recipient = await resolveAssigneeRecipient(companyUuid, run.assigneeType, run.assigneeUuid);
+      return recipient && recipient.type === "agent" ? [recipient] : [];
+    }
+
+    case "document_workflow_elaboration_requested":
+    case "document_workflow_survey_submitted":
+    case "document_workflow_proposal_submitted": {
+      // Human notification-only: run creator if user, fallback project creator/editors.
+      const run = await prisma.documentWorkflowRun.findUnique({
+        where: { uuid: targetUuid },
+        select: { createdByType: true, createdByUuid: true, projectUuid: true },
+      });
+      if (!run) return [];
+      const humans: Recipient[] = [];
+      if (run.createdByType === "user" && run.createdByUuid) {
+        humans.push({ type: "user", uuid: run.createdByUuid });
+      }
+      if (humans.length === 0) {
+        const project = await prisma.project.findUnique({
+          where: { uuid: run.projectUuid },
+          select: { createdByUuid: true },
+        });
+        if (project?.createdByUuid) humans.push({ type: "user", uuid: project.createdByUuid });
+        const members = await prisma.projectMember.findMany({
+          where: { projectUuid: run.projectUuid, companyUuid, role: { in: ["editor", "admin"] } },
+          select: { userUuid: true },
+        });
+        for (const m of members) humans.push({ type: "user", uuid: m.userUuid });
+      }
+      return humans;
+    }
+
+    case "document_workflow_cancelled":
+    case "document_workflow_done": {
+      // Audit/notify creator + assignee; never wakes implementation resume.
+      const run = await prisma.documentWorkflowRun.findUnique({
+        where: { uuid: targetUuid },
+        select: { createdByType: true, createdByUuid: true, assigneeType: true, assigneeUuid: true },
+      });
+      if (!run) return [];
+      const recipients: Recipient[] = [];
+      if (run.createdByType === "user" && run.createdByUuid) {
+        recipients.push({ type: "user", uuid: run.createdByUuid });
+      } else if (run.createdByUuid) {
+        const creatorType = await resolveActorType(run.createdByUuid);
+        if (creatorType) recipients.push({ type: creatorType, uuid: run.createdByUuid });
+      }
+      const assignee = await resolveAssigneeRecipient(companyUuid, run.assigneeType, run.assigneeUuid);
+      if (assignee) recipients.push(assignee);
+      return recipients;
+    }
+
     default:
       return [];
   }
@@ -574,6 +667,32 @@ function buildMessage(
       return `${actorName} requested a Yolo run for idea "${entityTitle}" — drive it to done via the yolo skill`;
     case "report_created":
       return `${actorName} generated a new report on idea "${entityTitle}"`;
+    case "document_workflow_survey_requested":
+      return `${actorName} started document workflow survey on "${entityTitle}"`;
+    case "document_workflow_elaboration_requested":
+      return `${actorName} opened a conflict elaboration round for document workflow "${entityTitle}"`;
+    case "document_workflow_elaboration_answered":
+      return `${actorName} answered conflict elaboration for document workflow "${entityTitle}" — resume survey`;
+    case "document_workflow_survey_submitted":
+      return `${actorName} submitted the survey for document workflow "${entityTitle}" — review it`;
+    case "document_workflow_survey_approved":
+      return `${actorName} approved the survey for document workflow "${entityTitle}" — write the implementation proposal`;
+    case "document_workflow_changes_requested":
+      return `${actorName} requested survey changes for document workflow "${entityTitle}"${typeof v.note === "string" && v.note.trim() ? `. Note: ${v.note.trim()}` : ""}`;
+    case "document_workflow_proposal_submitted":
+      return `${actorName} submitted a proposal for document workflow "${entityTitle}"`;
+    case "document_workflow_proposal_rejected":
+      return `${actorName} rejected the linked proposal for document workflow "${entityTitle}" — revise the plan`;
+    case "document_workflow_proposal_revoked":
+      return `${actorName} revoked the approved proposal for document workflow "${entityTitle}" — revise the plan`;
+    case "document_workflow_proposal_closed":
+      return `${actorName} closed the linked proposal for document workflow "${entityTitle}" — create a replacement plan`;
+    case "document_workflow_implementation_started":
+      return `${actorName} approved the proposal for document workflow "${entityTitle}" — orchestrate implementation`;
+    case "document_workflow_cancelled":
+      return `${actorName} cancelled document workflow "${entityTitle}"`;
+    case "document_workflow_done":
+      return `Document workflow "${entityTitle}" is done`;
     default:
       return `${actorName} performed an action on "${entityTitle}"`;
   }
@@ -624,6 +743,21 @@ export async function notifyIdeaTeamHandoff(event: ActivityEvent): Promise<void>
     ?? (key === "task:status_changed" && (value.status === "to_verify" || value.to === "to_verify") ? TEAM_HANDOFF_LABELS["task:submitted"] : null);
   if (!label) return;
   try {
+    // Linked document-first proposals have their own run-scoped wake
+    // (document_workflow_implementation_started / _proposal_submitted); skip
+    // the Team handoff so approval never emits a second competing wake.
+    if (
+      event.targetType === "proposal" &&
+      (event.action === "approved" || event.action === "submitted")
+    ) {
+      const proposal = await prisma.proposal.findUnique({
+        where: { uuid: event.targetUuid },
+        select: { workflowType: true, documentWorkflowRunUuid: true },
+      });
+      if (proposal?.workflowType === "document_first" && proposal.documentWorkflowRunUuid) {
+        return;
+      }
+    }
     const orchestrators = (await getIdeaTeamOrchestrators(event.companyUuid, event.targetType, event.targetUuid))
       .filter((entry) => !(event.actorType === "agent" && entry.agentUuid === event.actorUuid));
     const agentUuids = [...new Set(orchestrators.map((entry) => entry.agentUuid))];

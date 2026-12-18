@@ -755,6 +755,63 @@ Every Document and Task records its source Proposal, enabling full traceability
 
 **Key point**: The platform does not embed LLM calls — the PM's "intelligence" is provided by Claude Code.
 
+#### F5.1: Document-First Workflow (Document → Survey → Proposal → Tasks)
+
+**Description**: An additive workflow type for work whose source of truth is already a document — an existing internal Document or an external document imported into Chorus. It runs design-first: survey the document (optionally the codebase), clarify contradictions, normalize the design document, pass human gates, then derive implementation tasks through the existing Proposal/Task machinery. It does **not** create a synthetic Idea and does not change idea-first AI-DLC semantics.
+
+**When to use**:
+
+| Scenario | Workflow |
+|---|---|
+| Human starts from raw idea / problem statement | `idea_first` (existing Idea → Elaboration → Proposal flow) |
+| Team already has a spec/tech design (internal Document or external `.md`/`.txt`/pasted Markdown) | `document_first` |
+
+**Core entities**:
+
+| Entity | Description |
+|---|---|
+| **Document** | Existing internal or imported external source document. Import stores immutable `sourceType` (`internal` / `external_paste` / `external_upload`) and `sourceMetadata` (name, URL, original filename, importer, timestamp, SHA-256 hash). Import supports pasted text/Markdown and `.md`/`.txt` uploads up to 1,000,000 bytes; arbitrary URL fetch and binary Office/PDF parsing are out of scope for v1. |
+| **DocumentWorkflowRun** | State/audit root of one run. Tracks status, survey scope (`document_only` / `document_and_code`), repo scan config, agent assignee + resolved cwd target, run-bound input/normalized snapshots, survey findings/report/attestation, proposal link, gate decisions, revision count, cancellation audit. |
+| **DocumentVersion** | Append-only content snapshot + hash + denormalized title/type at `create`, `update`, `import`, `survey_input`, `normalized_output`, `proposal_materialized`. Weak reference to Document: deleting the Document never deletes audit snapshots. |
+| **Proposal** | Linked document-input proposal (`workflowType=document_first`, `documentWorkflowRunUuid`) holding implementation task drafts (and only additional new document drafts). Input normalized Document is referenced, never duplicated as a draft. |
+
+**User journeys**:
+
+1. **Internal Document**: open Document → *Implement document* → choose workflow type `document_first`, orchestrator agent/agent_instance, survey scope (`document_only` or `document_and_code`), optional repo scan config → run starts and snapshots the current Document version → agent surveys, records findings/attestation, opens conflict elaboration if needed → human answers in the Document workflow panel → agent auto-resumes → agent normalizes Document to `tech_design`/`spec` and submits survey → human approves survey or requests changes → agent creates document-input Proposal with task drafts → human approves Proposal → tasks materialize with dependencies/AC and implementation starts.
+2. **External document**: Documents page → *Import external document* → paste Markdown/text or upload `.md`/`.txt`, enter title, type (default `spec`), optional source name/URL/note → Document version 1 materialized with import snapshot → continue as internal journey.
+3. **No conflicts**: if no required conflict exists, the agent skips elaboration, records assumptions/risks in the survey report/normalized design, and submits the survey gate directly.
+4. **Survey request changes**: human requests changes with a note → run returns to `surveying`, `revisionCount` increments, agent is woken to address feedback, update the normalized Document, and resubmit.
+5. **No repo scan (`document_only`)**: agent must record an explicit no-code-scan attestation in findings; it must not claim a code scan. When the agent is offline, the UI shows waiting/offline and the `document_only` wake is queued per existing offline policy.
+6. **Code scan (`document_and_code`)**: requires an online execution target with resolved host+cwd (explicit ready agent instance or project-fixed cwd). Start is rejected with a clear error when target is offline/unresolved; agent attests repo metadata (host/cwd, remote, branch, commit hash, scannedAt, scope, file count, manifest hash, evidence paths, exclusions) without uploading file contents or secrets.
+
+**Gates and lifecycle semantics**:
+
+- **Human gates**: (1) survey approval after normalization, with approve or request-changes+note; (2) Proposal approval before implementation. Both survey gates are human editor/admin actions; an agent cannot approve its own survey. Agents cannot submit survey content owned by a human because v1 assignees are agent-only.
+- **Implementation start**: Proposal approval is the implementation gate; it materializes tasks (dependencies/AC), moves the run to `implementing`, and emits exactly one `document_workflow_implementation_started` wake to the orchestrator. No additional Start Development click is required. Generic `proposal_approved` agent wake is suppressed for linked document-first proposals to avoid duplicate wakes.
+- **Task rollup**: run moves `implementing ↔ verifying` and to `done` based on linked approved-proposal task statuses, ignoring non-approved proposals and terminal runs.
+- **Cancel vs revoke**: manual cancel makes a non-terminal run `cancelled` and blocks further wakes/rollup, but does **not** close or delete materialized tasks; when tasks are still non-terminal during implementation/verification, cancel requires explicit confirmation warning that tasks stay open and that revoke is the rollback path. Revoking an approved linked proposal closes its tasks, deletes its additional materialized documents, returns the proposal to draft and the run to `planning`, and wakes the agent to revise the plan. Close of draft/pending linked proposal frees the run to `planning` with a replacement-plan wake; closing approved proposal during implementation/verification is rejected. Reject returns to draft and `planning` with a revise-plan wake.
+- **Delete Document mid-run**: active runs for the deleted Document become `cancelled` with `failureReason='document_deleted'` in the same transaction, while input/normalized snapshots remain readable for audit. This applies to manual delete and proposal-revoke bulk delete paths.
+- **Bound normalized snapshot**: approved survey and linked proposal bind to the immutable normalized DocumentVersion snapshot. Post-gate edits to the Document mark divergence in UI but do not silently rewrite the approved plan; to incorporate them, cancel the run and start a new run.
+- **Single active run / single active proposal**: at most one non-terminal run per `(project, document)`; at most one active (`draft`/`pending`/`approved`) linked proposal per run. Enforced with row locks and a partial unique index.
+- **Assignees**: run assignee is always an agent or agent_instance owning a capable agent (v1 rejects human assignees). The owning agent must have minimal orchestrator capabilities (`document:read/write`, `proposal:read/write`, `task:read/write`, `project:read`) and project editor access. Humans still answer elaboration, pass gates, cancel runs, and can edit documents outside the workflow.
+
+**Project configuration**:
+
+- `documentFirstEnabled` (default `false`): per-project opt-in capability. When disabled, UI hides document-first entrypoints and new starts are rejected; in-flight runs remain readable/cancellable and can complete transitions. Disabling does not retroactively corrupt existing runs.
+- `defaultWorkflowType` (`idea_first` | `document_first`, default `idea_first`): preselect only. Invariant: disabling the capability atomically resets the default to `idea_first`; an update trying to set `defaultWorkflowType=document_first` while disabled is rejected.
+- Proposal `workflowType` is a snapshot at creation time and does not change when the project default changes later.
+
+**Traceability**:
+
+- Document detail/workflow run panel, Proposal detail, and API expose the full chain Document → run → Proposal → Tasks.
+- Resource graph adds a compact `Document → Proposal` derive edge for document-input proposals; no separate run node is added in v1.
+- Activity/notifications cover 13 document-workflow actions: 8 agent-actionable wakes (`survey_requested`, `elaboration_answered`, `survey_approved`, `changes_requested`, `proposal_rejected`, `proposal_revoked`, `proposal_closed`, `implementation_started`) and 5 human notification/audit actions (`elaboration_requested`, `survey_submitted`, `proposal_submitted`, `cancelled`, `done`). Human notification-only actions never create daemon turns.
+- Session anchors: `document:<documentUuid>` for run/document/proposal orchestration (no Idea session), `task:<taskUuid>` for task implementation.
+
+**Out of scope for v1**: fetching arbitrary external URLs, parsing binary Office/PDF, custom user-defined workflow state machine templates, server-side repo clone/scan, Quick Tasks as direct document-first implementation plans, auto-resolving required conflicts by assumption, and changing idea-first workflow semantics.
+
+**Rollout and operations**: see [deployment/document-first-workflow.md](./deployment/document-first-workflow.md) for migration/backfill, generated Prisma Client, feature-flag rollout, agent/CLI upgrade order, and rollback constraints.
+
 #### F5.5: Agent Management Page
 **Description**: A global view displaying all Agents within the organization, their permissions, and persona definitions
 

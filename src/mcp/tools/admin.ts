@@ -85,7 +85,8 @@ export function registerAdminTools(server: McpServer, auth: AgentAuthContext) {
         proposalUuid,
         auth.companyUuid,
         auth.actorUuid,  // Admin Agent as reviewer
-        reviewNote || null
+        reviewNote || null,
+        auth.type
       );
 
       await activityService.createActivity({
@@ -128,14 +129,19 @@ export function registerAdminTools(server: McpServer, auth: AgentAuthContext) {
         return { content: [{ type: "text", text: "Proposal not found" }], isError: true };
       }
 
-      if (proposal.status !== "pending") {
-        return { content: [{ type: "text", text: `Can only close pending Proposals, current status: ${proposal.status}` }], isError: true };
+      if (proposal.status !== "draft" && proposal.status !== "pending") {
+        return { content: [{ type: "text", text: `Can only close draft or pending Proposals, current status: ${proposal.status}` }], isError: true };
+      }
+
+      if (!reviewNote || reviewNote.trim() === "") {
+        return { content: [{ type: "text", text: "Review note is required when closing" }], isError: true };
       }
 
       const updated = await proposalService.closeProposal(
         proposalUuid,
         auth.actorUuid,
-        reviewNote
+        reviewNote.trim(),
+        auth.type
       );
 
       await activityService.createActivity({
@@ -424,7 +430,11 @@ export function registerAdminTools(server: McpServer, auth: AgentAuthContext) {
         return { content: [{ type: "text", text: "Document not found" }], isError: true };
       }
 
-      await documentService.deleteDocument(documentUuid);
+      await documentService.deleteDocument(documentUuid, {
+        companyUuid: auth.companyUuid,
+        actorUuid: auth.actorUuid,
+        actorType: auth.type,
+      });
 
       return {
         content: [{ type: "text", text: `Document ${documentUuid} deleted` }],

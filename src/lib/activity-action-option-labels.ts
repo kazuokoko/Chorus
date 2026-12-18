@@ -18,6 +18,7 @@ const ACTION_SCOPE_PREFIXES: ReadonlyArray<readonly [string, string]> = [
   ["task_", "task"],
   ["idea_", "idea"],
   ["proposal_", "proposal"],
+  ["document_workflow_", "document_workflow_run"],
   ["document_", "document"],
   ["project_", "project"],
 ];
@@ -27,7 +28,7 @@ const ACTION_SCOPE_PREFIXES: ReadonlyArray<readonly [string, string]> = [
  * Resolve the entity scope of an action from its prefix.
  *
  * @param action Giá trị `activity.action` gốc. / Raw activity action value.
- * @returns targetType (task/idea/proposal/document/project) hoặc undefined.
+ * @returns targetType (task/idea/proposal/document/project/document_workflow_run) hoặc undefined.
  *          The matching target type, or undefined when the action has no scope.
  */
 export function getActivityActionScope(action: string): string | undefined {

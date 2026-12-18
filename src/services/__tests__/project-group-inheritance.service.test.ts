@@ -75,6 +75,7 @@ function projectRow(overrides: Partial<Project> = {}): Project {
     id: 1, uuid: PROJECT, companyUuid: COMPANY, name: "Private child",
     description: "Only explicit grants may expose this project", groupUuid: GROUP,
     visibility: "private", createdByUuid: DIRECT_USER, createdAt: NOW, updatedAt: NOW,
+    defaultWorkflowType: "idea_first", documentFirstEnabled: false,
     ...overrides,
   };
 }

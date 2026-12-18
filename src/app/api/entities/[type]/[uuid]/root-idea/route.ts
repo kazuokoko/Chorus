@@ -19,7 +19,7 @@ import { requireEntityAccess, redactLineageByAccess, ProjectNotFoundError } from
 
 type RouteContext = { params: Promise<{ type: string; uuid: string }> };
 
-const ENTITY_TYPES: readonly LineageEntityType[] = ["task", "document", "proposal", "idea"];
+const ENTITY_TYPES: readonly LineageEntityType[] = ["task", "document", "proposal", "idea", "document_workflow_run"];
 
 function isEntityType(value: string): value is LineageEntityType {
   return (ENTITY_TYPES as readonly string[]).includes(value);

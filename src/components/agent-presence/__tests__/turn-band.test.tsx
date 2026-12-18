@@ -178,6 +178,7 @@ describe("TurnBand trigger vocabulary (all 8 triggers mapped)", () => {
     ["elaboration_verified", "Verified"],
     ["start_development", "Develop"],
     ["yolo_requested", "Yolo"],
+    ["document_workflow", "Document workflow"],
   ])("maps trigger %s to its own label, not the 'Turn' fallback", (trigger, label) => {
     renderBand(turn({ status: "ended", trigger }));
     expect(screen.getByText(label)).toBeTruthy();

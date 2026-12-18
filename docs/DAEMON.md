@@ -413,10 +413,27 @@ it as `sessionId`; it is not the Agent Session `sessionUuid` used by check-in to
 | --- | --- |
 | Idea orchestration | Bare direct Idea UUID |
 | Development of an Idea-backed task | `task:<taskUuid>` |
+| Document-first workflow orchestration (run/document/proposal) | `document:<documentUuid>` |
+| Document-first task implementation (logical task assignee) | `task:<taskUuid>` |
 | Task review | `review:task:<taskUuid>` |
 | Proposal review | `review:proposal:<proposalUuid>` |
 | Whole-Idea code review | `review:idea:<ideaUuid>` |
 | Quick task without an Idea / ad-hoc conversation | Existing entity/session UUID, unchanged |
+
+**Document-first workflow wakes.** Document-first orchestration runs under the `document:<documentUuid>` anchor with no Idea session memory. The run's assignee (agent or owning agent of an `agent_instance`) is pinned as the wake recipient; task implementation wakes use `task:<taskUuid>` for the logical task assignee. The canonical turn trigger is `document_workflow` (in `TURN_TRIGGERS` and `cli/event-router.mjs`) and belongs to `RESIDUAL_CWD_UPGRADE_TRIGGERS`; `cli/prompts.mjs` `WAKE_ACTIONS` lists the eight agent-actionable `document_workflow_*` action literals (`document_workflow_survey_requested`, `document_workflow_elaboration_answered`, `document_workflow_survey_approved`, `document_workflow_changes_requested`, `document_workflow_proposal_rejected`, `document_workflow_proposal_revoked`, `document_workflow_proposal_closed`, `document_workflow_implementation_started`). The eight agent-actionable wake actions are:
+
+| Notification action | Run transition / purpose |
+| --- | --- |
+| `document_workflow_survey_requested` | Run started; read run + bound `survey_input` snapshot, survey, record findings/report/attestation, elaborate or normalize |
+| `document_workflow_elaboration_answered` | Final required conflict answer saved and run auto-resumed `clarifying → surveying`; continue survey/normalization (not Idea validation) |
+| `document_workflow_survey_approved` | Human approved survey (`planning`); read bound normalized snapshot and author linked document-input Proposal |
+| `document_workflow_changes_requested` | Human requested survey changes; run back in `surveying`, `revisionCount++`; address note and resubmit |
+| `document_workflow_proposal_rejected` | Linked proposal rejected to draft; run back in `planning`; revise the same draft proposal |
+| `document_workflow_proposal_revoked` | Approved linked proposal revoked; tasks closed, extra documents rolled back, run back in `planning`; revise same draft |
+| `document_workflow_proposal_closed` | Draft/pending linked proposal closed; run freed to `planning`; create a replacement proposal |
+| `document_workflow_implementation_started` | Proposal approved, tasks materialized, run `implementing`; single orchestrator wake to coordinate tasks in dependency order (no separate Start Development click, no Idea) |
+
+Human notification-only actions — `document_workflow_elaboration_requested`, `document_workflow_survey_submitted`, `document_workflow_proposal_submitted`, `document_workflow_cancelled`, and `document_workflow_done` — are listener/notification-center only and never create a daemon turn. Generic `proposal_approved` / `proposal_rejected` agent wakes are suppressed for linked document-first proposals so only the document-workflow wakes fire. Offline policy: wake checks for `document_only` may be queued/backfilled per the existing reconnect policy (UI shows waiting/offline); `document_and_code` cannot start without an online resolved host+cwd target. Upgraded CLI daemons must be deployed to honor the `document_workflow` trigger and action-specific prompts; older daemons may fall back to legacy routing. See the `chorus` skill docs for the agent operating procedure and [ARCHITECTURE.md §7.5](./ARCHITECTURE.md#75-document-first-workflow-document--survey--proposal--tasks) for the lifecycle.
 
 Task assignment and reopening use the task anchor even when the developer is also
 the Idea orchestrator. Ordinary task mentions to its developer use the task anchor;

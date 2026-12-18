@@ -18,6 +18,8 @@ Agents may use a **role preset** (`developer_agent`, `pm_agent`, `admin_agent`) 
 
 Discovery and collaboration tools (`chorus_get_*`, `chorus_list_*`, `chorus_checkin`, `chorus_search*`, comments, elaboration answers, session management, `chorus_create_tasks`, `chorus_update_task`) are **public** and registered for every preset — they are listed under "Public Tools" and "Session Tools" below without a Required Permission row. Commenting requires the target resource's `read` capability plus project `editor` access; answering elaboration similarly requires `idea:read` plus project `editor`. Thus `developer_agent` can participate without `idea:write`, `proposal:write`, or `document:write`. Public task creation/update still requires `task:write`, and reads/searches are filtered by resource read capabilities.
 
+**Document-first workflow tool split:** document-first runs have their own survey and conflict-elaboration tools (`chorus_get_document_workflow`, `chorus_get_document_workflow_elaboration`, `chorus_pm_start_document_workflow`, `chorus_pm_update_document_workflow_survey`, `chorus_pm_submit_document_survey`, `chorus_pm_start_document_workflow_elaboration`). They are keyed by `runUuid` (or `documentUuid` for reads) and require `document:*` capabilities. The Idea elaboration toolset (`chorus_pm_start_elaboration`, `chorus_get_elaboration`, `chorus_answer_elaboration`, `chorus_pm_validate_elaboration`, `chorus_pm_skip_elaboration`) remains `idea:*`-scoped and must **not** be used for document-first runs. Human survey approval, request-changes, cancel, and conflict-elaboration answers are human UI/REST actions; they are intentionally **not** exposed as MCP tools. See [Document-first workflow tool split from Idea elaboration tools](#document-first-workflow-tool-split-from-idea-elaboration-tools).
+
 Exception to the discovery-tool visibility shorthand: `chorus_get_project_team` requires `project:read`, plus project `viewer` access and personal-owner scoping at read time. Team membership never grants permissions or project access.
 
 > Note: `chorus_create_tasks` and `chorus_update_task` field edits are public because handler-level assignee / authorship guards enforce who can actually mutate state. Operational status transitions (`in_progress`, `to_verify`) still require the caller to be the task's assignee at the service layer — the permission gate is about tool visibility, not operation authorization.
@@ -55,6 +57,10 @@ The following table summarizes every permission-gated MCP tool. Each tool has ex
 | `chorus_pm_assign_task` | `proposal:write` |
 | `chorus_pm_create_document` | `document:write` |
 | `chorus_pm_update_document` | `document:write` |
+| `chorus_pm_start_document_workflow` | `document:write` |
+| `chorus_pm_update_document_workflow_survey` | `document:write` |
+| `chorus_pm_submit_document_survey` | `document:write` |
+| `chorus_pm_start_document_workflow_elaboration` | `document:write` |
 | `chorus_create_report` | `document:write` |
 | `chorus_add_reference` | `document:write` |
 | `chorus_update_reference` | `document:write` |
@@ -431,7 +437,154 @@ Product/development behavior is unchanged: eligible → online, development reop
 |-----------|------|----------|-------------|
 | documentUuid | string | Yes | Document UUID |
 
-**Output**: Document details JSON
+**Output**: Document details JSON, including `version`, `sourceType` (`internal` \| `external_paste` \| `external_upload`) and immutable `sourceMetadata` (`name`, `url`, `originalFileName`, `importNote`, `importedBy`, `importedAt`, `contentHash`) for imported documents.
+
+### chorus_get_document_workflow
+
+**Description**: Get a document-first workflow run: state/config plus input and normalized `DocumentVersion` references and snapshot content/metadata. Pass `runUuid` for a specific run or `documentUuid` for the active/latest run of that document. The tool is registered publicly for every preset; at call time it requires `document:read` capability plus project `viewer` access on the run (private-project runs are reported as not found to non-members).
+
+**Input**:
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| runUuid | string | One of `runUuid` / `documentUuid` | Specific `DocumentWorkflowRun` UUID |
+| documentUuid | string | One of `runUuid` / `documentUuid` | Document UUID; returns the active run if one exists, otherwise the latest run |
+
+**Runtime checks**: `document:read` capability (via call-time read-permission mapping) and project `viewer` access resolved through the `document_workflow_run` entity (a run without `runUuid` is resolved from the document's project).
+
+**Example**:
+```json
+{ "runUuid": "<run-uuid>" }
+```
+or
+```json
+{ "documentUuid": "<document-uuid>" }
+```
+
+**Output**:
+```json
+{
+  "uuid": "<run-uuid>",
+  "companyUuid": "<company-uuid>",
+  "projectUuid": "<project-uuid>",
+  "documentUuid": "<document-uuid>",
+  "workflowType": "document_first",
+  "status": "survey_review",
+  "surveyScope": "document_and_code",
+  "repoScanConfig": { "include": ["src/**"], "depth": 2, "cwdHint": "/work/repo" },
+  "assigneeType": "agent_instance",
+  "assigneeUuid": "<instance-or-agent-uuid>",
+  "cwdSource": "registered_instance",
+  "cwdHost": "host-e2e",
+  "runtimeCwd": "/work/repo",
+  "inputDocumentVersion": 1,
+  "inputDocumentVersionUuid": "<version-uuid>",
+  "inputContentHash": "<sha256-hex>",
+  "normalizedDocumentVersion": 2,
+  "normalizedDocumentVersionUuid": "<version-uuid>",
+  "surveyFindings": { "...": "agent-attested structured findings" },
+  "surveyReport": "# Survey report\n...",
+  "repoSnapshot": { "commitHash": "<sha>", "branch": "main", "scannedAt": "ISO timestamp" },
+  "proposalUuid": null,
+  "surveyReviewedByUuid": null,
+  "surveyReviewedAt": null,
+  "surveyReviewNote": null,
+  "revisionCount": 0,
+  "inputSnapshot": {
+    "uuid": "<version-uuid>",
+    "documentUuid": "<document-uuid>",
+    "documentTitle": "External spec",
+    "documentType": "spec",
+    "version": 1,
+    "content": "# Original spec\n...",
+    "contentHash": "<sha256-hex>",
+    "snapshotReason": "survey_input"
+  },
+  "normalizedSnapshot": {
+    "uuid": "<version-uuid>",
+    "documentUuid": "<document-uuid>",
+    "documentTitle": "Normalized design",
+    "documentType": "tech_design",
+    "version": 2,
+    "content": "# Technical design\n...",
+    "contentHash": "<sha256-hex>",
+    "snapshotReason": "normalized_output"
+  },
+  "currentDocument": {
+    "uuid": "<document-uuid>",
+    "title": "Normalized design",
+    "type": "tech_design",
+    "version": 3,
+    "contentHash": "<sha256-hex>",
+    "divergedFromNormalized": true
+  }
+}
+```
+
+`inputSnapshot` / `normalizedSnapshot` are the immutable run-bound snapshots; if the Document is edited after a gate, `currentDocument.divergedFromNormalized` becomes `true` while the bound snapshot stays unchanged. When the Document was deleted mid-run the run is `cancelled` with `failureReason: "document_deleted"`, `currentDocument` is `null`, and both snapshots remain readable.
+
+### chorus_get_document_workflow_elaboration
+
+**Description**: Get the conflict-elaboration rounds, questions, answers, and summary for a document-first workflow run. This is the run-targeted counterpart of `chorus_get_elaboration` (which remains Idea-only). Registered publicly; at call time requires `document:read` capability plus project `viewer` access on the run.
+
+**Input**:
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| runUuid | string | Yes | Document workflow run UUID |
+
+**Runtime checks**: `document:read` capability and project `viewer` access (`document_workflow_run` entity).
+
+**Example**:
+```json
+{ "runUuid": "<run-uuid>" }
+```
+
+**Output**:
+```json
+{
+  "runUuid": "<run-uuid>",
+  "targetType": "document_workflow_run",
+  "targetUuid": "<run-uuid>",
+  "status": "pending_answers",
+  "ideaUuid": null,
+  "depth": null,
+  "rounds": [
+    {
+      "uuid": "<round-uuid>",
+      "roundNumber": 1,
+      "status": "pending_answers",
+      "isAppended": false,
+      "createdBy": { "type": "agent", "uuid": "<agent-uuid>" },
+      "validatedAt": null,
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "questions": [
+        {
+          "uuid": "<question-uuid>",
+          "questionId": "q1",
+          "text": "Which payment provider is authoritative?",
+          "category": "business_context",
+          "options": [
+            { "id": "a", "label": "Provider A" },
+            { "id": "b", "label": "Provider B" }
+          ],
+          "required": true,
+          "answer": null,
+          "issue": null
+        }
+      ],
+      "targetType": "document_workflow_run",
+      "targetUuid": "<run-uuid>"
+    }
+  ],
+  "summary": {
+    "totalQuestions": 1,
+    "answeredQuestions": 0,
+    "validatedRounds": 0,
+    "pendingRound": 1
+  }
+}
+```
+
+Each round is the shared elaboration round shape (`uuid`, `roundNumber`, `status`, `isAppended`, `createdBy`, `validatedAt`, `createdAt`, `questions`) plus the run target fields `targetType` and `targetUuid`. Each question has `uuid`, `questionId`, `text`, `category`, `options`, `required`, `answer`, and `issue`: `answer` is `null` until answered, then `{ "selectedOptionId", "customText", "answeredAt", "answeredBy": { "type", "uuid" } }`; `issue` is `null` or `{ "type", "description" }`.
 
 ### chorus_get_proposals
 
@@ -615,7 +768,7 @@ Each task in the response includes the full TaskResponse format (with dependsOn,
 
 ### chorus_answer_elaboration
 
-**Description**: Answer elaboration questions for an Idea. Submits answers for an elaboration round. When all required questions are answered, the round moves to `answered`. `roundUuid` is optional — when omitted, the service auto-locates the Idea's single active (`pending_answers`) round.
+**Description**: Answer elaboration questions for an Idea. Submits answers for an elaboration round. When all required questions are answered, the round moves to `answered`. `roundUuid` is optional — when omitted, the service auto-locates the Idea's single active (`pending_answers`) round. **Idea-only:** this tool requires an `ideaUuid` and must not be used for document-first workflow conflict elaboration. Document-first answers are submitted by a human editor/admin through the UI or `POST /api/document-workflow-runs/:runUuid/elaboration/answers`; agents read rounds with `chorus_get_document_workflow_elaboration`.
 
 **Input**:
 | Parameter | Type | Required | Description |
@@ -635,7 +788,7 @@ Each task in the response includes the full TaskResponse format (with dependsOn,
 
 ### chorus_get_elaboration
 
-**Description**: Get the full elaboration state for an Idea, including all rounds, questions, answers, and a summary of progress.
+**Description**: Get the full elaboration state for an Idea, including all rounds, questions, answers, and a summary of progress. **Idea-only:** for a document-first workflow run use `chorus_get_document_workflow_elaboration({ runUuid })` instead; its response uses `targetType: "document_workflow_run"`, `targetUuid`, `runUuid`, and `ideaUuid: null`.
 
 **Input**:
 | Parameter | Type | Required | Description |
@@ -1249,13 +1402,32 @@ logical agent without emitting a duplicate `assigned` Activity.
 | description | string | No | Proposal description |
 | inputType | enum | Yes | Input source type: idea, document |
 | inputUuids | string[] | Yes | List of input UUIDs |
-| documentDrafts | array | No | List of document drafts |
+| documentWorkflowRunUuid | string | No | Link the proposal to a document-first `DocumentWorkflowRun`. Requires `inputType: "document"`, the run's approved survey (`status: "planning"`), and `inputUuids` must include the run's normalized input Document. The service stores `workflowType: "document_first"` and sets `Proposal.documentWorkflowRunUuid`. |
+| documentDrafts | array | No | List of document drafts (additional new documents only for a linked document-first run; never copy the normalized input Document here) |
 | taskDrafts | array | No | List of task drafts |
 | references | array | No | Reference artifacts to attach to the new proposal inline: `[{ type, url, title, notes? }]`. Fail-soft per item — a bad ref is skipped and reported in `referenceErrors`, not created. |
 
 **Theme guard**: When `inputType = "idea"`, the request is rejected if **any** input idea has `isContainer = true` (single or mixed input set), and no proposal row is written. Themes are grouping nodes, not deliverables — derive a child idea (`chorus_pm_create_idea` with `parentUuid`) and create the proposal on the child. Enforced at the service layer (`createProposal`), the single choke point for all creation paths.
 
-**Output**: Created Proposal JSON
+**Document-first runtime checks (when `documentWorkflowRunUuid` is supplied)**:
+- Registration permission remains `proposal:write`, but the handler additionally checks the caller's effective capability set for **`document:write`** (the agent must have both `proposal:write` and `document:write`) and requires project **`editor`** access. Missing capability returns `Missing agent capability: document:write (required to link a document workflow run)`; insufficient project access is rejected.
+- `inputType` must be `"document"` (otherwise `documentWorkflowRunUuid requires inputType=document`).
+- The run must belong to the same company/project, be `workflowType=document_first`, have an approved survey (`surveyReviewedAt` set and `status=planning`), have a valid bound normalized snapshot whose `documentType` is `tech_design` or `spec`, and have no other active (`draft`/`pending`/`approved`) proposal. The run row is locked (`SELECT ... FOR UPDATE`) so concurrent creates cannot violate the single-active-proposal rule.
+- `inputUuids` must include the run's normalized input Document; all inputs must belong to the same project. Additional `documentDrafts` become new Documents on approval, each with a `proposal_materialized` `DocumentVersion`; the normalized input Document is never duplicated or re-materialized.
+- Proposal `workflowType` is a snapshot at creation time; it does **not** change when the project default changes later.
+
+**Example (document-first)**:
+```json
+{
+  "projectUuid": "<project-uuid>",
+  "title": "Implement payments rollout",
+  "inputType": "document",
+  "inputUuids": ["<normalized-document-uuid>"],
+  "documentWorkflowRunUuid": "<run-uuid>"
+}
+```
+
+**Output**: Created Proposal summary JSON: `{ "uuid", "title", "status" }` plus optional `referenceErrors` when any inline `references[]` entry fails to attach. The persisted `workflowType` (`"document_first"` when linked) and `documentWorkflowRunUuid` are not included in this create response; read them via `chorus_get_proposal`.
 
 ### chorus_pm_validate_proposal
 
@@ -1292,8 +1464,14 @@ logical agent without emitting a duplicate `assigned` Activity.
 **Validation checks**:
 | ID | Level | Check |
 |----|-------|-------|
-| E1 | error | At least one PRD document draft required |
+| E1 | error | At least one document draft required. **Exception:** a linked document-first proposal (valid `documentWorkflowRunUuid` with a valid normalized `tech_design`/`spec` snapshot) may have an empty `documentDrafts` array because the normalized input Document is the required design artifact instead of a copied draft |
 | E2 | error | Every document draft must have content >= 100 characters |
+| E-DOC-INPUT | error | A document-first input document was not found, or `inputUuids` does not include the run's normalized input Document |
+| E-DOC-PROJECT | error | A document-first input document belongs to a different project |
+| E-DOC-RUN | error | The linked `DocumentWorkflowRun` was not found or belongs to a different project |
+| E-DOC-SURVEY | error | The linked run must have an approved survey before a proposal can be submitted (allowed run statuses: `planning`, `proposal_review`, `implementing`, `verifying`, `done`) |
+| E-DOC-TYPE | error | The linked run has no valid bound normalized `tech_design`/`spec` snapshot (missing snapshot, wrong document/version, or wrong type) |
+| E-DOC-ACTIVE | error | Another active proposal (`draft`/`pending`/`approved`) already exists for the same document workflow run |
 | E3 | error | At least one task draft required |
 | E4 | error | inputUuids must be non-empty |
 | E5 | error | All input Ideas must have elaborationStatus = 'resolved' |
@@ -1315,6 +1493,8 @@ logical agent without emitting a duplicate `assigned` Activity.
 ### chorus_pm_submit_proposal
 
 **Description**: Submit a Proposal for approval (draft → pending). Runs `chorus_pm_validate_proposal` internally and rejects with a formatted error if any error-level issues are found. Call `chorus_pm_validate_proposal` first to preview issues before submitting.
+
+**Document-first linked proposal**: The run must be in `planning` status and must not have another active proposal; the submission hook atomically sets the proposal `pending`, moves the run `planning → proposal_review` (under a run row lock), and emits the human notification-only `document_workflow_proposal_submitted`. The proposal remains subject to the existing validation rules plus the `E-DOC-*` checks above.
 
 **Required Permission**: `proposal:write`
 
@@ -1344,7 +1524,7 @@ logical agent without emitting a duplicate `assigned` Activity.
 
 ### chorus_pm_update_document
 
-**Description**: Update document content (increments version number)
+**Description**: Update document content and/or title (increments `version`). Supports an optional validated editable **type change** (`prd`, `tech_design`, `adr`, `spec`, `guide`; `report` is system-authored and rejected). The type, title, content, and version increment are applied in one transaction, and each update appends a `DocumentVersion` snapshot with `snapshotReason: "update"`. Used by document-first agents to normalize the input Document to `tech_design` or `spec` before submitting the survey.
 
 **Required Permission**: `document:write`
 
@@ -1354,8 +1534,193 @@ logical agent without emitting a duplicate `assigned` Activity.
 | documentUuid | string | Yes | Document UUID |
 | title | string | No | New title |
 | content | string | No | New content (Markdown) |
+| type | enum | No | New editable document type: `prd` \| `tech_design` \| `adr` \| `spec` \| `guide` |
 
-**Output**: Updated Document JSON
+**Output**:
+```json
+{
+  "uuid": "<document-uuid>",
+  "version": 2,
+  "type": "tech_design"
+}
+```
+
+### chorus_pm_start_document_workflow
+
+**Description**: Start a document-first workflow run on a Document. Requires the project's `documentFirstEnabled` capability to be enabled. If `assigneeUuid` is omitted with `assigneeType: "agent"`, the run assignee defaults to the calling agent. Human assignees (`assigneeType: "user"`) are rejected in v1 — the MCP schema accepts only `agent` or `agent_instance`. `document_and_code` requires an online execution target with a resolved host+cwd (an explicit ready `agent_instance` or a project-fixed cwd target); `document_only` may be created while the assignee is offline (the wake is recorded/queued and the UI shows waiting/offline).
+
+**Required Permission**: `document:write`
+
+**Runtime checks**:
+- Caller must have project **`editor`** access (project access guard) and `document:write` capability (registration gate).
+- Project must be in the same company and have `documentFirstEnabled = true`; otherwise `Document-first workflow is disabled for this project`.
+- Assignee resolution: `agent_instance` is resolved to its owning `agent`; the owning agent must have all required orchestrator capabilities (`document:read`, `document:write`, `proposal:read`, `proposal:write`, `task:read`, `task:write`, `project:read`) and project `editor` access, or the call is rejected with 403.
+- Duplicate active run guard: at most one non-terminal run per `(project, document)` is allowed (service row lock + partial unique index), enforced as 409 `An active document workflow run already exists for this document`.
+- `document_and_code` start policy: the execution target must be `availability=ready` and expose non-null `host` and `cwd`; `unconfigured` online-first is not sufficient. Resolved `cwdSource`/`cwdHost`/`runtimeCwd` are persisted on the run (`registered_instance` or `project_fixed`).
+- `repoScanConfig` may contain `cwdHint`, but it never overrides the resolved execution target.
+
+**Input**:
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| projectUuid | string | Yes | Project UUID |
+| documentUuid | string | Yes | Document UUID |
+| surveyScope | enum | Yes | `document_only` \| `document_and_code` |
+| assigneeType | enum | No | `agent` (default) \| `agent_instance`. `user` is not accepted in v1. |
+| assigneeUuid | string | Conditional | Agent or agent_instance UUID. Defaults to the calling agent for `assigneeType: "agent"`; required for `agent_instance`. |
+| repoScanConfig | object | No | Optional repo scan config (`include`/`exclude`/`depth`/`cwdHint`); hint only, metadata is attested later by the agent. |
+
+**Example**:
+```json
+{
+  "projectUuid": "<project-uuid>",
+  "documentUuid": "<document-uuid>",
+  "surveyScope": "document_and_code",
+  "assigneeType": "agent_instance",
+  "assigneeUuid": "<online-instance-uuid>",
+  "repoScanConfig": { "include": ["src/**", "prisma/**"], "exclude": ["node_modules/**"], "depth": 4, "cwdHint": "/work/repo" }
+}
+```
+
+**Output**: Run detail JSON (`DocumentWorkflowRunDetail`) with `status: "surveying"`, `inputDocumentVersion`, `inputDocumentVersionUuid`, `inputContentHash`, `inputSnapshot` (the new `survey_input` `DocumentVersion`), `normalizedSnapshot: null`, `currentDocument`, and the resolved cwd fields. Starting the run appends a `survey_input` snapshot and emits `document_workflow_survey_requested` (agent-actionable wake).
+
+### chorus_pm_update_document_workflow_survey
+
+**Description**: Record agent-attested survey artifacts for a document-first run: structured findings, survey report, and repo scan attestation metadata. Caller must be the run's assigned owning agent (an `agent_instance` assignee resolves to its owning agent). The run must be `surveying` or `clarifying`. Never upload file contents or secrets — `repoSnapshot` is metadata/path hashes only.
+
+**Required Permission**: `document:write`
+
+**Runtime checks**: registration `document:write`; service-level ownership check (`Only the assigned agent can perform this document workflow action`, 403); run status must be `surveying` or `clarifying` (400 `INVALID_STATUS_TRANSITION` otherwise); run is company-scoped (foreign/private runs not found).
+
+**Input**:
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| runUuid | string | Yes | Document workflow run UUID |
+| findings | object | No | Structured survey findings: scope understood, existing implementation, missing pieces, contradictions, ambiguities, assumptions, risks, recommended normalized changes, and for `document_only` an explicit no-code-scan attestation (e.g. `repoScanAttestation: { requested: false, scanPerformed: false, reason: "..." }`) |
+| surveyReport | string | No | Survey report (Markdown). Required (non-empty) before `chorus_pm_submit_document_survey` |
+| repoSnapshot | object | No | Agent-attested repo scan metadata: host/cwd, repo remote, branch, commit hash, scannedAt, include/exclude/depth, file count, manifest hash, notable evidence paths, exclusions. Never include file contents or secrets. |
+
+**Example**:
+```json
+{
+  "runUuid": "<run-uuid>",
+  "findings": {
+    "scopeUnderstood": ["Payment retry policy"],
+    "existingImplementation": ["src/lib/payments.ts"],
+    "missingPieces": ["Idempotency keys"],
+    "contradictions": [],
+    "ambiguities": [],
+    "assumptions": ["Use provider A"],
+    "risks": ["Retry storm"],
+    "recommendedNormalizedChanges": ["Add idempotency section"],
+    "repoScanAttestation": { "requested": true, "scanPerformed": true, "commitHash": "<sha>", "branch": "main" }
+  },
+  "surveyReport": "# Survey report\n...",
+  "repoSnapshot": { "host": "devbox", "cwd": "/work/repo", "branch": "main", "commitHash": "<sha>", "scannedAt": "2026-12-17T00:00:00.000Z", "fileCount": 142, "manifestHash": "<sha256>", "evidencePaths": ["src/lib/payments.ts"], "exclusions": ["node_modules/**"] }
+}
+```
+
+**Output**: Updated `DocumentWorkflowRunDetail` JSON (with `surveyFindings`, `surveyReport`, `repoSnapshot`, and bound snapshots).
+
+### chorus_pm_submit_document_survey
+
+**Description**: Submit the normalized document-first survey for human review. Requires: caller is the run's assigned owning agent, run status is `surveying`, no pending (`pending_answers`) conflict-elaboration round, a non-empty `surveyReport`, and the Document's current type normalized to `tech_design` or `spec`. Always appends a fresh `normalized_output` `DocumentVersion` snapshot (even if content/version matches an earlier snapshot), stores its ref on the run, moves the run to `survey_review`, and emits the human notification-only `document_workflow_survey_submitted`. Agents cannot approve the survey gate.
+
+**Required Permission**: `document:write`
+
+**Runtime checks**: registration `document:write`; ownership check (403); status must be `surveying` (400); pending elaboration round rejected (400 `Cannot submit survey while a conflict elaboration round has unanswered required questions`); empty `surveyReport` rejected (400); non-design document type rejected (`Normalized document type must be tech_design or spec (got '<type>')`, 400).
+
+**Input**:
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| runUuid | string | Yes | Document workflow run UUID |
+
+**Example**:
+```json
+{ "runUuid": "<run-uuid>" }
+```
+
+**Output**: Updated `DocumentWorkflowRunDetail` JSON with `status: "survey_review"`, `normalizedDocumentVersion`, `normalizedDocumentVersionUuid`, and `normalizedSnapshot`.
+
+### chorus_pm_start_document_workflow_elaboration
+
+**Description**: Open a conflict-elaboration round on a document-first workflow run (`surveying → clarifying`). At most one `pending_answers` round per run and at most 10 rounds per run. Caller must be the run's assigned owning agent. When the human answers all required questions, the round becomes `answered`, the run auto-transitions `clarifying → surveying`, and the agent is auto-resume-woken with `document_workflow_elaboration_answered` in the same transaction — there is **no** Idea resolve/verify step and no `validating` state. If gaps remain after answers, open a new follow-up round instead of reopening the answered round.
+
+**Required Permission**: `document:write`
+
+**Runtime checks**: registration `document:write`; ownership check (403); status must be `surveying` (400); existing pending round rejected (409 `A conflict elaboration round is already pending for this document workflow run`); round cap 10 (400); shared question-format validation (`validateQuestionsFormat`, 1-15 questions per round, 2-5 options each).
+
+**Input**:
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| runUuid | string | Yes | Document workflow run UUID |
+| depth | enum | Yes | `minimal` \| `standard` \| `comprehensive` |
+| questions | array | Yes | 1-15 conflict questions, same question/option shape as Idea elaboration |
+
+**questions array item fields**:
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| id | string | Yes | Unique question identifier within the round |
+| text | string | Yes | Question text |
+| category | enum | Yes | `functional`, `non_functional`, `business_context`, `technical_context`, `user_scenario`, `scope` |
+| options | array | Yes | 2-5 answer options (do not add an "Other" option; the UI adds free text automatically) |
+| required | boolean | No | Whether the question is required (default `true`) |
+
+**options array item fields**:
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| id | string | Yes | Option identifier |
+| label | string | Yes | Option label |
+| description | string | No | Option description |
+
+**Example**:
+```json
+{
+  "runUuid": "<run-uuid>",
+  "depth": "standard",
+  "questions": [
+    {
+      "id": "q1",
+      "text": "Which payment provider is authoritative?",
+      "category": "business_context",
+      "options": [
+        { "id": "a", "label": "Provider A" },
+        { "id": "b", "label": "Provider B" }
+      ],
+      "required": true
+    }
+  ]
+}
+```
+
+**Output**: Created elaboration round JSON:
+```json
+{
+  "uuid": "<round-uuid>",
+  "roundNumber": 1,
+  "status": "pending_answers",
+  "targetType": "document_workflow_run",
+  "targetUuid": "<run-uuid>",
+  "runUuid": "<run-uuid>",
+  "isAppended": false,
+  "createdBy": { "type": "agent", "uuid": "<agent-uuid>" },
+  "validatedAt": null,
+  "createdAt": "ISO timestamp",
+  "questions": [ /* questions with option arrays and null answer fields */ ]
+}
+```
+
+Opening a round emits `document_workflow_elaboration_requested` (human notification-only, not an agent wake).
+
+#### Document-first workflow tool split from Idea elaboration tools
+
+| Concern | Idea-first tools (`idea:*`) | Document-first tools (`document:*`) |
+|---|---|---|
+| Read state | `chorus_get_elaboration({ ideaUuid })` | `chorus_get_document_workflow_elaboration({ runUuid })` (plus `chorus_get_document_workflow`) |
+| Open round | `chorus_pm_start_elaboration({ ideaUuid, depth, questions })` | `chorus_pm_start_document_workflow_elaboration({ runUuid, depth, questions })` |
+| Answer round | `chorus_answer_elaboration({ ideaUuid, roundUuid?, answers })` (agent or human) | Human editor/admin only via UI or REST `POST /api/document-workflow-runs/:runUuid/elaboration/answers`; no MCP answer tool |
+| Completion gate | `chorus_pm_validate_elaboration({ ideaUuid })` (requires `idea:admin`; Idea moves to `elaborated`/`resolved`) or `chorus_pm_skip_elaboration` | No validate/verify/skip step. Final required answer atomically sets round `answered`, run `clarifying → surveying`, logs `document_workflow_elaboration_answered`, and emits the auto-resume wake |
+| Target | `ElaborationRound.targetType="idea"`, `ideaUuid` set | `ElaborationRound.targetType="document_workflow_run"`, `targetUuid=run.uuid`, `ideaUuid=null` |
+| Gate ownership | Human/admin, or an Admin Agent holding `idea:admin` (`chorus_pm_validate_elaboration`) / `proposal:admin` | Survey approve and request-changes require a **human** editor/admin via UI or REST (the service rejects agent actors for survey gates). Survey content/submit is agent-only via MCP. Proposal approval/reject/revoke/close follow the normal proposal lifecycle paths (human UI/REST or Admin Agent proposal tools where permitted) and update the linked run via the hooks above. |
 
 ### chorus_add_reference
 
@@ -1539,6 +1904,8 @@ logical agent without emitting a duplicate `assigned` Activity.
 
 **Description**: Generate an elaboration round for an Idea — the single entry point for the first round, follow-up rounds, and rounds appended after resolution. Creates structured questions for the Idea creator/stakeholder to answer, clarifying requirements before proposal creation. Callable when the Idea is `elaborating` (normal/follow-up round) **and** when it is `elaborated`/`resolved`: in the resolved case it creates an **appended round** (`isAppended: true`) that keeps the Idea `elaborated` and `elaborationStatus = resolved`, so it never blocks an in-flight Proposal. The round cap is 10. Recommended for every Idea. Structured elaboration improves Proposal quality and reduces rejection cycles.
 
+**Idea-only:** do not use this tool for document-first workflow conflict elaboration; use `chorus_pm_start_document_workflow_elaboration({ runUuid, depth, questions })` instead. It requires `idea:write`, targets `targetType="idea"`, and its answers flow through Idea elaboration validation/resolution, not the document-workflow auto-resume contract.
+
 **Required Permission**: `idea:write`
 
 **Input**:
@@ -1665,6 +2032,8 @@ logical agent without emitting a duplicate `assigned` Activity.
 
 **Description**: Reject a Proposal (pending -> draft). PM agents can only reject their own proposals; admin agents can reject any proposal. The reviewNote is preserved as reference.
 
+**Document-first linked proposal**: Rejecting a `pending` linked proposal requires the run to be in `proposal_review` (run row locked), returns the run `proposal_review → planning`, and emits `document_workflow_proposal_rejected` (agent-actionable wake) so the owning agent revises the same draft proposal. The generic `proposal_rejected` agent wake is suppressed for linked document-first proposals.
+
 **Required Permission**: `proposal:write`
 
 **Input**:
@@ -1680,6 +2049,8 @@ logical agent without emitting a duplicate `assigned` Activity.
 ### chorus_pm_revoke_proposal
 
 **Description**: Revoke an approved Proposal (approved -> draft). PM agents can only revoke their own proposals; admin agents can revoke any proposal. Cascade-closes all materialized Tasks and deletes all materialized Documents.
+
+**Document-first linked proposal**: Revoking an approved linked proposal closes all its materialized tasks, deletes only additional materialized documents (the normalized input Document is not a proposal-owned draft and is not deleted), runs the shared document-deleted hook for any deleted documents (cancelling active runs referencing them with `failureReason: "document_deleted"` while snapshots remain readable), returns the run `implementing`/`verifying → planning` (without marking it `done`), and emits `document_workflow_proposal_revoked` (agent-actionable wake; generic proposal-revoked behavior for linked runs is not duplicated). Task completion after revocation cannot roll the run up to `done` because the projector ignores non-approved linked proposals and terminal runs. **Not** the same as cancelling a run: revoke is the audited rollback that closes tasks.
 
 **Required Permission**: `proposal:write`
 
@@ -1867,17 +2238,21 @@ The agent's **owner** is recorded as the project creator and becomes its `admin`
 
 Therefore, after approval there is **no need** to manually call `chorus_create_tasks` or `chorus_pm_create_document` to create these resources, as doing so would produce duplicate data. `chorus_create_tasks` and `chorus_pm_create_document` are only for creating resources directly without going through the Proposal flow.
 
+**Document-first linked proposal**: The run must be in `proposal_review` (locked transaction). Approval materializes additional `documentDrafts` as new Documents, each with a `proposal_materialized` `DocumentVersion` snapshot; it does **not** create a duplicate Document for the run's normalized input Document (which stays referenced by `inputUuids`). Materialized tasks are created with their dependency edges and structured acceptance criteria. The hook moves the run to `implementing` and emits exactly **one** `document_workflow_implementation_started` agent wake to the orchestrator; the generic `proposal_approved` agent wake is suppressed for linked document-first proposals. No separate Start Development click is required for document-first.
+
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | proposalUuid | string | Yes | Proposal UUID |
 | reviewNote | string | No | Review note |
 
-**Output**: Updated Proposal JSON
+**Output**: Updated Proposal JSON (plus `materializedTasks` / `materializedDocuments` when drafts were materialized)
 
 ### chorus_admin_close_proposal
 
 **Description**: Close a Proposal (pending → closed). Permanently closes the proposal; cannot be edited after.
+
+**Document-first linked proposal**: This MCP tool closes only `pending` proposals (the handler rejects any other status; the REST close route and UI action also require `pending`, though the underlying service hook also accepts `draft`). When a `pending` linked proposal is closed, the hook frees the run `planning`/`proposal_review → planning` and emits `document_workflow_proposal_closed` (agent-actionable wake) so the agent can create a replacement proposal; closing an approved linked proposal while the run is `implementing`/`verifying` is rejected (revoke first). Closing a linked proposal on a `done`/`cancelled` run leaves the run terminal and emits no resume wake.
 
 **Required Permission**: `proposal:admin`
 

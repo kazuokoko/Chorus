@@ -280,6 +280,25 @@ describe("lineage.service / resolveRootIdea", () => {
     });
   });
 
+  // ===== document workflow run =====
+  describe("entityType: document_workflow_run", () => {
+    it("is an accepted project-scoped entity with successful null idea attribution", async () => {
+      installGraph({});
+      const res = await resolveRootIdea(COMPANY, "document_workflow_run", "run-1");
+      expect(res).toEqual({
+        rootIdeaUuid: null,
+        directIdeaUuid: null,
+        lineage: [],
+        resolvedVia: "document_workflow_run",
+      });
+    });
+
+    it("resolveDirectIdeaUuid returns null for a document_workflow_run", async () => {
+      installGraph({});
+      expect(await resolveDirectIdeaUuid(COMPANY, "document_workflow_run", "run-1")).toBeNull();
+    });
+  });
+
   // ===== multi-idea ambiguity =====
   describe("multi-idea proposal", () => {
     it("returns inputUuids[0] root, flags ambiguous, lists each input idea's root", async () => {

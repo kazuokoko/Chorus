@@ -112,6 +112,38 @@ describe("getProjectResourceGraph — edge kinds and direction", () => {
     expect(proposalNode).toMatchObject({ type: "proposal", sourceIdeaUuids: [] });
   });
 
+  it("emits Document→Proposal derive + workflowType for document-input proposals without adding a run node", async () => {
+    mockPrisma.proposal.findMany.mockResolvedValue([
+      {
+        uuid: "p1",
+        title: "Doc-input proposal",
+        inputType: "document",
+        inputUuids: ["d1"],
+        status: "pending",
+        workflowType: "document_first",
+        createdAt: new Date("2026-01-01"),
+      },
+    ]);
+    mockPrisma.document.findMany.mockResolvedValue([
+      { uuid: "d1", title: "Design doc", proposalUuid: null, type: "spec" },
+    ]);
+
+    const result = await getProjectResourceGraph(COMPANY_UUID, PROJECT_UUID);
+
+    expect(result.nodes.find((n) => n.uuid === "d1")).toMatchObject({
+      type: "document",
+      title: "Design doc",
+    });
+    expect(result.nodes.find((n) => n.uuid === "p1")).toMatchObject({
+      type: "proposal",
+      workflowType: "document_first",
+      sourceIdeaUuids: [],
+    });
+    expect(result.edges).toContainEqual({ from: "d1", to: "p1", kind: "derive" });
+    // v1 keeps the graph compact: no DocumentWorkflowRun node/type is emitted.
+    expect(result.nodes.some((n) => (n.type as string) === "document_workflow_run")).toBe(false);
+  });
+
   it("emits 'derive' edges from Proposal to Task and Proposal to Document (proposalUuid -> entity)", async () => {
     mockPrisma.proposal.findMany.mockResolvedValue([
       { uuid: "p1", title: "P", inputType: "idea", inputUuids: [], status: "draft", createdAt: new Date("2026-01-01") },

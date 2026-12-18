@@ -94,6 +94,8 @@ export interface ResourceGraphNode {
   // ideas. Empty for document-input proposals (inputType !== "idea") or when
   // none of the source ideas live in this project.
   sourceIdeaUuids?: string[];
+  // Proposal-only: workflow type snapshot ("idea_first" | "document_first").
+  workflowType?: string;
 }
 
 export interface ResourceGraphEdge {
@@ -149,6 +151,7 @@ export async function getProjectResourceGraph(
         inputType: true,
         inputUuids: true,
         status: true,
+        workflowType: true,
         createdAt: true,
       },
     }),
@@ -182,6 +185,7 @@ export async function getProjectResourceGraph(
   const ideaUuidSet = new Set(ideas.map((i) => i.uuid));
   const proposalUuidSet = new Set(proposals.map((p) => p.uuid));
   const taskUuidSet = new Set(tasks.map((t) => t.uuid));
+  const documentUuidSet = new Set(documents.map((d) => d.uuid));
 
   // --- Idea badgeHint derivation (mirror `getIdeasWithDerivedStatus`) ------
   //
@@ -274,6 +278,7 @@ export async function getProjectResourceGraph(
         type: "proposal",
         title: p.title,
         status: p.status,
+        workflowType: p.workflowType ?? "idea_first",
         sourceIdeaUuids,
       };
     }),
@@ -327,6 +332,25 @@ export async function getProjectResourceGraph(
           kind: "derive",
         });
       }
+    }
+  }
+
+  // --- derive: Document → Proposal (document-first inputs) ------------------
+  // Document-input proposals reference their normalized input Document(s) via
+  // inputUuids; only project-local Documents are connected. The workflow run
+  // is deliberately NOT a graph node in v1 (compact lineage only).
+  for (const proposal of proposals) {
+    if (proposal.inputType !== "document") continue;
+    const rawIds = Array.isArray(proposal.inputUuids) ? (proposal.inputUuids as string[]) : [];
+    const seen = new Set<string>();
+    for (const documentUuid of rawIds) {
+      if (!documentUuidSet.has(documentUuid) || seen.has(documentUuid)) continue;
+      seen.add(documentUuid);
+      edges.push({
+        from: documentUuid,
+        to: proposal.uuid,
+        kind: "derive",
+      });
     }
   }
 

@@ -34,6 +34,7 @@ import {
 import type { AuthContext } from "@/types/auth";
 import { lockProjectAccess, getProjectVisibilityPreview, assertAccessConfirmation } from "@/services/project-access-preview.service";
 import { implicitGroupAdmin, implicitProjectAdmin } from "@/services/project-group-implicit-admin.service";
+import { resolveWorkflowSettingsUpdate } from "@/lib/workflow-settings";
 
 export class LastAdminError extends ApiError {
   constructor() {
@@ -358,7 +359,12 @@ export async function removeMember(auth: AuthContext, projectUuid: string, userU
 // public ↔ private. Membership rows are kept on private → public (dormant).
 export async function setVisibility(
   auth: AuthContext, projectUuid: string, visibility: ProjectVisibility, confirmationToken?: string,
-  settings: { name?: string; description?: string | null } = {},
+  settings: {
+    name?: string;
+    description?: string | null;
+    documentFirstEnabled?: boolean;
+    defaultWorkflowType?: string;
+  } = {},
 ) {
   if (!isProjectVisibility(visibility)) throw badRequest(`Invalid visibility: ${visibility}`);
   const principal = membershipPrincipal(auth);
@@ -373,13 +379,32 @@ export async function setVisibility(
       const preview = await getProjectVisibilityPreview(auth, projectUuid, visibility, tx);
       assertAccessConfirmation(preview.confirmationToken, confirmationToken);
     }
+    // Apply the workflow-settings invariant under the same project-row lock as
+    // every other project-settings write path (tech design §D2), so a
+    // visibility+settings PATCH cannot persist an inconsistent pair.
+    const { documentFirstEnabled, defaultWorkflowType, ...restSettings } = settings;
+    let workflowSettings: { documentFirstEnabled?: boolean; defaultWorkflowType?: string } = {};
+    if (documentFirstEnabled !== undefined || defaultWorkflowType !== undefined) {
+      const current = await tx.project.findFirst({
+        where: { uuid: projectUuid, companyUuid: auth.companyUuid },
+        select: { documentFirstEnabled: true, defaultWorkflowType: true },
+      });
+      workflowSettings = resolveWorkflowSettingsUpdate(
+        {
+          documentFirstEnabled: current?.documentFirstEnabled ?? false,
+          defaultWorkflowType: current?.defaultWorkflowType ?? "idea_first",
+        },
+        { documentFirstEnabled, defaultWorkflowType },
+      );
+    }
+    const resolvedSettings = { ...restSettings, ...workflowSettings };
     if (project.visibility === visibility) {
-      if (Object.keys(settings).length) {
-        await tx.project.update({ where: { uuid: projectUuid }, data: settings });
+      if (Object.keys(resolvedSettings).length) {
+        await tx.project.update({ where: { uuid: projectUuid }, data: resolvedSettings });
       }
       return { result: { uuid: projectUuid, visibility } };
     }
-    await tx.project.update({ where: { uuid: projectUuid }, data: { ...settings, visibility } });
+    await tx.project.update({ where: { uuid: projectUuid }, data: { ...resolvedSettings, visibility } });
     const current = await tx.project.findFirst({ where: { uuid: projectUuid, companyUuid: auth.companyUuid }, select: { groupUuid: true } });
     if (visibility === "private" && principal && !current?.groupUuid
       && !await implicitProjectAdmin(auth.companyUuid, projectUuid, tx)) {

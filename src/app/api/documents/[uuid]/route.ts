@@ -67,6 +67,7 @@ export const PATCH = withErrorHandler<{ uuid: string }>(
     const body = await parseBody<{
       title?: string;
       content?: string;
+      type?: string;
       incrementVersion?: boolean;
     }>(request);
 
@@ -78,7 +79,10 @@ export const PATCH = withErrorHandler<{ uuid: string }>(
     const updated = await updateDocument(document.uuid, {
       title: body.title?.trim(),
       content: body.content !== undefined ? (body.content.trim() || null) : undefined,
+      type: body.type,
       incrementVersion: body.incrementVersion,
+      createdByType: auth.type,
+      createdByUuid: auth.actorUuid,
     });
 
     return success(updated);
@@ -110,7 +114,11 @@ export const DELETE = withErrorHandler<{ uuid: string }>(
       return errors.notFound("Document");
     }
 
-    await deleteDocument(document.uuid);
+    await deleteDocument(document.uuid, {
+      companyUuid: auth.companyUuid,
+      actorUuid: auth.actorUuid,
+      actorType: auth.type,
+    });
     return success({ deleted: true });
   }
 );

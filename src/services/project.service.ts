@@ -20,6 +20,11 @@ import { ApiError } from "@/lib/api-handler";
 import { requireGroupOperation } from "@/services/project-group-access.service";
 import { lockGroups } from "@/services/project-group-mutation.service";
 import { lockProjectAccess } from "@/services/project-access-preview.service";
+import {
+  WORKFLOW_TYPES,
+  resolveWorkflowSettingsUpdate,
+  type WorkflowType,
+} from "@/lib/workflow-settings";
 
 export interface ProjectListParams {
   companyUuid: string;
@@ -123,9 +128,14 @@ export async function logProjectCreated(
   return publish;
 }
 
+export { WORKFLOW_TYPES, resolveWorkflowSettingsUpdate };
+export type { WorkflowType };
+
 export interface ProjectUpdateParams {
   name?: string;
   description?: string | null;
+  documentFirstEnabled?: boolean;
+  defaultWorkflowType?: WorkflowType | string;
 }
 
 // List projects query
@@ -172,6 +182,8 @@ export async function getProject(companyUuid: string, uuid: string) {
       name: true,
       description: true,
       groupUuid: true,
+      documentFirstEnabled: true,
+      defaultWorkflowType: true,
       createdAt: true,
       updatedAt: true,
       _count: {
@@ -240,6 +252,8 @@ export async function createProject({
         description: true,
         groupUuid: true,
         visibility: true,
+        documentFirstEnabled: true,
+        defaultWorkflowType: true,
         createdAt: true,
         updatedAt: true,
       },
@@ -276,15 +290,35 @@ export async function updateProject(companyUuid: string, uuid: string, data: Pro
   });
   if (!project) return null;
 
+  const { documentFirstEnabled, defaultWorkflowType, ...rest } = data;
+  const hasWorkflowSettings =
+    documentFirstEnabled !== undefined || defaultWorkflowType !== undefined;
+
   return prisma.$transaction(async (tx) => {
     await lockProjectManagement(tx, companyUuid, uuid, auth);
+    let workflowSettings: { documentFirstEnabled?: boolean; defaultWorkflowType?: string } = {};
+    if (hasWorkflowSettings) {
+      const current = await tx.project.findFirst({
+        where: { uuid: project.uuid, companyUuid },
+        select: { documentFirstEnabled: true, defaultWorkflowType: true },
+      });
+      workflowSettings = resolveWorkflowSettingsUpdate(
+        {
+          documentFirstEnabled: current?.documentFirstEnabled ?? false,
+          defaultWorkflowType: current?.defaultWorkflowType ?? "idea_first",
+        },
+        { documentFirstEnabled, defaultWorkflowType },
+      );
+    }
     return tx.project.update({
       where: { uuid: project.uuid },
-      data,
+      data: { ...rest, ...workflowSettings },
       select: {
         uuid: true,
         name: true,
         description: true,
+        documentFirstEnabled: true,
+        defaultWorkflowType: true,
         createdAt: true,
         updatedAt: true,
       },

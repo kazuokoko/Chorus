@@ -147,6 +147,16 @@ export const NOTIFICATION_ACTION_TO_TURN_TRIGGER: Record<string, TurnTrigger> = 
   idea_claimed: "task_assigned",
   proposal_approved: "task_assigned",
   proposal_rejected: "task_assigned",
+  // Document-first workflow canonical trigger (one trigger for all 8
+  // agent-actionable document workflow actions).
+  document_workflow_survey_requested: "document_workflow",
+  document_workflow_elaboration_answered: "document_workflow",
+  document_workflow_survey_approved: "document_workflow",
+  document_workflow_changes_requested: "document_workflow",
+  document_workflow_proposal_rejected: "document_workflow",
+  document_workflow_proposal_revoked: "document_workflow",
+  document_workflow_proposal_closed: "document_workflow",
+  document_workflow_implementation_started: "document_workflow",
 };
 
 /**
@@ -217,6 +227,7 @@ const IDEA_SESSION_ORIGIN_UPGRADE_TRIGGERS = new Set<TurnTrigger>([
 const RESIDUAL_CWD_UPGRADE_TRIGGERS = new Set<TurnTrigger>([
   ...IDEA_SESSION_ORIGIN_UPGRADE_TRIGGERS,
   "mentioned",
+  "document_workflow",
 ]);
 
 /**
@@ -234,31 +245,196 @@ async function logicalAssignee(
   return null;
 }
 
+// ===== Document-first workflow routing helpers =====
+//
+// Document-first workflows deliberately have no synthetic Idea: the run is keyed on
+// its Document (`document:<documentUuid>`) and never populates `directIdeaUuid`.
+// Wakes can target the run directly, or target a Document / Proposal / Task that
+// resolves back to a run. The helpers below are the single reverse-resolution path
+// shared by pin resolution, session-anchor derivation and session-origin lookup.
+interface DocumentWorkflowRunRouteRow {
+  uuid: string;
+  documentUuid: string;
+  assigneeType: string;
+  assigneeUuid: string;
+  cwdSource: string | null;
+  cwdHost: string | null;
+  runtimeCwd: string | null;
+}
+
+interface DocumentWorkflowRouteContext {
+  documentUuid: string;
+  run: DocumentWorkflowRunRouteRow | null;
+  task?: { assigneeType: string | null; assigneeUuid: string | null } | null;
+}
+
+const DOCUMENT_WORKFLOW_RUN_ROUTE_SELECT = {
+  uuid: true,
+  documentUuid: true,
+  assigneeType: true,
+  assigneeUuid: true,
+  cwdSource: true,
+  cwdHost: true,
+  runtimeCwd: true,
+} as const;
+
+async function findDocumentWorkflowRunRoute(
+  companyUuid: string,
+  runUuid: string | null | undefined,
+): Promise<DocumentWorkflowRunRouteRow | null> {
+  if (!runUuid) return null;
+  // Optional chaining keeps dependency-light unit doubles without the new model
+  // working exactly like a missing row (production always has the generated model).
+  const found = await prisma.documentWorkflowRun?.findFirst?.({
+    where: { uuid: runUuid, companyUuid },
+    select: DOCUMENT_WORKFLOW_RUN_ROUTE_SELECT,
+  });
+  return found ?? null;
+}
+
+/**
+ * Resolve a wake entity to its linked document-first workflow context, or null for
+ * idea-first / standalone entities. Reverse resolution is deterministic:
+ *   - run         → the run itself
+ *   - document    → latest non-terminal run of the document
+ *   - proposal    → proposal.documentWorkflowRunUuid (linked document-first only)
+ *   - task        → task.proposalUuid → Proposal.documentWorkflowRunUuid
+ */
+async function resolveDocumentWorkflowRoute(
+  ctx: Pick<WakeNotificationContext, "companyUuid" | "entityType" | "entityUuid" | "action">,
+): Promise<DocumentWorkflowRouteContext | null> {
+  if (ctx.entityType === "document_workflow_run") {
+    const run = await findDocumentWorkflowRunRoute(ctx.companyUuid, ctx.entityUuid);
+    return run ? { documentUuid: run.documentUuid, run } : null;
+  }
+
+  if (ctx.entityType === "document") {
+    const run = (await prisma.documentWorkflowRun?.findFirst?.({
+      where: {
+        companyUuid: ctx.companyUuid,
+        documentUuid: ctx.entityUuid,
+        status: { notIn: ["done", "cancelled"] },
+      },
+      orderBy: { createdAt: "desc" },
+      select: DOCUMENT_WORKFLOW_RUN_ROUTE_SELECT,
+    })) ?? null;
+    if (run) return { documentUuid: run.documentUuid, run };
+    return ctx.action.startsWith("document_workflow_")
+      ? { documentUuid: ctx.entityUuid, run: null }
+      : null;
+  }
+
+  if (ctx.entityType === "proposal") {
+    const proposal = await prisma.proposal?.findFirst?.({
+      where: { uuid: ctx.entityUuid, companyUuid: ctx.companyUuid },
+      select: { workflowType: true, documentWorkflowRunUuid: true },
+    });
+    if (
+      !proposal?.documentWorkflowRunUuid ||
+      (proposal.workflowType && proposal.workflowType !== "document_first")
+    ) {
+      return null;
+    }
+    const run = await findDocumentWorkflowRunRoute(
+      ctx.companyUuid,
+      proposal.documentWorkflowRunUuid,
+    );
+    return run ? { documentUuid: run.documentUuid, run } : null;
+  }
+
+  if (ctx.entityType === "task") {
+    const task = await prisma.task.findFirst({
+      where: { uuid: ctx.entityUuid, companyUuid: ctx.companyUuid },
+      select: { assigneeType: true, assigneeUuid: true, proposalUuid: true },
+    });
+    if (!task?.proposalUuid) return null;
+    const proposal = await prisma.proposal?.findFirst?.({
+      where: { uuid: task.proposalUuid, companyUuid: ctx.companyUuid },
+      select: { workflowType: true, documentWorkflowRunUuid: true },
+    });
+    if (
+      !proposal?.documentWorkflowRunUuid ||
+      (proposal.workflowType && proposal.workflowType !== "document_first")
+    ) {
+      return null;
+    }
+    const run = await findDocumentWorkflowRunRoute(
+      ctx.companyUuid,
+      proposal.documentWorkflowRunUuid,
+    );
+    if (!run) return null;
+    return {
+      documentUuid: run.documentUuid,
+      run,
+      task: { assigneeType: task.assigneeType ?? null, assigneeUuid: task.assigneeUuid ?? null },
+    };
+  }
+
+  return null;
+}
+
+function scopedAnchorKind(kind: string): boolean {
+  return kind === "task" || kind === "review" || kind === "document";
+}
+
 /** First-match purpose routing; connection selection remains independent of the anchor. */
 export async function resolveWakeSessionAnchor(
   ctx: WakeNotificationContext,
   directIdeaUuid: string | null,
 ): Promise<string> {
-  if (!directIdeaUuid) return ctx.entityUuid;
-  if (["human_instruction", "idea_creation_requested", "research_requested"].includes(ctx.action)) {
-    return directIdeaUuid;
-  }
-  if (ctx.sessionAnchorHint) {
-    if (ctx.sessionAnchorHint === "idea") return directIdeaUuid;
-    const hint = parseSessionAnchor(ctx.sessionAnchorHint, directIdeaUuid);
-    if (
-      (hint.kind === "task" || hint.kind === "review") &&
-      await resolveDirectIdeaUuid(ctx.companyUuid, hint.entityType, hint.entityUuid) === directIdeaUuid
-    ) {
-      return hint.sessionId;
+  // Document-first routing runs BEFORE both the direct-Idea hint/fallback and the
+  // no-direct-Idea fallback. Orchestration wakes (run/document/proposal, plus task wakes
+  // addressed to the run orchestrator) share the stable document session; task
+  // implementation wakes for a task's logical assignee are task-scoped. `directIdeaUuid`
+  // stays null and is never populated with a document UUID, even when an internal
+  // Document also resolves an idea lineage through its source Proposal.
+  const documentWorkflow =
+    directIdeaUuid === null ||
+    ctx.entityType === "document_workflow_run" ||
+    ctx.entityType === "document" ||
+    ctx.action.startsWith("document_workflow_")
+      ? await resolveDocumentWorkflowRoute(ctx)
+      : null;
+  if (documentWorkflow) {
+    if (ctx.entityType === "task" && documentWorkflow.task) {
+      const taskAssignee = await logicalAssignee(ctx.companyUuid, documentWorkflow.task);
+      const runAssignee = documentWorkflow.run
+        ? await logicalAssignee(ctx.companyUuid, documentWorkflow.run)
+        : null;
+      if (
+        taskAssignee === ctx.recipientUuid &&
+        (runAssignee !== ctx.recipientUuid ||
+          ["task_assigned", "task_reopened"].includes(ctx.action))
+      ) {
+        return formatSessionAnchor("task", "task", ctx.entityUuid);
+      }
     }
-    // A bad hint falls straight to the Idea, never through task ownership.
-    turnLogger.warn(
-      { sessionAnchorHint: ctx.sessionAnchorHint, directIdeaUuid, companyUuid: ctx.companyUuid },
-      "Invalid wake session anchor hint; using Idea session",
-    );
-    return directIdeaUuid;
+    return formatSessionAnchor("document", "document", documentWorkflow.documentUuid);
   }
+
+  if (directIdeaUuid) {
+    if (["human_instruction", "idea_creation_requested", "research_requested"].includes(ctx.action)) {
+      return directIdeaUuid;
+    }
+    if (ctx.sessionAnchorHint) {
+      if (ctx.sessionAnchorHint === "idea") return directIdeaUuid;
+      const hint = parseSessionAnchor(ctx.sessionAnchorHint, directIdeaUuid);
+      if (
+        (hint.kind === "task" || hint.kind === "review") &&
+        await resolveDirectIdeaUuid(ctx.companyUuid, hint.entityType, hint.entityUuid) === directIdeaUuid
+      ) {
+        return hint.sessionId;
+      }
+      // A bad hint falls straight to the Idea, never through task ownership.
+      turnLogger.warn(
+        { sessionAnchorHint: ctx.sessionAnchorHint, directIdeaUuid, companyUuid: ctx.companyUuid },
+        "Invalid wake session anchor hint; using Idea session",
+      );
+      return directIdeaUuid;
+    }
+  }
+
+  if (!directIdeaUuid) return ctx.entityUuid;
   if (ctx.entityType === "task") {
     const task = await prisma.task.findFirst({
       where: { companyUuid: ctx.companyUuid, uuid: ctx.entityUuid },
@@ -392,6 +568,43 @@ function makePinnedTarget(
 }
 
 /**
+ * Resolve a document-first run's assignee and persisted cwd metadata into a HARD pin.
+ * `agent_instance` assignments obey the same-agent guard; bare-agent runs only create
+ * a cwd pin when their resolved target metadata identifies a real host/cwd.
+ */
+async function resolveDocumentWorkflowRunPin(
+  ctx: WakeNotificationContext,
+  run: DocumentWorkflowRunRouteRow,
+): Promise<PinnedTarget | null> {
+  if (run.assigneeType === "agent_instance" && run.assigneeUuid) {
+    const place = await resolveInstancePlace(ctx.companyUuid, run.assigneeUuid);
+    if (!place || place.agentUuid !== ctx.recipientUuid) return null;
+    return run.runtimeCwd
+      ? {
+          host: run.cwdHost?.trim() ? run.cwdHost : place.host,
+          cwd: null,
+          runtimeCwd: run.runtimeCwd,
+          soft: false,
+        }
+      : makePinnedTarget(place.host, place.cwd, false);
+  }
+  if (
+    run.assigneeType === "agent" &&
+    (!run.assigneeUuid || run.assigneeUuid === ctx.recipientUuid) &&
+    (run.cwdSource === "registered_instance" || run.cwdSource === "project_fixed") &&
+    run.cwdHost
+  ) {
+    return {
+      host: run.cwdHost,
+      cwd: null,
+      runtimeCwd: run.runtimeCwd,
+      soft: false,
+    };
+  }
+  return null;
+}
+
+/**
  * Resolve the wake's pinned target instance — the durable `(host, cwd)` an owner chose
  * (cwd-addressable instances) — or null when the wake carries no pin. DEC-5 (SCOPED): THIS
  * resolver NEVER infers cwd from the project; its ONLY pin sources are the explicit owner
@@ -462,6 +675,21 @@ async function resolvePinnedTarget(
     return makePinnedTarget(ctx.pinnedHost, ctx.pinnedCwd, false);
   }
 
+  // Document-first run pin: its assignee is agent/agent_instance. An
+  // agent_instance assignee is a HARD pin with the same-agent guard; a bare
+  // agent run with resolved cwdSource/cwdHost/runtimeCwd is also a hard cwd
+  // target equivalent (tech design §D6). Reverse resolution also covers the
+  // Document → run, Proposal → run and (below) Task → proposal → run paths.
+  if (ctx.entityType !== "task") {
+    const documentWorkflow = await resolveDocumentWorkflowRoute(ctx);
+    if (documentWorkflow) {
+      return documentWorkflow.run
+        ? resolveDocumentWorkflowRunPin(ctx, documentWorkflow.run)
+        : null;
+    }
+    if (ctx.entityType === "document_workflow_run") return null;
+  }
+
   // Steps 2-3 are assignment lineage and only make sense for a lineage-walkable entity.
   // Every other wake (human_instruction, or a non-lineage entityType such as a comment)
   // carries no assignment pin → online-first.
@@ -496,6 +724,17 @@ async function resolvePinnedTarget(
           : makePinnedTarget(place.host, place.cwd, false);
         if (pin) return pin;
       }
+    }
+  }
+
+  // Document-first task wakes: after the task's own override, inherit the linked
+  // run's pin (same-agent guarded) when the Task belongs to a document-first proposal.
+  if (ctx.entityType === "task") {
+    const documentWorkflow = await resolveDocumentWorkflowRoute(ctx);
+    if (documentWorkflow) {
+      return documentWorkflow.run
+        ? resolveDocumentWorkflowRunPin(ctx, documentWorkflow.run)
+        : null;
     }
   }
 
@@ -736,16 +975,21 @@ function selectOriginConnection(
  * already resolved by the caller. A query failure propagates to the caller's
  * failure-isolation guard.
  */
-export async function resolveIdeaSessionOriginTarget(
+export async function resolveSessionOriginTarget(
   companyUuid: string,
   agentUuid: string,
-  directIdeaUuid: string | null,
+  sessionId: string | null,
   connections: ConnectionView[],
+  options: { requireNullDirectIdea?: boolean } = {},
 ): Promise<ConnectionView | null> {
-  if (!directIdeaUuid) return null;
-  // The idea-anchored session's business key is its directIdeaUuid (sessionId === idea).
+  if (!sessionId) return null;
   const session = await prisma.daemonSession.findFirst({
-    where: { companyUuid, agentUuid, sessionId: directIdeaUuid },
+    where: {
+      companyUuid,
+      agentUuid,
+      sessionId,
+      ...(options.requireNullDirectIdea ? { directIdeaUuid: null } : {}),
+    },
     select: { originConnectionUuid: true },
   });
   if (!session) return null;
@@ -757,6 +1001,17 @@ export async function resolveIdeaSessionOriginTarget(
         c.uuid === session.originConnectionUuid && c.effectiveStatus === "online",
     ) ?? null
   );
+}
+
+export async function resolveIdeaSessionOriginTarget(
+  companyUuid: string,
+  agentUuid: string,
+  directIdeaUuid: string | null,
+  connections: ConnectionView[],
+): Promise<ConnectionView | null> {
+  if (!directIdeaUuid) return null;
+  // The idea-anchored session's business key is its directIdeaUuid (sessionId === idea).
+  return resolveSessionOriginTarget(companyUuid, agentUuid, directIdeaUuid, connections);
 }
 
 /**
@@ -894,6 +1149,29 @@ export async function createTurnAndResolveTarget(
         ctx.entityUuid,
       );
     }
+    // A document-first wake is never idea-anchored, even when an internal Document
+    // carries an idea lineage through its source Proposal (PRD Journey J1). Normalize
+    // before document-anchor derivation, origin lookup, and session persistence so
+    // `directIdeaUuid` stays null for the whole document-first contract.
+    if (
+      directIdeaUuid !== null &&
+      (ctx.entityType === "document_workflow_run" ||
+        ctx.entityType === "document" ||
+        ctx.action.startsWith("document_workflow_")) &&
+      await resolveDocumentWorkflowRoute(ctx)
+    ) {
+      directIdeaUuid = null;
+    }
+    // Derive the document-first business anchor BEFORE the session-origin lookup so a
+    // document-first wake can reuse its existing `document:<uuid>` / `task:<uuid>` origin
+    // even when `directIdeaUuid` is null (tech design §D6). Idea-anchored wakes keep
+    // their existing deferred derivation so an offline pin never touches ownership reads.
+    let sessionId: string | null = null;
+    let anchor: ReturnType<typeof parseSessionAnchor> | null = null;
+    if (directIdeaUuid === null) {
+      sessionId = await resolveWakeSessionAnchor(ctx, directIdeaUuid);
+      anchor = parseSessionAnchor(sessionId, directIdeaUuid);
+    }
 
     // (4) Idea-session-origin upgrade for AUTONOMOUS idea-anchored wakes (the family in
     // IDEA_SESSION_ORIGIN_UPGRADE_TRIGGERS: task_assigned — into which proposal_approved /
@@ -915,14 +1193,24 @@ export async function createTurnAndResolveTarget(
       RESIDUAL_CWD_UPGRADE_TRIGGERS.has(trigger) &&
       selection.kind === "online_first"
     ) {
-      const ideaTarget = await resolveIdeaSessionOriginTarget(
-        ctx.companyUuid,
-        ctx.recipientUuid,
-        directIdeaUuid,
-        connections,
-      );
-      if (ideaTarget) {
-        selection = { kind: "directed", connection: ideaTarget };
+      const originTarget = directIdeaUuid
+        ? await resolveIdeaSessionOriginTarget(
+            ctx.companyUuid,
+            ctx.recipientUuid,
+            directIdeaUuid,
+            connections,
+          )
+        : anchor && scopedAnchorKind(anchor.kind) && sessionId
+          ? await resolveSessionOriginTarget(
+              ctx.companyUuid,
+              ctx.recipientUuid,
+              sessionId,
+              connections,
+              { requireNullDirectIdea: anchor.kind === "document" },
+            )
+          : null;
+      if (originTarget) {
+        selection = { kind: "directed", connection: originTarget };
       }
     }
 
@@ -1074,23 +1362,34 @@ export async function createTurnAndResolveTarget(
     // offline / none) never stamps a runtime cwd (broadcast → the daemon uses each connection's
     // own bound cwd), so it stays null there.
     const runtimeCwd = pin?.runtimeCwd ?? null;
-    const sessionId = await resolveWakeSessionAnchor(ctx, directIdeaUuid);
-    const anchor = parseSessionAnchor(sessionId, directIdeaUuid);
-    const scoped = anchor.kind === "task" || anchor.kind === "review";
-    const ideaSession = scoped && !pin && directIdeaUuid
+    if (sessionId === null || anchor === null) {
+      sessionId = await resolveWakeSessionAnchor(ctx, directIdeaUuid);
+      anchor = parseSessionAnchor(sessionId, directIdeaUuid);
+    }
+    const resolvedSessionId = sessionId;
+    const resolvedAnchor = anchor;
+    const scoped = scopedAnchorKind(resolvedAnchor.kind);
+    const sessionOriginKey = directIdeaUuid ?? (scoped ? resolvedSessionId : null);
+    const ideaSession = scoped && !pin && sessionOriginKey
       ? await prisma.daemonSession.findFirst({
-          where: { companyUuid: ctx.companyUuid, agentUuid: ctx.recipientUuid, sessionId: directIdeaUuid },
+          where: { companyUuid: ctx.companyUuid, agentUuid: ctx.recipientUuid, sessionId: sessionOriginKey },
           select: { originConnectionUuid: true, runtimeCwd: true },
         }) : null;
     const inheritedCwd = ideaSession?.originConnectionUuid === origin.uuid ? ideaSession.runtimeCwd : null;
     const directedRuntimeCwd = inheritedCwd ?? (directed ? runtimeCwd ?? origin.cwd ?? null : runtimeCwd);
     let title: string | undefined;
-    if (anchor.kind === "task" || anchor.kind === "review") {
-      const where = { companyUuid: ctx.companyUuid, uuid: anchor.entityUuid };
-      const target = anchor.entityType === "task" ? await prisma.task.findFirst({ where, select: { title: true } })
-        : anchor.entityType === "proposal" ? await prisma.proposal.findFirst({ where, select: { title: true } })
+    if (resolvedAnchor.kind === "task" || resolvedAnchor.kind === "review") {
+      const where = { companyUuid: ctx.companyUuid, uuid: resolvedAnchor.entityUuid };
+      const target = resolvedAnchor.entityType === "task" ? await prisma.task.findFirst({ where, select: { title: true } })
+        : resolvedAnchor.entityType === "proposal" ? await prisma.proposal?.findFirst?.({ where, select: { title: true } })
         : await prisma.idea.findFirst({ where, select: { title: true } });
-      if (target?.title) title = `${anchor.kind === "task" ? "Task" : "Review"}: ${target.title}`.slice(0, 200);
+      if (target?.title) title = `${resolvedAnchor.kind === "task" ? "Task" : "Review"}: ${target.title}`.slice(0, 200);
+    } else if (resolvedAnchor.kind === "document") {
+      const doc = await prisma.document?.findFirst?.({
+        where: { companyUuid: ctx.companyUuid, uuid: resolvedAnchor.entityUuid },
+        select: { title: true },
+      });
+      if (doc?.title) title = `Document: ${doc.title}`.slice(0, 200);
     }
 
     // (5) Session business key — ONE conversation per idea per agent (fix idea 2ddd1d11:
@@ -1127,7 +1426,7 @@ export async function createTurnAndResolveTarget(
         where: {
           companyUuid: ctx.companyUuid,
           agentUuid: ctx.recipientUuid,
-          sessionId,
+          sessionId: resolvedSessionId,
         },
         select: { uuid: true, originConnectionUuid: true },
       });
@@ -1156,7 +1455,7 @@ export async function createTurnAndResolveTarget(
     const session = await resolveOrCreateSession({
       companyUuid: ctx.companyUuid,
       agentUuid: ctx.recipientUuid,
-      sessionId,
+      sessionId: resolvedSessionId,
       directIdeaUuid: sessionDirectIdeaUuid,
       ...(title ? { title } : {}),
       originConnectionUuid: origin.uuid,
@@ -1211,7 +1510,7 @@ export async function createTurnAndResolveTarget(
       });
       return {
         turn,
-        sessionId,
+        sessionId: resolvedSessionId,
         wakeContext,
         targetConnectionUuid: origin.uuid,
         runtimeCwd: effectiveRuntimeCwd,
@@ -1219,7 +1518,7 @@ export async function createTurnAndResolveTarget(
       };
     }
 
-    return { turn, sessionId, wakeContext, targetConnectionUuid: null, runtimeCwd: null, suppressWake: false };
+    return { turn, sessionId: resolvedSessionId, wakeContext, targetConnectionUuid: null, runtimeCwd: null, suppressWake: false };
   } catch (error) {
     // VISIBLE failure (repo "no silent errors"): log with full context but DO NOT
     // rethrow — the notification was already created and must not be aborted by a

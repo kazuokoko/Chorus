@@ -10,6 +10,7 @@ import * as ideaService from "@/services/idea.service";
 import * as proposalService from "@/services/proposal.service";
 import { TASK_DRAFT_KINDS, type TaskDraftKind } from "@/types/task-draft";
 import * as documentService from "@/services/document.service";
+import * as documentWorkflowService from "@/services/document-workflow.service";
 import * as taskService from "@/services/task.service";
 import * as referenceArtifactService from "@/services/reference-artifact.service";
 import {
@@ -190,10 +191,11 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         description: z.string().optional().describe("Proposal description"),
         inputType: z.enum(["idea", "document"]).describe("Input source type"),
         inputUuids: zArray(z.string()).describe("Input UUID list"),
+        documentWorkflowRunUuid: z.string().optional().describe("Optional linked DocumentWorkflowRun UUID (document_first). Requires document:write capability; the linked run's survey must already be approved and its normalized input document must be in inputUuids."),
         references: zArray(referenceInlineItemSchema).optional().describe("Optional reference artifacts to attach to the new proposal (fail-soft per item)"),
       }),
     },
-    async ({ projectUuid, title, description, inputType, inputUuids, references }) => {
+    async ({ projectUuid, title, description, inputType, inputUuids, documentWorkflowRunUuid, references }) => {
       // Validate project exists
       if (!(await projectExists(auth.companyUuid, projectUuid))) {
         return { content: [{ type: "text", text: "Project not found" }], isError: true };
@@ -226,6 +228,20 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
           : "";
       }
 
+      if (documentWorkflowRunUuid) {
+        if (inputType !== "document") {
+          return { content: [{ type: "text", text: "documentWorkflowRunUuid requires inputType=document" }], isError: true };
+        }
+        if (!hasPermission(auth, "document:write")) {
+          return { content: [{ type: "text", text: "Missing agent capability: document:write (required to link a document workflow run)" }], isError: true };
+        }
+        try {
+          await requireProjectAccess(auth, projectUuid, "editor");
+        } catch (e) {
+          return { content: [{ type: "text", text: e instanceof Error ? e.message : "Insufficient project access" }], isError: true };
+        }
+      }
+
       const proposal = await proposalService.createProposal({
         companyUuid: auth.companyUuid,
         projectUuid,
@@ -235,6 +251,9 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         inputUuids,
         createdByUuid: auth.actorUuid,
         createdByType: "agent",
+        ...(documentWorkflowRunUuid
+          ? { documentWorkflowRunUuid, workflowType: "document_first" }
+          : {}),
       });
 
       // Inline references (Thread C): materialize AFTER the proposal row exists
@@ -375,28 +394,36 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     "document:write",
     "chorus_pm_update_document",
     {
-      description: "Update document content (increments version number)",
+      description: "Update document content (increments version number). Supports an optional validated editable type change (prd, tech_design, adr, spec, guide).",
       inputSchema: z.object({
         documentUuid: z.string().describe("Document UUID"),
         title: z.string().optional().describe("New title"),
         content: z.string().optional().describe("New content (Markdown)"),
+        type: z.enum(["prd", "tech_design", "adr", "spec", "guide"]).optional().describe("New editable document type"),
       }),
     },
-    async ({ documentUuid, title, content }) => {
+    async ({ documentUuid, title, content, type }) => {
       const doc = await documentService.getDocument(auth.companyUuid, documentUuid);
       if (!doc) {
         return { content: [{ type: "text", text: "Document not found" }], isError: true };
       }
 
+      try {
       const updated = await documentService.updateDocument(documentUuid, {
         title,
         content,
+        type,
         incrementVersion: true,
+        createdByType: "agent",
+        createdByUuid: auth.actorUuid,
       });
 
       return {
-        content: [{ type: "text", text: JSON.stringify({ uuid: updated.uuid, version: updated.version }, null, 2) }],
+        content: [{ type: "text", text: JSON.stringify({ uuid: updated.uuid, version: updated.version, type: updated.type }, null, 2) }],
       };
+      } catch (error) {
+        return { content: [{ type: "text", text: `Failed to update document: ${error instanceof Error ? error.message : "Unknown error"}` }], isError: true };
+      }
     }
   );
 
@@ -1305,7 +1332,8 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
       const updated = await proposalService.rejectProposal(
         proposalUuid,
         auth.actorUuid,
-        reviewNote
+        reviewNote,
+        auth.type
       );
 
       await activityService.createActivity({
@@ -1356,7 +1384,8 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         proposal.uuid,
         auth.companyUuid,
         auth.actorUuid,
-        reviewNote
+        reviewNote,
+        auth.type
       );
 
       await activityService.createActivity({
@@ -1445,6 +1474,154 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
           content: [{ type: "text", text: `Failed to create Idea: ${error instanceof Error ? error.message : "Unknown error"}` }],
           isError: true,
         };
+      }
+    }
+  );
+
+  // ===== Document-First Workflow Tools =====
+
+  const documentWorkflowQuestionSchema = z.object({
+    id: z.string().describe("Unique question identifier"),
+    text: z.string().describe("Question text"),
+    category: z.enum(["functional", "non_functional", "business_context", "technical_context", "user_scenario", "scope"]).describe("Question category"),
+    options: zArray(z.object({
+      id: z.string().describe("Option identifier"),
+      label: z.string().describe("Option label"),
+      description: z.string().optional().describe("Option description"),
+    })).describe("Answer options (2-5). Do NOT include an 'Other' option — the UI adds a free-text 'Other' automatically."),
+    required: z.boolean().optional().describe("Whether the question is required (default: true)"),
+  });
+
+  // chorus_pm_start_document_workflow - Start a document-first workflow run
+  registerPermissionedTool(
+    server,
+    auth,
+    "document:write",
+    "chorus_pm_start_document_workflow",
+    {
+      description: "Start a document-first workflow run on a Document. Requires document-first capability enabled on the project. If assignee is omitted defaults to the calling agent. document_and_code requires an online execution target with resolved host+cwd (explicit agent instance or project-fixed cwd). Human assignees (assigneeType=user) are rejected in v1.",
+      inputSchema: z.object({
+        projectUuid: z.string().describe("Project UUID"),
+        documentUuid: z.string().describe("Document UUID"),
+        surveyScope: z.enum(["document_only", "document_and_code"]).describe("Survey scope"),
+        assigneeType: z.enum(["agent", "agent_instance"]).optional().describe("Orchestrator assignee type (default agent; user is not supported)"),
+        assigneeUuid: z.string().optional().describe("Orchestrator agent/agent_instance UUID (defaults to the calling agent)"),
+        repoScanConfig: z.record(z.string(), z.unknown()).optional().describe("Optional repo scan config include/exclude/depth/cwdHint"),
+      }),
+    },
+    async ({ projectUuid, documentUuid, surveyScope, assigneeType, assigneeUuid, repoScanConfig }) => {
+      const resolvedType = assigneeType ?? "agent";
+      const resolvedUuid = assigneeUuid ?? (resolvedType === "agent" ? auth.actorUuid : undefined);
+      if (!resolvedUuid) {
+        return { content: [{ type: "text", text: "assigneeUuid is required for assigneeType=agent_instance" }], isError: true };
+      }
+      try {
+        const run = await documentWorkflowService.startDocumentWorkflow({
+          companyUuid: auth.companyUuid,
+          projectUuid,
+          documentUuid,
+          surveyScope,
+          assigneeType: resolvedType,
+          assigneeUuid: resolvedUuid,
+          repoScanConfig: repoScanConfig ?? null,
+          auth,
+          actorUserUuid: auth.ownerUuid ?? null,
+          createdByType: "agent",
+          createdByUuid: auth.actorUuid,
+        });
+        return { content: [{ type: "text", text: JSON.stringify(run, null, 2) }] };
+      } catch (error) {
+        return { content: [{ type: "text", text: `Failed to start document workflow: ${error instanceof Error ? error.message : "Unknown error"}` }], isError: true };
+      }
+    }
+  );
+
+  // chorus_pm_update_document_workflow_survey - Record survey findings/report/repo attestation
+  registerPermissionedTool(
+    server,
+    auth,
+    "document:write",
+    "chorus_pm_update_document_workflow_survey",
+    {
+      description: "Record agent-attested survey artifacts for a document workflow run: structured findings, survey report, and repo scan attestation (metadata/path hashes only — never upload file contents or secrets). Caller must be the run's assigned orchestrator agent; run must be surveying or clarifying.",
+      inputSchema: z.object({
+        runUuid: z.string().describe("Document workflow run UUID"),
+        findings: z.unknown().optional().describe("Structured survey findings (scope understood, existing implementation, missing pieces, contradictions, ambiguities, assumptions, risks, recommended normalized changes)"),
+        surveyReport: z.string().optional().describe("Survey report (Markdown)"),
+        repoSnapshot: z.unknown().optional().describe("Repo scan attestation metadata (cwd/host, commit hash, branch, scannedAt, file count, manifest hash, evidence paths, exclusions) — no file contents/secrets"),
+      }),
+    },
+    async ({ runUuid, findings, surveyReport, repoSnapshot }) => {
+      try {
+        const run = await documentWorkflowService.recordDocumentSurvey({
+          companyUuid: auth.companyUuid,
+          runUuid,
+          actorUuid: auth.actorUuid,
+          findings,
+          surveyReport,
+          repoSnapshot,
+        });
+        return { content: [{ type: "text", text: JSON.stringify(run, null, 2) }] };
+      } catch (error) {
+        return { content: [{ type: "text", text: `Failed to update document workflow survey: ${error instanceof Error ? error.message : "Unknown error"}` }], isError: true };
+      }
+    }
+  );
+
+  // chorus_pm_submit_document_survey - Submit normalized survey for human gate
+  registerPermissionedTool(
+    server,
+    auth,
+    "document:write",
+    "chorus_pm_submit_document_survey",
+    {
+      description: "Submit the normalized document-first survey for human review. Requires: caller is the run's assigned orchestrator agent, no pending conflict elaboration round, a non-empty surveyReport, and the Document type normalized to tech_design or spec. Always appends a normalized_output DocumentVersion snapshot and moves the run to survey_review.",
+      inputSchema: z.object({
+        runUuid: z.string().describe("Document workflow run UUID"),
+      }),
+    },
+    async ({ runUuid }) => {
+      try {
+        const run = await documentWorkflowService.submitDocumentSurvey({
+          companyUuid: auth.companyUuid,
+          runUuid,
+          actorUuid: auth.actorUuid,
+          actorType: "agent",
+        });
+        return { content: [{ type: "text", text: JSON.stringify(run, null, 2) }] };
+      } catch (error) {
+        return { content: [{ type: "text", text: `Failed to submit document survey: ${error instanceof Error ? error.message : "Unknown error"}` }], isError: true };
+      }
+    }
+  );
+
+  // chorus_pm_start_document_workflow_elaboration - Open conflict-elaboration round on a run
+  registerPermissionedTool(
+    server,
+    auth,
+    "document:write",
+    "chorus_pm_start_document_workflow_elaboration",
+    {
+      description: "Open a conflict-elaboration round on a document workflow run (surveying -> clarifying). At most one pending round per run. Caller must be the run's assigned orchestrator agent. When the human answers all required questions the run auto-resumes to surveying and wakes the agent (no idea resolve/verify step).",
+      inputSchema: z.object({
+        runUuid: z.string().describe("Document workflow run UUID"),
+        depth: z.enum(["minimal", "standard", "comprehensive"]).describe("Elaboration depth level"),
+        questions: zArray(documentWorkflowQuestionSchema).describe("Questions to ask (1-15 per round)"),
+      }),
+    },
+    async ({ runUuid, depth, questions }) => {
+      try {
+        const round = await documentWorkflowService.startDocumentWorkflowElaboration({
+          companyUuid: auth.companyUuid,
+          runUuid,
+          actorUuid: auth.actorUuid,
+          actorType: "agent",
+          depth,
+          questions: questions as never,
+        });
+        return { content: [{ type: "text", text: JSON.stringify(round, null, 2) }] };
+      } catch (error) {
+        return { content: [{ type: "text", text: `Failed to start document workflow elaboration: ${error instanceof Error ? error.message : "Unknown error"}` }], isError: true };
       }
     }
   );

@@ -18,11 +18,13 @@ const fixture = vi.hoisted(() => {
     { uuid: "task-session", sessionId: "standalone-task", directIdeaUuid: null, runtimeCwd: "/private/task", companyUuid: "company", agentUuid: "agent", originConnectionUuid: "connection", continuable: true },
     { uuid: "comment-session", sessionId: "project-comment", directIdeaUuid: null, runtimeCwd: "/private/comment", companyUuid: "company", agentUuid: "agent", originConnectionUuid: "connection", continuable: true },
     { uuid: "adhoc-session", sessionId: "adhoc-key", directIdeaUuid: null, runtimeCwd: null, companyUuid: "company", agentUuid: "agent", originConnectionUuid: "connection", continuable: true },
+    { uuid: "document-session", sessionId: "document:doc-1", directIdeaUuid: null, runtimeCwd: "/private/doc", companyUuid: "company", agentUuid: "agent", originConnectionUuid: "connection", continuable: true },
   ];
   const turns = [
     { uuid: "task-turn", sessionUuid: "task-session", seq: 1, trigger: "task_assigned", promptText: null, operationPayload: null, status: "pending", session: sessions[0] },
     { uuid: "comment-turn", sessionUuid: "comment-session", seq: 1, trigger: "mentioned", promptText: null, operationPayload: null, status: "pending", session: sessions[1] },
     { uuid: "adhoc-turn", sessionUuid: "adhoc-session", seq: 1, trigger: "human_instruction", promptText: "Hello", operationPayload: null, status: "pending", session: sessions[2] },
+    { uuid: "document-turn", sessionUuid: "document-session", seq: 1, trigger: "document_workflow", promptText: null, operationPayload: null, status: "pending", session: sessions[3] },
   ];
   const sessionMatches = (session: typeof sessions[number], where: Record<string, unknown>) =>
     // `OR` is the isCliLeased gate (notCliLeasedWhere); these fixture sessions hold no CLI lease.
@@ -34,7 +36,8 @@ const fixture = vi.hoisted(() => {
       where.companyUuid === "company" && where.uuid === "project-comment" ? { targetType: "task", targetUuid: "standalone-task" } : null) },
     idea: { findFirst: vi.fn(async () => null) },
     proposal: { findFirst: vi.fn(async () => null) },
-    document: { findFirst: vi.fn(async () => null) },
+    document: { findFirst: vi.fn(async ({ where }: { where: { uuid: string; companyUuid: string } }) =>
+      where.companyUuid === "company" && where.uuid === "doc-1" ? { projectUuid: "private-project" } : null) },
     project: { findFirst: vi.fn(async ({ where }: { where: { uuid: string; companyUuid: string } }) =>
       where.companyUuid === "company" && where.uuid === "private-project"
         ? { uuid: "private-project", companyUuid: "company", visibility: "private", groupUuid: "private-group" } : null) },
@@ -82,7 +85,7 @@ import { GET } from "@/app/api/events/notifications/route";
 beforeEach(() => {
   vi.clearAllMocks();
   fixture.bus.removeAllListeners();
-  fixture.turns.length = 3;
+  fixture.turns.length = 4;
   Object.assign(fixture.state, { groupRole: "editor", localRole: null, ownerUuid: "owner", taskExists: true, notifications: [] });
   fixture.prisma.projectGroupMember.findFirst.mockImplementation(async ({ where }: { where: { role?: string } }) =>
     fixture.state.groupRole && (!where.role || where.role === fixture.state.groupRole)
@@ -184,6 +187,20 @@ describe.each(["task-turn", "comment-turn"])("%s standalone project provenance",
   });
 });
 
+describe("document-scoped session provenance", () => {
+  it("resolves project access from the typed document:<uuid> anchor and withholds it after deletion", async () => {
+    expect(await canAgentReceiveTurn("company", "agent", "document-turn")).toBe(true);
+    // Revoking group access removes both live delivery and reconnect backfill.
+    fixture.state.groupRole = null;
+    expect(await canAgentReceiveTurn("company", "agent", "document-turn")).toBe(false);
+    expect((await pending()).map((t) => t.turnUuid)).not.toContain("document-turn");
+    // Restoring access with the Document gone still withholds provenance (no idea fallback).
+    fixture.state.groupRole = "editor";
+    fixture.prisma.document.findFirst.mockResolvedValueOnce(null);
+    expect(await canAgentReceiveTurn("company", "agent", "document-turn")).toBe(false);
+  });
+});
+
 describe("unanchored session classification", () => {
   it("preserves genuinely projectless ad-hoc human instructions in both paths", async () => {
     fixture.state.groupRole = null;
@@ -195,7 +212,7 @@ describe("unanchored session classification", () => {
     fixture.state.taskExists = false;
     expect(await canAgentReceiveTurn("company", "agent", "task-turn")).toBe(false);
     expect(await canAgentReceiveTurn("company", "agent", "comment-turn")).toBe(false);
-    expect((await pending()).map((t) => t.turnUuid)).toEqual(["adhoc-turn"]);
+    expect((await pending()).map((t) => t.turnUuid)).toEqual(["adhoc-turn", "document-turn"]);
   });
 
   it("withholds a deleted project's human-instruction continuation using existing notification provenance", async () => {
