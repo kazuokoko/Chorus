@@ -48,6 +48,7 @@ model Company {
   daemonDirectoryRequests    DaemonDirectoryRequest[]
   documentVersions           DocumentVersion[]
   documentWorkflowRuns       DocumentWorkflowRun[]
+  projectDocumentTypes       ProjectDocumentType[]
 }
 
 // User (human, OIDC login)
@@ -323,6 +324,7 @@ model Project {
   members              ProjectMember[]
   documentVersions     DocumentVersion[]
   documentWorkflowRuns DocumentWorkflowRun[]
+  projectDocumentTypes ProjectDocumentType[]
 
   // Document-first workflow defaults (tech design §D2): `defaultWorkflowType` is a
   // preselect only — never a capability allowlist. `documentFirstEnabled` is the gate.
@@ -406,6 +408,36 @@ model Idea {
   @@index([status])
   @@index([assigneeUuid])
   @@index([parentUuid])
+}
+
+// Project-scoped custom document type registry. Built-in document types live in
+// code (fixed system types) and are never stored here; custom rows carry a
+// normalized stable key, display metadata, ordering, enabled state and audit
+// fields. Document.type / DocumentVersion.documentType stay plain strings so no
+// data migration is required. `relationMode = "prisma"` — relations are
+// application-level; project deletion cascades via Prisma.
+model ProjectDocumentType {
+  id            Int      @id @default(autoincrement())
+  uuid          String   @unique @default(uuid())
+  companyUuid   String
+  company       Company  @relation(fields: [companyUuid], references: [uuid])
+  projectUuid   String
+  project       Project  @relation(fields: [projectUuid], references: [uuid], onDelete: Cascade)
+  key           String // normalized lowercase canonical key
+  label         String // display label
+  purpose       String // short purpose description shown to humans/agents
+  color         String? // optional presentation metadata
+  icon          String? // optional presentation metadata (icon name)
+  sortOrder     Int      @default(0)
+  enabled       Boolean  @default(true)
+  createdByUuid String
+  updatedByUuid String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([companyUuid, projectUuid, key])
+  @@index([companyUuid, projectUuid, enabled, sortOrder], map: "ProjectDocumentType_catalog_idx")
+  @@index([projectUuid], map: "ProjectDocumentType_projectUuid_idx")
 }
 
 // Document (PRD, tech design, etc. — Proposal output)
