@@ -1,10 +1,22 @@
 # Changelog
 
+## [0.26.2] - 2026-12-19
+
+### Fixed
+
+- **Document type filter tabs**: project document filters are occurrence-driven again — a built-in or custom type tab appears only when at least one project document currently uses that type. Disabled custom types and unknown legacy keys remain visible while they still have documents, while creation, import, and proposal draft pickers continue to expose the complete manual-authorship catalog regardless of current usage.
+
+### Plugin
+
+- **Versions**: Upgrade all seven plugins and four coordinated npm packages to `0.26.2`.
+
+---
+
 ## [0.26.1] - 2026-12-19
 
 ### Fixed
 
-- **Project document type integration**: document creation, import, and proposal draft type pickers now expose the complete manual-authorship catalog — every non-`report` built-in plus every enabled project custom type. Project document filter tabs show the full registered taxonomy even when a type currently has zero documents, while unknown legacy keys appear only when existing documents still use them. Filtering can target disabled custom types so historical documents remain discoverable; creation and type changes still require enabled registered types.
+- **Project document type integration**: document creation, import, and proposal draft type pickers now expose the complete manual-authorship catalog — every non-`report` built-in plus every enabled project custom type. Project document filter tabs in that release showed the full registered taxonomy even when a type currently had zero documents (corrected to occurrence-driven tabs in `0.26.2`), while unknown legacy keys appear only when existing documents still use them. Filtering can target disabled custom types so historical documents remain discoverable; creation and type changes still require enabled registered types.
 - **Agent document classification**: MCP documentation and every plugin skill port now direct agents to call `chorus_get_document_types` and use each type's `purpose` before filing documents, instead of assuming the fixed built-in taxonomy. MCP type inputs remain dynamic strings validated against the project registry.
 
 ### Plugin
