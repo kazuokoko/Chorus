@@ -321,7 +321,7 @@ export interface ValidationResult {
   issues: ValidationIssue[];
 }
 
-// ===== Document draft type validation (custom project types) =====
+// ===== Document draft type validation (custom workspace types) =====
 
 interface DraftTypeIssue {
   draft: DocumentDraft;
@@ -339,19 +339,19 @@ function draftTypeMessage(title: string, key: string, reason: "missing" | "syste
     case "missing":
       return `Document draft "${label}" is missing a document type`;
     case "system":
-      return `Document draft "${label}" uses system-authored document type "${key}", which cannot be used in proposal drafts; choose an enabled project document type`;
+      return `Document draft "${label}" uses system-authored document type "${key}", which cannot be used in proposal drafts; choose an enabled workspace document type`;
     case "malformed":
       return `Document draft "${label}" has malformed document type "${key}"; use a built-in type or an enabled custom key matching ^[a-z][a-z0-9_]{0,31}$`;
     case "reserved":
-      return `Document draft "${label}" uses reserved document type "${key}"; choose an enabled project document type`;
+      return `Document draft "${label}" uses reserved document type "${key}"; choose an enabled workspace document type`;
     case "not_enabled":
-      return `Document draft "${label}" uses document type "${key}" which is disabled or not registered for this project; update the draft to an enabled document type from chorus_get_document_types`;
+      return `Document draft "${label}" uses document type "${key}" which is disabled or not registered in workspace Settings; update the draft to an enabled document type from chorus_get_document_types`;
   }
 }
 
 /**
  * Find every draft whose type is not a built-in writable type or an enabled
- * custom type in the project's current registry. Reads the project catalog at
+ * custom type in the shared workspace registry. Reads the catalog at
  * most once per operation (and skips the query entirely for built-in-only
  * draft lists).
  */
@@ -580,7 +580,7 @@ export async function validateProposal(
   }
 
   // Document draft types must resolve to built-in writable types or enabled
-  // custom types in the current project registry. Approval revalidates the same
+  // custom types in the shared workspace registry. Approval revalidates the same
   // contract so disabling/deleting a type after drafting blocks materialization.
   const draftTypeIssues = await findInvalidDocumentDraftTypes(
     companyUuid,
@@ -1294,15 +1294,15 @@ export async function updateProposalContent(
     if (updates.documentDrafts !== null && updates.documentDrafts.length > 0) {
       const drafts = updates.documentDrafts.map((draft) => ({ ...draft }));
       // Avoid an extra proposal lookup for built-in-only draft lists; custom or
-      // invalid candidates are validated against the proposal's project catalog.
-      const hasCandidateNeedingProject = drafts.some((draft) => {
+      // invalid candidates are validated against the shared workspace catalog.
+      const hasCandidateNeedingCatalog = drafts.some((draft) => {
         const key = normalizeDocumentTypeKey(draft.type);
         if (!key) return true;
         if (SYSTEM_DRAFT_KEY_SET.has(key)) return true;
         if (BUILT_IN_DRAFT_KEY_SET.has(key)) return false;
         return true;
       });
-      if (hasCandidateNeedingProject) {
+      if (hasCandidateNeedingCatalog) {
         const proposalForProject = await prisma.proposal.findFirst({
           where: { uuid: proposalUuid, companyUuid },
           select: { projectUuid: true },
@@ -1364,7 +1364,7 @@ export async function approveProposal(
     throw new Error("Proposal not found");
   }
 
-  // Revalidate every draft type against the current project registry inside the
+  // Revalidate every draft type against the shared workspace registry inside the
   // approval path: a custom type disabled/deleted after drafting blocks
   // approval with an actionable error naming the affected drafts.
   const approvalDraftTypes = ((proposal.documentDrafts as unknown as DocumentDraft[]) || []);

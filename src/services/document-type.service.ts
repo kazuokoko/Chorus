@@ -1,12 +1,11 @@
 // src/services/document-type.service.ts
-// Project-scoped custom document type registry (PRD / tech design:
-// "Custom Project Document Types").
+// Company-scoped custom document type registry.
 //
 // Built-in document types are fixed system types defined in code and are never
-// stored as registry rows. Custom types are stored per (companyUuid, projectUuid)
-// and resolved against the built-in set for document writes, proposal drafts,
-// filtering, REST and MCP. Document.type remains a plain string, so existing
-// rows need no migration.
+// stored as registry rows. Custom types are stored once per company and shared
+// by every project; projectUuid parameters remain on service/API/MCP contracts
+// only for backwards compatibility with existing clients. Document.type remains
+// a plain string, so historical rows keep resolving through the shared registry.
 
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/lib/api-handler";
@@ -138,7 +137,7 @@ export interface DocumentTypeDto extends DocumentTypeBase {
 
 export interface CreateDocumentTypeParams {
   companyUuid: string;
-  projectUuid: string;
+  projectUuid?: string;
   key: string;
   label: string;
   purpose: string;
@@ -151,7 +150,7 @@ export interface CreateDocumentTypeParams {
 
 export interface UpdateDocumentTypeParams {
   companyUuid: string;
-  projectUuid: string;
+  projectUuid?: string;
   typeUuid: string;
   key?: string;
   label?: string;
@@ -165,7 +164,7 @@ export interface UpdateDocumentTypeParams {
 
 export interface DeleteDocumentTypeParams {
   companyUuid: string;
-  projectUuid: string;
+  projectUuid?: string;
   typeUuid: string;
 }
 
@@ -209,7 +208,7 @@ export const DOCUMENT_TYPE_SELECT = {
 } as const;
 
 /**
- * Error thrown when a custom type cannot be deleted because project Documents
+ * Error thrown when a custom type cannot be deleted because workspace Documents
  * still reference its key. Carries the usage count and a disable hint in
  * `details` so REST, MCP and UI surface the same 409 contract.
  * Lỗi 409 khi xóa loại tài liệu đang được sử dụng, kèm usageCount và gợi ý disable.
@@ -399,7 +398,7 @@ function builtInDocumentTypes(): DocumentTypeDto[] {
 function conflictKeyError(key: string): ApiError {
   return new ApiError(
     "CONFLICT",
-    `Document type key '${key}' already exists in this project`,
+    `Document type key '${key}' already exists in this workspace`,
     409,
     { field: "key", key },
   );
@@ -414,39 +413,42 @@ function catalogCache(): Map<string, Promise<unknown>> | null {
   return store.documentTypeCatalogCache;
 }
 
-function catalogCacheKey(companyUuid: string, projectUuid: string): string {
-  return `${companyUuid}:${projectUuid}`;
+function catalogCacheKey(companyUuid: string): string {
+  return companyUuid;
 }
 
 /**
- * Drop cached catalog reads for a project (or all projects when omitted).
- * Xóa cache catalog theo project (hoặc toàn bộ nếu không truyền tham số).
+ * Drop cached catalog reads for a company (or all companies when omitted). The
+ * optional second argument is retained only so older callers that pass a
+ * projectUuid do not fail type-checking; project scope no longer participates.
+ * Xóa cache catalog theo company; tham số projectUuid cũ chỉ giữ để tương thích.
  */
-export function invalidateDocumentTypeCatalogCache(companyUuid?: string, projectUuid?: string): void {
+export function invalidateDocumentTypeCatalogCache(companyUuid?: string, _projectUuid?: string): void {
+  void _projectUuid;
   const cache = catalogCache();
   if (!cache) return;
-  if (!companyUuid || !projectUuid) {
+  if (!companyUuid) {
     cache.clear();
     return;
   }
-  cache.delete(catalogCacheKey(companyUuid, projectUuid));
+  cache.delete(catalogCacheKey(companyUuid));
 }
 
 /**
- * Load all custom rows for a project with ONE indexed project-scoped query.
- * Request-scoped memoization avoids re-reading the catalog within the same
- * operation when the default Prisma client is used; transaction clients always
- * read fresh state.
- * Tải toàn bộ row tùy chỉnh của project bằng MỘT truy vấn đúng phạm vi project.
+ * Load all custom rows for the company with ONE indexed query. Request-scoped
+ * memoization avoids re-reading the shared catalog within the same operation
+ * when the default Prisma client is used; transaction clients always read fresh
+ * state. The projectUuid parameter is compatibility-only and intentionally unused.
+ * Tải toàn bộ row tùy chỉnh dùng chung của company; projectUuid chỉ để tương thích.
  */
 async function loadProjectCustomDocumentTypes(
   companyUuid: string,
-  projectUuid: string,
+  _projectUuid: string | undefined,
   client: DocumentTypeDbClient = prisma,
 ): Promise<DocumentTypeDto[]> {
   const useCache = client === prisma;
   const cache = useCache ? catalogCache() : null;
-  const key = catalogCacheKey(companyUuid, projectUuid);
+  const key = catalogCacheKey(companyUuid);
 
   if (cache) {
     const pending = cache.get(key);
@@ -455,7 +457,7 @@ async function loadProjectCustomDocumentTypes(
 
   const pending = (async () => {
     const rows = (await client.projectDocumentType.findMany({
-      where: { companyUuid, projectUuid },
+      where: { companyUuid },
       orderBy: [{ sortOrder: "asc" }, { key: "asc" }],
       select: DOCUMENT_TYPE_SELECT,
     })) as RawProjectDocumentType[];
@@ -474,18 +476,18 @@ async function loadProjectCustomDocumentTypes(
 // ===== Catalog listing =====
 
 /**
- * Return the effective type catalog for a project: built-ins in fixed order
- * followed by enabled custom types ordered by sortOrder then key.
- * Trả về catalog hiệu lực: built-in cố định rồi đến loại tùy chỉnh đang bật.
+ * Return the effective type catalog shared by every project: built-ins in fixed
+ * order followed by enabled custom types ordered by sortOrder then key.
+ * Trả về catalog hiệu lực dùng chung cho mọi project.
  *
  * @param companyUuid Tenant UUID. / UUID company.
- * @param projectUuid Project UUID. / UUID project.
+ * @param projectUuid Compatibility-only project UUID. / UUID project chỉ để tương thích.
  * @param client Optional Prisma/tx client. / Client Prisma/tx tùy chọn.
  * @returns Effective document types. / Danh sách loại tài liệu hiệu lực.
  */
 export async function listEffectiveDocumentTypes(
   companyUuid: string,
-  projectUuid: string,
+  projectUuid?: string,
   client: DocumentTypeDbClient = prisma,
 ): Promise<DocumentTypeDto[]> {
   const custom = await loadProjectCustomDocumentTypes(companyUuid, projectUuid, client);
@@ -494,12 +496,12 @@ export async function listEffectiveDocumentTypes(
 
 /**
  * Return the management catalog: built-ins in fixed order plus ALL custom rows
- * including disabled ones (for project settings).
- * Trả về catalog quản lý: built-in cộng toàn bộ loại tùy chỉnh kể cả đang tắt.
+ * including disabled ones (for workspace Settings).
+ * Trả về catalog quản lý trong Settings chung của workspace.
  */
 export async function listManagedDocumentTypes(
   companyUuid: string,
-  projectUuid: string,
+  projectUuid?: string,
   client: DocumentTypeDbClient = prisma,
 ): Promise<DocumentTypeDto[]> {
   const custom = await loadProjectCustomDocumentTypes(companyUuid, projectUuid, client);
@@ -507,19 +509,20 @@ export async function listManagedDocumentTypes(
 }
 
 /**
- * Read a single custom type row scoped by company + project.
- * Đọc một loại tài liệu tùy chỉnh theo company + project.
+ * Read a single custom type row scoped by company. The project argument is
+ * retained for backwards-compatible callers only.
+ * Đọc một loại tài liệu tùy chỉnh theo company; project chỉ giữ để tương thích.
  *
  * @returns DTO or null when absent/out of scope. / DTO hoặc null nếu không tồn tại/sai phạm vi.
  */
 export async function getDocumentTypeByUuid(
   companyUuid: string,
-  projectUuid: string,
+  projectUuid: string | undefined,
   typeUuid: string,
   client: DocumentTypeDbClient = prisma,
 ): Promise<DocumentTypeDto | null> {
   const row = (await client.projectDocumentType.findFirst({
-    where: { uuid: typeUuid, companyUuid, projectUuid },
+    where: { uuid: typeUuid, companyUuid },
     select: DOCUMENT_TYPE_SELECT,
   })) as RawProjectDocumentType | null;
   return row ? toDocumentTypeDto(row) : null;
@@ -528,11 +531,11 @@ export async function getDocumentTypeByUuid(
 // ===== Write validation =====
 
 /**
- * Validate a document type against the project's effective registry.
- * Kiểm tra loại tài liệu với registry hiệu lực của project.
+ * Validate a document type against the shared workspace registry.
+ * Kiểm tra loại tài liệu với registry dùng chung của workspace.
  *
  * @param companyUuid Owning company UUID. / UUID công ty sở hữu.
- * @param projectUuid Project UUID. / UUID project.
+ * @param projectUuid Compatibility-only project UUID. / UUID project chỉ để tương thích.
  * @param rawType Raw type input, normalized by trim/lowercase. / Loại nhập thô, chuẩn hóa trim/lowercase.
  * @param client Prisma-like client or transaction. / Client Prisma hoặc transaction.
  * @param allowDisabledCustom Whether disabled registered custom types are acceptable (filters only). / Cho phép loại custom đã disable hay không (chỉ filter).
@@ -541,7 +544,7 @@ export async function getDocumentTypeByUuid(
  */
 async function validateDocumentTypeKeyForProject(
   companyUuid: string,
-  projectUuid: string,
+  projectUuid: string | undefined,
   rawType: unknown,
   client: DocumentTypeDbClient,
   allowDisabledCustom: boolean,
@@ -578,7 +581,7 @@ async function validateDocumentTypeKeyForProject(
   if (!match) {
     throw new ApiError(
       "VALIDATION_ERROR",
-      `Document type '${key}' is not registered for this project; choose an enabled project document type`,
+      `Document type '${key}' is not registered in workspace Settings; choose an enabled document type`,
       400,
       { field: "type", key, reason: "unknown" },
     );
@@ -586,7 +589,7 @@ async function validateDocumentTypeKeyForProject(
   if (!match.enabled && !allowDisabledCustom) {
     throw new ApiError(
       "VALIDATION_ERROR",
-      `Document type '${key}' is disabled for this project; enable it in project settings or choose another type`,
+      `Document type '${key}' is disabled; enable it in workspace Settings or choose another type`,
       400,
       { field: "type", key, reason: "disabled" },
     );
@@ -599,7 +602,7 @@ async function validateDocumentTypeKeyForProject(
  * Xác nhận loại có thể dùng khi tạo tài liệu hoặc đổi loại tài liệu.
  *
  * @param companyUuid Owning company UUID. / UUID công ty sở hữu.
- * @param projectUuid Project UUID. / UUID project.
+ * @param projectUuid Compatibility-only project UUID. / UUID project chỉ để tương thích.
  * @param rawType Requested type key. / Khóa loại được yêu cầu.
  * @param client Prisma-like client or transaction. / Client Prisma hoặc transaction.
  * @returns Normalized key and whether it is built-in. / Khóa chuẩn hóa và cờ built-in.
@@ -607,7 +610,7 @@ async function validateDocumentTypeKeyForProject(
  */
 export async function assertDocumentTypeAllowedForWrite(
   companyUuid: string,
-  projectUuid: string,
+  projectUuid: string | undefined,
   rawType: unknown,
   client: DocumentTypeDbClient = prisma,
 ): Promise<DocumentTypeWriteValidationResult> {
@@ -624,7 +627,7 @@ export async function assertDocumentTypeAllowedForWrite(
  * hợp lệ dù là loại system và không thể ghi thủ công.
  *
  * @param companyUuid Owning company UUID. / UUID công ty sở hữu.
- * @param projectUuid Project UUID. / UUID project.
+ * @param projectUuid Compatibility-only project UUID. / UUID project chỉ để tương thích.
  * @param rawType Requested filter key. / Khóa filter được yêu cầu.
  * @param client Prisma-like client or transaction. / Client Prisma hoặc transaction.
  * @returns Normalized key and whether it is built-in. / Khóa chuẩn hóa và cờ built-in.
@@ -632,7 +635,7 @@ export async function assertDocumentTypeAllowedForWrite(
  */
 export async function assertDocumentTypeAllowedForFilter(
   companyUuid: string,
-  projectUuid: string,
+  projectUuid: string | undefined,
   rawType: unknown,
   client: DocumentTypeDbClient = prisma,
 ): Promise<DocumentTypeWriteValidationResult> {
@@ -644,9 +647,9 @@ export async function assertDocumentTypeAllowedForFilter(
 // ===== CRUD =====
 
 /**
- * Create a custom document type in a project. The key is normalized and must
- * satisfy the canonical contract and be unique within the project.
- * Tạo loại tài liệu tùy chỉnh trong project; khóa được chuẩn hóa, kiểm tra và duy nhất.
+ * Create a custom document type shared by all projects in the company. The key
+ * is normalized and must satisfy the canonical contract and be unique company-wide.
+ * Tạo loại tài liệu tùy chỉnh dùng chung cho mọi project; khóa duy nhất trong company.
  *
  * @throws ApiError VALIDATION_ERROR for invalid fields/key; CONFLICT for duplicate key.
  */
@@ -663,7 +666,7 @@ export async function createDocumentType(
   const enabled = validateEnabled(params.enabled, true);
 
   const existing = await client.projectDocumentType.findFirst({
-    where: { companyUuid: params.companyUuid, projectUuid: params.projectUuid, key },
+    where: { companyUuid: params.companyUuid, key },
     select: { uuid: true },
   });
   if (existing) throw conflictKeyError(key);
@@ -672,7 +675,6 @@ export async function createDocumentType(
     const created = (await client.projectDocumentType.create({
       data: {
         companyUuid: params.companyUuid,
-        projectUuid: params.projectUuid,
         key,
         label,
         purpose,
@@ -711,7 +713,6 @@ export async function updateDocumentType(
     where: {
       uuid: params.typeUuid,
       companyUuid: params.companyUuid,
-      projectUuid: params.projectUuid,
     },
     select: DOCUMENT_TYPE_SELECT,
   })) as RawProjectDocumentType | null;
@@ -779,7 +780,7 @@ export async function updateDocumentType(
 
 /**
  * Safely delete an unused custom document type. Deleting a type still
- * referenced by project Documents throws DocumentTypeInUseError (409 with
+ * referenced by any company Document throws DocumentTypeInUseError (409 with
  * usageCount + disable hint); disabling is the supported retirement path.
  * Xóa an toàn loại tùy chỉnh chưa dùng; nếu đang dùng sẽ ném lỗi 409.
  *
@@ -793,7 +794,6 @@ export async function deleteDocumentType(
     where: {
       uuid: params.typeUuid,
       companyUuid: params.companyUuid,
-      projectUuid: params.projectUuid,
     },
     select: DOCUMENT_TYPE_SELECT,
   })) as RawProjectDocumentType | null;
@@ -804,7 +804,6 @@ export async function deleteDocumentType(
   const usageCount = await client.document.count({
     where: {
       companyUuid: params.companyUuid,
-      projectUuid: params.projectUuid,
       type: existing.key,
     },
   });

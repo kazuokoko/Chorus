@@ -277,7 +277,7 @@ describe("POST /api/projects/[uuid]/document-types", () => {
 
 // ===== GET single =====
 describe("GET /api/projects/[uuid]/document-types/[typeUuid]", () => {
-  it("returns a custom type scoped to company + project", async () => {
+  it("returns a shared custom type through the compatibility route", async () => {
     accessState.level = "viewer";
     authState.current = agent(["document:read"]);
     const res = await getType(
@@ -290,7 +290,7 @@ describe("GET /api/projects/[uuid]/document-types/[typeUuid]", () => {
     expect(svc.get).toHaveBeenCalledWith(companyUuid, projectUuid, typeUuid);
   });
 
-  it("returns 404 for missing or cross-tenant / cross-project rows", async () => {
+  it("returns 404 for missing or cross-tenant rows", async () => {
     svc.get.mockResolvedValue(null);
     const res = await getType(
       makeRequest(`/api/projects/${projectUuid}/document-types/${typeUuid}`),
@@ -355,7 +355,7 @@ describe("PATCH /api/projects/[uuid]/document-types/[typeUuid]", () => {
     });
   });
 
-  it("maps service NOT_FOUND (built-in or cross-project UUID) to 404", async () => {
+  it("maps service NOT_FOUND (built-in or missing UUID) to 404", async () => {
     svc.update.mockRejectedValue(new ApiError("NOT_FOUND", "Document type not found", 404));
     const res = await updateType(
       makeRequest(`/api/projects/${projectUuid}/document-types/${typeUuid}`, {

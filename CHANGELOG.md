@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.27.0] - 2026-12-19
+
+### Added
+
+- **Global document type API**: Added `/api/document-types` collection and item endpoints for the shared workspace catalog. Existing `/api/projects/:uuid/document-types` routes and MCP `projectUuid` inputs remain backward-compatible aliases for older clients; the project value is still used for caller authorization/context but no longer scopes the catalog.
+
+### Changed
+
+- **Workspace-wide custom document types**: Custom document types are now defined once per workspace and shared by every project. Management moved out of Project Settings into the global Settings page alongside Agents and Teams, while document creation, import, proposal drafts, filters, validation, and MCP classification all use the same shared catalog.
+- **Document type migration**: Migration `20261219090000_global_document_types` converts existing project-scoped rows to the company-scoped catalog. Keys are normalized case-insensitively; duplicate keys collapse deterministically to the most recently updated row, preserving one workspace type per key without changing existing document type values.
+
+### Fixed
+
+- **Dependency security remediation**: Refreshed vulnerable dependency resolutions for `vite`, `cross-spawn`, `dompurify`, and Prisma's transitive `effect` package, keeping the root high/critical audit clean without weakening the audit exemptions.
+
+### Plugin
+
+- **Versions**: Upgrade all seven plugins and four coordinated npm packages to `0.27.0`.
+
+---
+
 ## [0.26.2] - 2026-12-19
 
 ### Fixed

@@ -1,5 +1,5 @@
 // src/app/api/projects/[uuid]/document-types/[typeUuid]/route.ts
-// Project document types API - Get, Update and Delete a custom type.
+// Legacy project document types API - compatibility wrappers for one shared custom type.
 
 import type { NextRequest } from "next/server";
 import { ApiError, parseBody, withErrorHandler } from "@/lib/api-handler";

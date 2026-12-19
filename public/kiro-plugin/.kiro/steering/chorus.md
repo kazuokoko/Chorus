@@ -174,7 +174,7 @@ Main agent: no session needed — call tools without `sessionUuid`. See `/chorus
 
 | Tool | Purpose |
 |------|---------|
-| `chorus_get_document_types` | List the project document-type catalog (built-ins plus enabled custom types by default), including label/purpose metadata used to classify documents correctly |
+| `chorus_get_document_types` | List the workspace document-type catalog shared by every project (built-ins plus enabled custom types by default), including label/purpose metadata used to classify documents correctly |
 | `chorus_get_documents` | List project documents (`type` filter accepts a built-in or registered custom type key from `chorus_get_document_types`; disabled custom types remain filterable for existing documents, and `report` filters system-authored reports) |
 | `chorus_get_document` | Get a single document's content |
 

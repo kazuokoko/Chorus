@@ -356,7 +356,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     "document:write",
     "chorus_pm_create_document",
     {
-      description: "Create a document with a built-in type (prd, spec, tech_design, adr, guide, design, note, other) or an enabled custom project document type. Call chorus_get_document_types for the project's custom keys and purposes. Feature-completion reports use chorus_create_report and are rejected here.",
+      description: "Create a document with a built-in type (prd, spec, tech_design, adr, guide, design, note, other) or an enabled custom workspace document type. Call chorus_get_document_types for the workspace custom keys and purposes. Feature-completion reports use chorus_create_report and are rejected here.",
       inputSchema: z.object({
         projectUuid: z.string().describe("Project UUID"),
         type: z.string().describe("Document type key: built-in or enabled custom type from chorus_get_document_types"),
@@ -409,7 +409,7 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     "document:write",
     "chorus_pm_update_document",
     {
-      description: "Update document fields and optionally change its type to a built-in or enabled custom project type from chorus_get_document_types. Omitting type (or resending the current type) keeps edits working even if that custom type was later disabled; report is system-authored and cannot be assigned here.",
+      description: "Update document fields and optionally change its type to a built-in or enabled custom workspace type from chorus_get_document_types. Omitting type (or resending the current type) keeps edits working even if that custom type was later disabled; report is system-authored and cannot be assigned here.",
       inputSchema: z.object({
         documentUuid: z.string().describe("Document UUID"),
         title: z.string().optional().describe("New title"),
@@ -442,18 +442,18 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // ===== Project Document Type Management Tools =====
+  // ===== Workspace Document Type Management Tools =====
 
-  // chorus_pm_create_document_type - Create a custom project document type
+  // chorus_pm_create_document_type - Create a custom workspace document type
   registerPermissionedTool(
     server,
     auth,
     "document:write",
     "chorus_pm_create_document_type",
     {
-      description: "Create a custom project document type with a stable lowercase key, display label, purpose, optional presentation metadata, ordering, and enabled state. Built-in/system keys are reserved and duplicate keys return a conflict.",
+      description: "Create a custom workspace document type shared by every project with a stable lowercase key, display label, purpose, optional presentation metadata, ordering, and enabled state. Built-in/system keys are reserved and duplicate keys return a conflict.",
       inputSchema: z.object({
-        projectUuid: z.string().describe("Project UUID"),
+        projectUuid: z.string().describe("Project UUID for backward-compatible authorization/context; the document type catalog is workspace-wide"),
         key: z.string().describe("Custom type key: ^[a-z][a-z0-9_]{0,31}$ after trim/lowercase; reserved built-in/system keys are rejected"),
         label: z.string().describe("Display label"),
         purpose: z.string().describe("Purpose description shown to humans and agents"),
@@ -492,16 +492,16 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_pm_update_document_type - Update a custom project document type
+  // chorus_pm_update_document_type - Update a custom workspace document type
   registerPermissionedTool(
     server,
     auth,
     "document:write",
     "chorus_pm_update_document_type",
     {
-      description: "Update a custom project document type's label, purpose, presentation metadata, ordering, or enabled state. Keys are stable and cannot be changed; built-in types are fixed and not editable.",
+      description: "Update a custom workspace document type's label, purpose, presentation metadata, ordering, or enabled state. Keys are stable and cannot be changed; built-in types are fixed and not editable.",
       inputSchema: z.object({
-        projectUuid: z.string().describe("Project UUID"),
+        projectUuid: z.string().describe("Project UUID for backward-compatible authorization/context; the document type catalog is workspace-wide"),
         typeUuid: z.string().describe("Custom document type UUID"),
         key: z.string().optional().describe("Optional key echo; a different key is rejected because keys are immutable"),
         label: z.string().optional().describe("New display label"),
@@ -542,16 +542,16 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_pm_delete_document_type - Delete an unused custom project document type
+  // chorus_pm_delete_document_type - Delete an unused custom workspace document type
   registerPermissionedTool(
     server,
     auth,
     "document:write",
     "chorus_pm_delete_document_type",
     {
-      description: "Delete an unused custom project document type. A type still used by project Documents is rejected with a conflict carrying usageCount and a hint to disable it instead.",
+      description: "Delete an unused custom workspace document type. A type still used by Documents in any project is rejected with a conflict carrying usageCount and a hint to disable it instead.",
       inputSchema: z.object({
-        projectUuid: z.string().describe("Project UUID"),
+        projectUuid: z.string().describe("Project UUID for backward-compatible authorization/context; the document type catalog is workspace-wide"),
         typeUuid: z.string().describe("Custom document type UUID"),
       }),
     },

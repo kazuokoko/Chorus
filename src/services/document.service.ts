@@ -57,7 +57,7 @@ export interface DocumentUpdateParams {
   title?: string;
   content?: string | null;
   incrementVersion?: boolean;
-  /** Validated editable type: any non-report built-in or an enabled project custom type. */
+  /** Validated editable type: any non-report built-in or an enabled workspace custom type. */
   type?: string;
   createdByType?: string;
   createdByUuid?: string;
@@ -694,7 +694,7 @@ export async function updateDocument(
         if (err instanceof ApiError) throw err;
         throw new ApiError(
           "VALIDATION_ERROR",
-          `Document type '${type}' is not valid for this project`,
+          `Document type '${type}' is not valid in workspace Settings`,
           400,
         );
       }

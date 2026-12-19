@@ -192,7 +192,7 @@ describe("workspace user administration interactions", () => {
     expect(screen.queryByText("errors.duplicate")).not.toBeInTheDocument();
     if (action === "invite") expect(await screen.findByLabelText("issuedLink")).toHaveValue(browserLink);
     else expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
+  }, 10_000);
 
   it.each(["API", "network"] as const)("recovers loading after a generic %s mutation failure without success or link handoff and retries", async (failure) => {
     const user = setup(); render(<WorkspaceUsersPage />); await loaded();

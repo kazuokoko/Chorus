@@ -4,7 +4,7 @@ description: Chorus AI Agent collaboration platform — overview, common tools, 
 license: AGPL-3.0
 metadata:
   author: chorus
-  version: "0.26.2"
+  version: "0.27.0"
   category: project-management
   mcp_server: chorus
 ---
@@ -164,7 +164,7 @@ Projects can be organized into **Project Groups** — a single-level grouping th
 
 | Tool | Purpose |
 |------|---------|
-| `chorus_get_document_types` | List the project document-type catalog (built-ins plus enabled custom types by default), including label/purpose metadata used to classify documents correctly |
+| `chorus_get_document_types` | List the workspace document-type catalog shared by every project (built-ins plus enabled custom types by default), including label/purpose metadata used to classify documents correctly |
 | `chorus_get_documents` | List project documents (`type` filter accepts a built-in or registered custom type key from `chorus_get_document_types`; disabled custom types remain filterable for existing documents, and `report` filters system-authored reports) |
 | `chorus_get_document` | Get a single document's content |
 
@@ -319,7 +319,7 @@ CHORUS_API_KEY=cho_your_key_here
 ```
 
 > The transport is inferred from the `url` key — there is no `type = "http"` field in Codex's MCP schema. Auth uses `bearer_token_env_var` (Codex resolves the named env var into `Authorization: Bearer <key>` at connect time); Codex does **not** expand `${VAR}` inside `http_headers`, so don't put a literal key there. Use the `http_headers` table only for non-secret headers like `X-Chorus-Project`.
-> Easier path: install the Chorus CLI globally with `npm install -g @chorus-aidlc/chorus@0.26.2`, then run `chorus agents add --agents codex` and it will write this block (and `~/.codex/.env`) for you, plus enable the lifecycle hooks.
+> Easier path: install the Chorus CLI globally with `npm install -g @chorus-aidlc/chorus@0.27.0`, then run `chorus agents add --agents codex` and it will write this block (and `~/.codex/.env`) for you, plus enable the lifecycle hooks.
 
 Restart Codex CLI after configuration.
 

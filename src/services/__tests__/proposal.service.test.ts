@@ -2703,7 +2703,7 @@ describe("getProposalSection", () => {
   });
 });
 
-// ===== Custom project document types on proposal drafts =====
+// ===== Custom workspace document types on proposal drafts =====
 
 describe("custom document types on proposal drafts", () => {
   function customRow(overrides: Record<string, unknown> = {}) {
@@ -2738,7 +2738,7 @@ describe("custom document types on proposal drafts", () => {
     expect(updateCall.data.documentDrafts[0].type).toBe("integration_req");
     expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledTimes(1);
     expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { companyUuid: COMPANY_UUID, projectUuid: PROJECT_UUID },
+      where: { companyUuid: COMPANY_UUID },
     }));
   });
 

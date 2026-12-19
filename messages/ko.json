@@ -485,7 +485,7 @@
     },
     "documentTypes": {
       "title": "문서 유형",
-      "description": "이 프로젝트에서 사용할 수 있는 사용자 지정 문서 유형을 관리합니다. 기본 제공 유형은 고정되어 있으며 편집하거나 삭제할 수 없습니다.",
+      "description": "이 워크스페이스의 모든 프로젝트에서 공유하는 사용자 지정 문서 유형을 관리합니다. 기본 제공 유형은 고정되어 있으며 편집하거나 삭제할 수 없습니다.",
       "readOnlyHint": "문서 유형에 대한 읽기 전용 권한만 있습니다.",
       "loading": "문서 유형을 불러오는 중...",
       "loadFailed": "문서 유형을 불러올 수 없습니다.",
@@ -496,7 +496,7 @@
       "builtInLocked": "기본 제공 유형은 잠겨 있습니다",
       "disabledBadge": "비활성화됨",
       "emptyTitle": "사용자 지정 문서 유형이 아직 없습니다",
-      "emptyDescription": "사용자 지정 유형을 추가하여 기본 제공 유형 외의 프로젝트 문서를 분류하세요.",
+      "emptyDescription": "사용자 지정 유형을 한 번 추가하면 모든 프로젝트에서 기본 제공 유형 외의 방식으로 문서를 분류할 수 있습니다.",
       "addType": "유형 추가",
       "edit": "편집",
       "editTitle": "문서 유형 편집",
@@ -514,7 +514,7 @@
       "keyRequired": "이 문서 유형의 키를 입력하세요.",
       "keyFormat": "1–32자로 소문자, 숫자 또는 밑줄을 사용하고 문자로 시작하세요.",
       "keyReserved": "이 키는 기본 제공 또는 시스템 문서 유형용으로 예약되어 있습니다.",
-      "keyDuplicate": "이 키를 가진 문서 유형이 프로젝트에 이미 있습니다.",
+      "keyDuplicate": "이 키를 가진 문서 유형이 워크스페이스에 이미 있습니다.",
       "labelLabel": "표시 레이블",
       "labelPlaceholder": "예: 통합 요구 사항",
       "labelRequired": "표시 레이블을 입력하세요.",
@@ -527,7 +527,7 @@
       "enabledDescription": "활성화된 유형은 새 문서 선택지에 표시됩니다. 비활성화해도 기존 문서는 계속 표시됩니다.",
       "previewLabel": "미리 보기",
       "createTitle": "문서 유형 추가",
-      "createDescription": "키, 레이블, 용도 및 표시 메타데이터가 포함된 프로젝트 범위 문서 유형을 만듭니다.",
+      "createDescription": "키, 레이블, 용도 및 표시 메타데이터가 포함되고 모든 프로젝트에서 공유되는 워크스페이스 문서 유형을 만듭니다.",
       "createType": "유형 만들기",
       "saveType": "유형 저장",
       "saveFailed": "문서 유형을 저장하지 못했습니다.",
@@ -2648,8 +2648,7 @@
     "elaborationReadOnly": "보기 전용 권한이 있어 이 질문에 답할 수 없습니다.",
     "tabs": {
       "general": "일반",
-      "access": "액세스",
-      "documentTypes": "문서 유형"
+      "access": "액세스"
     },
     "loading": "액세스 설정을 불러오는 중...",
     "loadFailed": "액세스 설정을 불러올 수 없습니다.",

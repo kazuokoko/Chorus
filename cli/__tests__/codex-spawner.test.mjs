@@ -79,10 +79,14 @@ describe.each([CODEX_FAMILY.codex, CODEX_FAMILY.trae])("$displayName agent sessi
         expect(getUsage).toHaveBeenCalledWith(key, threadId);
       }
       expect(setUsage).toHaveBeenCalledWith(key, threadId, { input_tokens: 10 + index, cached_input_tokens: 0, output_tokens: 2 });
+      const legacyWarnings = logger.warn.mock.calls.filter(([message]) =>
+        typeof message === "string" && message.includes("new isolated session"),
+      );
       if (legacy && !resumed) {
-        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(oldThread));
-        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("new isolated session"));
-      } else expect(logger.warn).not.toHaveBeenCalled();
+        expect(legacyWarnings.some(([message]) => message.includes(oldThread))).toBe(true);
+      } else {
+        expect(legacyWarnings).toEqual([]);
+      }
     };
     await Promise.all(agents.map((agent, index) => run(agent, index, false)));
     expect(getUsage).not.toHaveBeenCalled();

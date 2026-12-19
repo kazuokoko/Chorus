@@ -146,7 +146,7 @@ describe("document type key contract", () => {
 
 // ===== Catalog listing =====
 describe("listEffectiveDocumentTypes / listManagedDocumentTypes", () => {
-  it("reads custom rows once with a scoped indexed query and returns built-ins first", async () => {
+  it("reads shared custom rows once with a company-scoped indexed query and returns built-ins first", async () => {
     mockPrisma.projectDocumentType.findMany.mockResolvedValue([
       makeRow(),
       makeRow({ uuid: "type-disabled", key: "disabled_type", sortOrder: 3, enabled: false }),
@@ -157,7 +157,7 @@ describe("listEffectiveDocumentTypes / listManagedDocumentTypes", () => {
     expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledTimes(1);
     expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { companyUuid, projectUuid },
+        where: { companyUuid },
         orderBy: [{ sortOrder: "asc" }, { key: "asc" }],
       }),
     );
@@ -213,21 +213,21 @@ describe("listEffectiveDocumentTypes / listManagedDocumentTypes", () => {
     expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledTimes(2);
   });
 
-  it("scopes the request cache per project and supports invalidation", async () => {
+  it("shares the request cache across projects and supports invalidation", async () => {
     mockPrisma.projectDocumentType.findMany.mockResolvedValue([]);
 
     await withRequestContext(async () => {
       await listEffectiveDocumentTypes(companyUuid, projectUuid);
       await listEffectiveDocumentTypes(companyUuid, otherProjectUuid);
-      expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledTimes(2);
+      expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledTimes(1);
 
       invalidateDocumentTypeCatalogCache(companyUuid, projectUuid);
-      await listEffectiveDocumentTypes(companyUuid, projectUuid);
-      expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledTimes(3);
+      await listEffectiveDocumentTypes(companyUuid, otherProjectUuid);
+      expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledTimes(2);
 
       invalidateDocumentTypeCatalogCache();
       await listEffectiveDocumentTypes(companyUuid, otherProjectUuid);
-      expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledTimes(4);
+      expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledTimes(3);
     });
   });
 
@@ -309,18 +309,18 @@ describe("assertDocumentTypeAllowedForWrite", () => {
 
 // ===== Get / Create / Update / Delete =====
 describe("getDocumentTypeByUuid", () => {
-  it("reads a single row scoped by company and project", async () => {
+  it("reads a single shared row scoped by company", async () => {
     mockPrisma.projectDocumentType.findFirst.mockResolvedValue(makeRow());
     const result = await getDocumentTypeByUuid(companyUuid, projectUuid, typeUuid);
     expect(mockPrisma.projectDocumentType.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { uuid: typeUuid, companyUuid, projectUuid },
+        where: { uuid: typeUuid, companyUuid },
       }),
     );
     expect(result?.key).toBe("integration_requirements");
   });
 
-  it("returns null for cross-company / cross-project / missing rows", async () => {
+  it("returns null for cross-company or missing rows", async () => {
     mockPrisma.projectDocumentType.findFirst.mockResolvedValue(null);
     await expect(getDocumentTypeByUuid(otherCompanyUuid, projectUuid, typeUuid)).resolves.toBeNull();
     await expect(getDocumentTypeByUuid(companyUuid, otherProjectUuid, typeUuid)).resolves.toBeNull();
@@ -344,13 +344,12 @@ describe("createDocumentType", () => {
     });
 
     expect(mockPrisma.projectDocumentType.findFirst).toHaveBeenCalledWith({
-      where: { companyUuid, projectUuid, key: "integration_requirements" },
+      where: { companyUuid, key: "integration_requirements" },
       select: { uuid: true },
     });
     expect(mockPrisma.projectDocumentType.create).toHaveBeenCalledWith({
       data: {
         companyUuid,
-        projectUuid,
         key: "integration_requirements",
         label: "Integration Requirements",
         purpose: "Requirements for external integrations.",
@@ -544,7 +543,7 @@ describe("updateDocumentType", () => {
     expect(mockPrisma.projectDocumentType.update).not.toHaveBeenCalled();
   });
 
-  it("resolves missing or cross-tenant / cross-project rows as 404", async () => {
+  it("resolves missing or cross-tenant rows as 404", async () => {
     mockPrisma.projectDocumentType.findFirst.mockResolvedValue(null);
     await expect(
       updateDocumentType({
@@ -557,7 +556,7 @@ describe("updateDocumentType", () => {
     ).rejects.toMatchObject({ code: "NOT_FOUND", status: 404 });
     expect(mockPrisma.projectDocumentType.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { uuid: typeUuid, companyUuid: otherCompanyUuid, projectUuid: otherProjectUuid },
+        where: { uuid: typeUuid, companyUuid: otherCompanyUuid },
       }),
     );
   });
@@ -584,7 +583,7 @@ describe("updateDocumentType", () => {
 describe("deleteDocumentType", () => {
   const base = { companyUuid, projectUuid, typeUuid };
 
-  it("returns 409 with usageCount and a disable hint when project documents use the type", async () => {
+  it("returns 409 with usageCount and a disable hint when any project documents use the type", async () => {
     mockPrisma.projectDocumentType.findFirst.mockResolvedValue(makeRow());
     mockPrisma.document.count.mockResolvedValue(3);
 
@@ -606,7 +605,7 @@ describe("deleteDocumentType", () => {
     });
     expect((caught as ApiError).message).toMatch(/disable/i);
     expect(mockPrisma.document.count).toHaveBeenCalledWith({
-      where: { companyUuid, projectUuid, type: "integration_requirements" },
+      where: { companyUuid, type: "integration_requirements" },
     });
     expect(mockPrisma.projectDocumentType.delete).not.toHaveBeenCalled();
   });

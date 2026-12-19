@@ -9,7 +9,7 @@ import {
 } from "@/lib/document-types";
 
 export interface DocumentTypesContextValue {
-  /** All custom rows for the project, including disabled ones. */
+  /** All shared custom rows, including disabled ones. */
   customTypes: ProjectDocumentType[];
   /** Built-ins in fixed order followed by all custom rows. */
   catalog: DocumentTypePresentation[];
@@ -26,7 +26,7 @@ const DocumentTypesContext = createContext<DocumentTypesContextValue>({
 });
 
 /**
- * Provide a project's custom document types to client components below the
+ * Provide the shared custom document types to client components below the
  * project layout. The default (no provider) exposes only built-in types so
  * isolated component tests keep working without extra setup.
  */

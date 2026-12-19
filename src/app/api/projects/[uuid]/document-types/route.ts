@@ -1,6 +1,6 @@
 // src/app/api/projects/[uuid]/document-types/route.ts
-// Project document types API - List and Create
-// UUID-Based Architecture: all operations use UUIDs.
+// Legacy project document types API - compatibility wrappers for the shared
+// workspace catalog. UUID-Based Architecture: all operations use UUIDs.
 
 import type { NextRequest } from "next/server";
 import { parseBody, withErrorHandler } from "@/lib/api-handler";

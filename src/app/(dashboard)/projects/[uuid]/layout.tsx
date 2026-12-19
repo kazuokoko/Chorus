@@ -3,7 +3,7 @@
 // Unauthenticated → /login; no access (missing, other company, private non-member) → 404.
 // The sidebar/nav lives in the parent (dashboard) layout; this renders children unchanged.
 //
-// It also provides the caller's access level and the project's custom document
+// It also provides the caller's access level and the shared workspace custom document
 // types to client components below via ProjectAccessProvider and
 // DocumentTypesProvider (UX only — the server enforces writes). Viewers get a
 // read-only hint banner above the page; editors/admins see the page unchanged.

@@ -346,13 +346,13 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_get_document_types - List project document types (built-ins + custom)
+  // chorus_get_document_types - List shared document types (built-ins + custom)
   server.registerTool(
     "chorus_get_document_types",
     {
-      description: "List project document types (built-in and enabled custom types by default) with key, label, purpose, presentation metadata, ordering, and enabled state. Use before choosing a document or proposal-draft type.",
+      description: "List workspace document types shared by all projects (built-in and enabled custom types by default) with key, label, purpose, presentation metadata, ordering, and enabled state. Use before choosing a document or proposal-draft type.",
       inputSchema: z.object({
-        projectUuid: z.string().describe("Project UUID"),
+        projectUuid: z.string().describe("Project UUID for backward-compatible authorization/context; the document type catalog is workspace-wide"),
         includeDisabled: z.boolean().optional().describe("Include disabled custom types (management view); default false returns the effective catalog only"),
       }),
     },
