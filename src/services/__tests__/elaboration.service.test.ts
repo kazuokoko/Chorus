@@ -88,7 +88,7 @@ function makeIdea(overrides: Record<string, unknown> = {}) {
     uuid: IDEA_UUID,
     companyUuid: COMPANY_UUID,
     projectUuid: PROJECT_UUID,
-    title: "Test Idea",
+    title: "Test Feature",
     content: "Content",
     status: "elaborating",
     assigneeUuid: ACTOR_UUID,
@@ -231,7 +231,7 @@ describe("startElaboration", () => {
         depth: "standard",
         questions: validQuestions,
       })
-    ).rejects.toThrow("Idea not found");
+    ).rejects.toThrow("Feature not found");
   });
 
   it("should throw if actor is not the assignee", async () => {
@@ -309,11 +309,11 @@ describe("startElaboration", () => {
         depth: "standard",
         questions: validQuestions,
       })
-    ).rejects.toThrow("Maximum 10 elaboration rounds per Idea");
+    ).rejects.toThrow("Maximum 10 elaboration rounds per Feature");
   });
 
-  it("should create an appended round (isAppended=true) on a resolved Idea, keeping it elaborated/resolved", async () => {
-    // Idea already elaborated + resolved → appended round.
+  it("should create an appended round (isAppended=true) on a resolved Feature, keeping it elaborated/resolved", async () => {
+    // Feature already elaborated + resolved → appended round.
     const idea = makeIdea({ status: "elaborated", elaborationStatus: "resolved" });
     const created = { uuid: ROUND_UUID };
     const appendedRound = makeRound({
@@ -346,7 +346,7 @@ describe("startElaboration", () => {
       })
     );
 
-    // R2 decision: the Idea is NOT regressed — its status/elaborationStatus are
+    // R2 decision: the Feature is NOT regressed — its status/elaborationStatus are
     // left untouched. The update only persists the elaboration depth; it must
     // NOT write status or elaborationStatus.
     expect(mockPrisma.idea.update).toHaveBeenCalledWith(
@@ -362,7 +362,7 @@ describe("startElaboration", () => {
     expect(result.isAppended).toBe(true);
   });
 
-  it("should create a non-appended round (isAppended=false) on an elaborating Idea and set elaborationStatus=pending_answers", async () => {
+  it("should create a non-appended round (isAppended=false) on an elaborating Feature and set elaborationStatus=pending_answers", async () => {
     const idea = makeIdea({ status: "elaborating", elaborationStatus: "pending_answers" });
     const created = { uuid: ROUND_UUID };
     const round = makeRound({ isAppended: false });
@@ -387,7 +387,7 @@ describe("startElaboration", () => {
         data: expect.objectContaining({ isAppended: false }),
       })
     );
-    // Normal flow: the Idea is moved to elaborating/pending_answers.
+    // Normal flow: the Feature is moved to elaborating/pending_answers.
     expect(mockPrisma.idea.update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { uuid: IDEA_UUID },
@@ -534,8 +534,8 @@ describe("answerElaboration", () => {
     ).rejects.toThrow("multiple active rounds; specify roundUuid");
   });
 
-  it("should mark an appended round answered but keep the Idea's elaborationStatus=resolved", async () => {
-    // Appended round on an already-resolved Idea.
+  it("should mark an appended round answered but keep the Feature's elaborationStatus=resolved", async () => {
+    // Appended round on an already-resolved Feature.
     const appendedRound = makeRound({ status: "pending_answers", isAppended: true });
     const answeredQuestions = appendedRound.questions.map(
       (q: Record<string, unknown>) => ({
@@ -550,7 +550,7 @@ describe("answerElaboration", () => {
     mockPrisma.elaborationQuestion.findMany.mockResolvedValue(answeredQuestions);
     mockPrisma.elaborationRound.update.mockResolvedValue({});
     mockPrisma.idea.update.mockResolvedValue({});
-    // The Idea is resolved — the R2 guard must prevent flipping to validating.
+    // The Feature is resolved — the R2 guard must prevent flipping to validating.
     mockPrisma.idea.findFirst.mockResolvedValue(
       makeIdea({ status: "elaborated", elaborationStatus: "resolved" })
     );
@@ -577,7 +577,7 @@ describe("answerElaboration", () => {
       })
     );
 
-    // R2 guard: the Idea's elaborationStatus must NOT be downgraded to validating.
+    // R2 guard: the Feature's elaborationStatus must NOT be downgraded to validating.
     // The only idea.update calls (if any) must not write elaborationStatus.
     const wroteValidating = mockPrisma.idea.update.mock.calls.some(
       (call) => call[0]?.data?.elaborationStatus === "validating"
@@ -669,7 +669,7 @@ describe("resolveElaboration", () => {
   // resolveElaboration ends by calling getElaboration, which reads
   // idea.findFirst + elaborationRound.findMany. The mocks below cover both the
   // resolve precondition reads and that final reload.
-  it("should resolve the whole Idea when every round is answered (takes only ideaUuid)", async () => {
+  it("should resolve the whole Feature when every round is answered (takes only ideaUuid)", async () => {
     const answeredRound = makeRound({ status: "answered", validatedAt: now });
     mockPrisma.idea.findFirst.mockResolvedValue(makeIdea({ elaborationStatus: "validating" }));
     mockPrisma.elaborationRound.findMany.mockResolvedValue([answeredRound]);
@@ -682,7 +682,7 @@ describe("resolveElaboration", () => {
       actorType: "agent",
     });
 
-    // Idea-level resolve only — no per-round status mutation.
+    // Feature-level resolve only — no per-round status mutation.
     expect(mockPrisma.elaborationRound.update).not.toHaveBeenCalled();
     expect(mockPrisma.idea.update).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -717,7 +717,7 @@ describe("resolveElaboration", () => {
     expect(mockPrisma.idea.update).toHaveBeenCalled();
   });
 
-  it("should throw when the Idea has no elaboration rounds", async () => {
+  it("should throw when the Feature has no elaboration rounds", async () => {
     mockPrisma.idea.findFirst.mockResolvedValue(makeIdea());
     mockPrisma.elaborationRound.findMany.mockResolvedValue([]);
 
@@ -805,7 +805,7 @@ describe("resolveElaboration", () => {
     expect(mockPrisma.daemonConnection.findMany).not.toHaveBeenCalled();
   });
 
-  it("should throw if the Idea is not found", async () => {
+  it("should throw if the Feature is not found", async () => {
     mockPrisma.idea.findFirst.mockResolvedValue(null);
 
     await expect(
@@ -815,7 +815,7 @@ describe("resolveElaboration", () => {
         actorUuid: ACTOR_UUID,
         actorType: "agent",
       })
-    ).rejects.toThrow("Idea not found");
+    ).rejects.toThrow("Feature not found");
   });
 });
 
@@ -825,9 +825,9 @@ describe("verifyElaboration", () => {
   // verifyElaboration ends by calling getElaboration, which reads
   // idea.findFirst + elaborationRound.findMany. The mocks below cover both the
   // verify precondition reads and that final reload.
-  it("resolves the Idea for a user actor who is NOT the assignee (status=elaborated, elaborationStatus=resolved)", async () => {
+  it("resolves the Feature for a user actor who is NOT the assignee (status=elaborated, elaborationStatus=resolved)", async () => {
     const answeredRound = makeRound({ status: "answered", validatedAt: now });
-    // Idea is assigned to the daemon AGENT; the verifying actor is a different
+    // Feature is assigned to the daemon AGENT; the verifying actor is a different
     // human user. verifyElaboration must NOT require actor === assignee.
     mockPrisma.idea.findFirst.mockResolvedValue(
       makeIdea({ assigneeUuid: ACTOR_UUID, elaborationStatus: "validating" })
@@ -842,7 +842,7 @@ describe("verifyElaboration", () => {
       actorType: "user",
     });
 
-    // Same Idea-level state transition as resolveElaboration; no per-round mutation.
+    // Same Feature-level state transition as resolveElaboration; no per-round mutation.
     expect(mockPrisma.elaborationRound.update).not.toHaveBeenCalled();
     expect(mockPrisma.idea.update).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -899,7 +899,7 @@ describe("verifyElaboration", () => {
     expect(mockPrisma.idea.update).toHaveBeenCalled();
   });
 
-  it("rejects when a round is still `pending_answers` and leaves the Idea unchanged", async () => {
+  it("rejects when a round is still `pending_answers` and leaves the Feature unchanged", async () => {
     mockPrisma.idea.findFirst.mockResolvedValue(makeIdea());
     mockPrisma.elaborationRound.findMany.mockResolvedValue([
       makeRound({ status: "answered" }),
@@ -918,7 +918,7 @@ describe("verifyElaboration", () => {
     expect(mockCreateActivity).not.toHaveBeenCalled();
   });
 
-  it("rejects when the Idea has zero rounds and leaves the Idea unchanged", async () => {
+  it("rejects when the Feature has zero rounds and leaves the Feature unchanged", async () => {
     mockPrisma.idea.findFirst.mockResolvedValue(makeIdea());
     mockPrisma.elaborationRound.findMany.mockResolvedValue([]);
 
@@ -934,8 +934,8 @@ describe("verifyElaboration", () => {
     expect(mockCreateActivity).not.toHaveBeenCalled();
   });
 
-  it("company-scopes the Idea lookup: an Idea in another company is not found and not disclosed", async () => {
-    // findFirst is scoped by { uuid, companyUuid } — a cross-company Idea returns null.
+  it("company-scopes the Feature lookup: an Feature in another company is not found and not disclosed", async () => {
+    // findFirst is scoped by { uuid, companyUuid } — a cross-company Feature returns null.
     mockPrisma.idea.findFirst.mockResolvedValue(null);
 
     await expect(
@@ -945,9 +945,9 @@ describe("verifyElaboration", () => {
         actorUuid: USER_ACTOR,
         actorType: "user",
       })
-    ).rejects.toThrow("Idea not found");
+    ).rejects.toThrow("Feature not found");
 
-    // The Idea lookup must have been company-scoped (no disclosure across tenants).
+    // The Feature lookup must have been company-scoped (no disclosure across tenants).
     expect(mockPrisma.idea.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { uuid: IDEA_UUID, companyUuid: "other-company-uuid" },
@@ -1209,7 +1209,7 @@ describe("getElaboration", () => {
 
     await expect(
       getElaboration({ companyUuid: COMPANY_UUID, ideaUuid: IDEA_UUID })
-    ).rejects.toThrow("Idea not found");
+    ).rejects.toThrow("Feature not found");
   });
 
   it("should correctly compute summary with answered questions and validated rounds", async () => {

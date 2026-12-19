@@ -30,7 +30,7 @@ export interface TaskListParams {
   status?: string;
   priority?: string;
   proposalUuids?: string[];
-  ideaUuid?: string;  // Filter to Quick Tasks directly linked to this Idea
+  ideaUuid?: string;  // Filter to Quick Tasks directly linked to this Feature
 }
 
 export interface TaskCreateParams {
@@ -42,7 +42,7 @@ export interface TaskCreateParams {
   storyPoints?: number | null;
   acceptanceCriteria?: string | null;  // acceptance criteria
   proposalUuid?: string | null;
-  ideaUuid?: string | null;  // Direct Idea link (Quick Tasks only; see assertValidTaskIdeaLink)
+  ideaUuid?: string | null;  // Direct Feature link (Quick Tasks only; see assertValidTaskIdeaLink)
   createdByUuid: string;
 }
 
@@ -73,7 +73,7 @@ export interface TaskUpdateParams {
   priority?: string;
   storyPoints?: number | null;
   acceptanceCriteria?: string | null;  // acceptance criteria
-  ideaUuid?: string | null;  // Set / change / clear the direct Idea link (Quick Tasks only)
+  ideaUuid?: string | null;  // Set / change / clear the direct Feature link (Quick Tasks only)
 }
 
 // Dependency summary info
@@ -135,7 +135,7 @@ export interface TaskResponse {
     instance?: AssigneeInstanceInfo;
   } | null;
   proposalUuid: string | null;
-  ideaUuid: string | null;  // Direct Idea link (Quick Tasks); null for proposal tasks / unlinked
+  ideaUuid: string | null;  // Direct Feature link (Quick Tasks); null for proposal tasks / unlinked
   project?: { uuid: string; name: string };
   createdBy: { type: string; uuid: string; name: string; avatarSeed?: string | null } | null;
   dependsOn: TaskDependencyInfo[];
@@ -684,21 +684,21 @@ export async function getTaskByUuid(companyUuid: string, uuid: string) {
   });
 }
 
-// ===== Direct Idea link (Quick Tasks) =====
+// ===== Direct Feature link (Quick Tasks) =====
 
-export const TASK_IDEA_LINK_PROPOSAL_CONFLICT_MESSAGE = "A task linked to a proposal cannot also link to an idea directly";
-export const TASK_IDEA_LINK_CROSS_PROJECT_MESSAGE = "Idea must be in the same project as the task";
-export const TASK_IDEA_LINK_CONTAINER_MESSAGE = "Theme ideas cannot have tasks; link a child idea";
+export const TASK_IDEA_LINK_PROPOSAL_CONFLICT_MESSAGE = "A task linked to a proposal cannot also link to a feature directly";
+export const TASK_IDEA_LINK_CROSS_PROJECT_MESSAGE = "Feature must be in the same project as the task";
+export const TASK_IDEA_LINK_CONTAINER_MESSAGE = "Theme features cannot have tasks; link a child feature";
 
 /**
- * Validate a Task → Idea direct link (link-quick-task-to-idea D2). The single
+ * Validate a Task → Feature direct link (link-quick-task-to-idea D2). The single
  * write-path guard, called from createTask / updateTask:
  *  1. ideaUuid null/undefined → valid (no link / clears the link)
- *  2. task carries a proposalUuid → reject (proposal tasks reach their Idea via the proposal)
+ *  2. task carries a proposalUuid → reject (proposal tasks reach their Feature via the proposal)
  *  3. idea must exist in companyUuid → else 404
  *  4. idea.projectUuid must equal the task's projectUuid → else 400
  *  5. theme (container) ideas are rejected → 400
- *  6. any native idea status is allowed; linking never mutates the Idea row
+ *  6. any native idea status is allowed; linking never mutates the Feature row
  */
 export async function assertValidTaskIdeaLink(
   companyUuid: string,
@@ -713,7 +713,7 @@ export async function assertValidTaskIdeaLink(
     where: { uuid: link.ideaUuid, companyUuid },
     select: { projectUuid: true, isContainer: true },
   });
-  if (!idea) throw new ApiError("NOT_FOUND", "Idea not found", 404);
+  if (!idea) throw new ApiError("NOT_FOUND", "Feature not found", 404);
   if (idea.projectUuid !== link.projectUuid) {
     throw new ApiError("BAD_REQUEST", TASK_IDEA_LINK_CROSS_PROJECT_MESSAGE, 400);
   }
@@ -773,7 +773,7 @@ export async function createTask(params: TaskCreateParams): Promise<TaskResponse
 /**
  * Preserve the execution boundary independently of the task (and proposal) row.
  * Call only inside the execution/deletion transaction, holding the project lock.
- * Resolve every valid input Idea (proposal tasks) or the directly linked Idea
+ * Resolve every valid input Feature (proposal tasks) or the directly linked Feature
  * (Quick Tasks with `ideaUuid`); eligibility already rolls these facts up subtrees.
  */
 async function preserveIdeaExecution(
@@ -826,7 +826,7 @@ export async function updateTask(
   // If moving FROM to_verify to any status EXCEPT done, reset acceptance criteria
   // Wrapped in transaction to prevent TOCTOU race condition
   const task = await prisma.$transaction(async (tx) => {
-    // Direct Idea link (D2): validate against the current row's project/proposal.
+    // Direct Feature link (D2): validate against the current row's project/proposal.
     if (data.ideaUuid !== undefined) {
       const linkAnchor = await tx.task.findUnique({
         where: { uuid },
@@ -853,7 +853,7 @@ export async function updateTask(
             actorType: actorContext?.actorType ?? "system", actorUuid: actorContext?.actorUuid ?? "",
             value: { from: current.status, to: data.status },
           } });
-          // Attribute to the post-update Idea link when this same call changes it.
+          // Attribute to the post-update Feature link when this same call changes it.
           await preserveIdeaExecution(
             tx,
             data.ideaUuid !== undefined ? { ...current, ideaUuid: data.ideaUuid } : current,

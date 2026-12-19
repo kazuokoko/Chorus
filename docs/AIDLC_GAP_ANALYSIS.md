@@ -311,15 +311,15 @@ For a simple greenfield bug fix (Minimal depth), this shrinks to ~4-5 artifacts 
 |--------------------------|-------------------|-----|
 | Workspace Detection | N/A (Chorus is a platform, not an IDE plugin) | Not applicable — different architecture |
 | Reverse Engineering | N/A (agents do this in their own IDE context) | Not applicable |
-| Requirements Analysis | **Idea** entity — human or AI creates Idea with title + content | ⚠️ No structured clarification process; Idea content is free-form |
-| Clarification Questions | **Comments** on Ideas | ⚠️ Unstructured; no multiple-choice format, no validation, no contradiction detection |
+| Requirements Analysis | **Feature** entity — human or AI creates Feature with title + content | ⚠️ No structured clarification process; Feature content is free-form |
+| Clarification Questions | **Comments** on Features | ⚠️ Unstructured; no multiple-choice format, no validation, no contradiction detection |
 | Requirements Document | **Proposal documentDrafts** (type: `prd`, `spec`) | ✅ Supported via Proposal flow |
 | User Stories | Not a first-class entity; can be included in documentDrafts | ⚠️ No INVEST validation, no persona entity |
 | Application Design | **Proposal documentDrafts** (type: `tech_design`) | ✅ Supported via Proposal flow |
 | Units of Work | **Proposal taskDrafts** with dependencies | ✅ Well-mapped — taskDrafts materialize into Tasks with DAG |
 | Unit Dependency Matrix | **TaskDependency** model | ✅ Modeled with cycle detection |
 | Workflow Planning / Execution Plan | Not a first-class entity | ⚠️ PM Agent does this implicitly; no structured execution plan artifact |
-| Adaptive Depth | Not implemented | ❌ All Ideas/Proposals treated with same depth |
+| Adaptive Depth | Not implemented | ❌ All Features/Proposals treated with same depth |
 | Audit Trail | **Activity stream** | ⚠️ Logs actions but not raw user inputs with timestamps for requirements traceability |
 | Human Approval Gates | **Proposal approve/reject** | ⚠️ Single gate at Proposal level; AI-DLC has gates at every stage |
 
@@ -329,18 +329,18 @@ For a simple greenfield bug fix (Minimal depth), this shrinks to ~4-5 artifacts 
 
 ## What Chorus Does Well
 
-Chorus implements the AI-DLC pipeline: Idea → Proposal → Document + Task → Execute → Verify → Done.
+Chorus implements the AI-DLC pipeline: Feature → Proposal → Document + Task → Execute → Verify → Done.
 
 | AI-DLC Concept | Chorus Implementation | Strength |
 |----------------|----------------------|----------|
 | Reversed Conversation | Proposal approval flow — PM Agent proposes, Admin/Human verifies | Strong |
-| Inception Phase | Idea → Proposal → Document + Task decomposition with DAG dependencies | Strong |
+| Inception Phase | Feature → Proposal → Document + Task decomposition with DAG dependencies | Strong |
 | Construction Phase | Task claim → in_progress → to_verify → done with session tracking | Moderate (has skeleton, lacks scheduling/metrics) |
 | Context Continuity | Chorus Plugin auto-injects checkin context at CC session start via hooks | Moderate (functional but not dense enough) |
 | Task DAG | TaskDependency modeling with cycle detection, rendered with @xyflow/react + dagre | Strong |
 | Parallel Execution | Swarm mode with per-sub-agent sessions, checkin/checkout tracking | Strong |
 | Session Observability | AgentSession + SessionTaskCheckin + Activity stream with session attribution | Moderate (lacks auto-expiry) |
-| Feedback Loop | Admin-role Agents can create Ideas, closing the ops→inception loop | Present |
+| Feedback Loop | Admin-role Agents can create Features, closing the ops→inception loop | Present |
 | Role-based Tooling | 50+ MCP tools across Public/Session/Developer/PM/Admin scopes | Strong |
 | Multi-tenant Architecture | UUID-first, companyUuid isolation, production-grade engineering | Strong |
 
@@ -401,11 +401,11 @@ These gaps determine whether Chorus is a "record-keeper" or an "orchestrator."
 **Current state**: ✅ Largely implemented. Chorus now has a full Requirements Elaboration system:
 
 **What's implemented**:
-- **Structured Q&A on Ideas**: PM Agents create multiple-choice questions categorized by type (functional, scope, technical, etc.). Stored in dedicated `ElaborationRound` + `ElaborationQuestion` tables.
-- **Iterative clarification rounds**: PM validates answers, detects contradictions/ambiguities, and creates follow-up rounds. Up to 5 rounds per Idea.
-- **Elaboration gate**: Proposals cannot be submitted until all input Ideas have `elaborationStatus = 'resolved'` (via Q&A or explicit skip with reason).
-- **Simplified Idea lifecycle**: `open → elaborating → proposal_created → completed → closed`. Claim auto-transitions to `elaborating`. Proposal submit/approve auto-transitions Idea status.
-- **Dual-channel answering**: CC terminal (AskUserQuestion) + Web UI (radio buttons on Idea detail page)
+- **Structured Q&A on Features**: PM Agents create multiple-choice questions categorized by type (functional, scope, technical, etc.). Stored in dedicated `ElaborationRound` + `ElaborationQuestion` tables.
+- **Iterative clarification rounds**: PM validates answers, detects contradictions/ambiguities, and creates follow-up rounds. Up to 5 rounds per Feature.
+- **Elaboration gate**: Proposals cannot be submitted until all input Features have `elaborationStatus = 'resolved'` (via Q&A or explicit skip with reason).
+- **Simplified Feature lifecycle**: `open → elaborating → proposal_created → completed → closed`. Claim auto-transitions to `elaborating`. Proposal submit/approve auto-transitions Feature status.
+- **Dual-channel answering**: CC terminal (AskUserQuestion) + Web UI (radio buttons on Feature detail page)
 - **Adaptive depth**: minimal / standard / comprehensive, determined by PM Agent
 - **Activity + Notification**: All elaboration events logged and pushed via SSE
 
@@ -475,7 +475,7 @@ These gaps determine whether Chorus is a "record-keeper" or an "orchestrator."
 
 #### 8. Proposal State Machine Validation
 
-**Current state**: Idea and Task have `isValidStatusTransition()`. Proposal does not.
+**Current state**: Feature and Task have `isValidStatusTransition()`. Proposal does not.
 
 **Impact**: API allows illegal state transitions (e.g., `approved` → `draft`).
 
@@ -491,9 +491,9 @@ These gaps determine whether Chorus is a "record-keeper" or an "orchestrator."
 - Deployment pipeline integration (trigger deploys from Task completion)
 - Environment management (staging, production)
 - Health check / smoke test results fed back into Chorus
-- Incident → Idea feedback loop (production issues auto-generate Ideas)
+- Incident → Feature feedback loop (production issues auto-generate Features)
 
-**Impact**: Without Operations, Chorus covers only the planning and building phases. The feedback loop from production back to Inception (a key AI-DLC principle) relies on manual Idea creation rather than automated signals.
+**Impact**: Without Operations, Chorus covers only the planning and building phases. The feedback loop from production back to Inception (a key AI-DLC principle) relies on manual Feature creation rather than automated signals.
 
 **Implementation scope**: Large. Would likely require webhook/plugin integrations with external CI/CD and monitoring tools rather than building these capabilities natively.
 
@@ -530,7 +530,7 @@ These gaps determine whether Chorus is a "record-keeper" or an "orchestrator."
 | Units of Work Decomposition | Parallelizable task breakdown with dependency matrix | ✅ Proposal taskDrafts with DAG | — |
 | Workflow / Execution Plan | Structured execution plan with Mermaid diagram | ❌ No explicit execution plan artifact | P2 |
 | Multi-Stage Approval Gates | Human gate at every inception stage | ⚠️ Elaboration gate + Proposal gate (2 gates) | P2 (more gates possible) |
-| Adaptive Depth | Minimal/Standard/Comprehensive based on complexity | ✅ PM determines depth per Idea | — |
+| Adaptive Depth | Minimal/Standard/Comprehensive based on complexity | ✅ PM determines depth per Feature | — |
 | Audit Trail | All raw user inputs logged with ISO 8601 timestamps | ✅ ElaborationQuestion stores all Q&A with timestamps | — |
 | Risk Assessment | Complexity evaluation (Low→Critical) | ❌ No risk/complexity scoring | P2 |
 | **Construction Phase** | | | |
@@ -545,14 +545,14 @@ These gaps determine whether Chorus is a "record-keeper" or an "orchestrator."
 | **Operations Phase** | | | |
 | Deployment Automation | CI/CD integration | ❌ Not in scope | P2 |
 | Monitoring & Observability | Production health tracking | ❌ Not in scope | P2 |
-| Incident → Idea Loop | Automated feedback from ops | ⚠️ Manual Idea creation only | P2 |
+| Incident → Feature Loop | Automated feedback from ops | ⚠️ Manual Feature creation only | P2 |
 | **Cross-Cutting Concerns** | | | |
 | Context Continuity | Zero-cost context injection | ✅ Plugin + checkin | Could be denser (P2) |
 | Session Observability | Track active workers | ✅ Sessions + checkins | Needs auto-expiry (P1) |
 | Notifications | Push on state change | ✅ SSE + EventBus + Redis Pub/Sub | ⚠️ Missing some types (P1) |
 | Metrics/Reporting | Velocity, Agent Hours | ❌ No aggregation | P1 |
 | Cross-Session Memory | Persistent learning across sessions | ❌ No memory system | P2 (industry-wide gap) |
-| Feedback Loop | Ops → new Ideas | ✅ AI can create Ideas | — |
+| Feedback Loop | Ops → new Features | ✅ AI can create Features | — |
 
 ---
 
@@ -561,7 +561,7 @@ These gaps determine whether Chorus is a "record-keeper" or an "orchestrator."
 ```
 Phase / Area         Coverage    Score    Notes
 ─────────────────────────────────────────────────────────
-Inception (outputs)  █████████░  9/10     Idea→Elaboration→Proposal→Task with DAG
+Inception (outputs)  █████████░  9/10     Feature→Elaboration→Proposal→Task with DAG
 Inception (process)  ████████░░  8/10     Structured Q&A, elaboration gate, adaptive depth,
                                           audit trail via ElaborationQuestion table
 Construction Phase   ██████░░░░  6/10     Flow + notifications exist; lacks scheduling, metrics
@@ -572,7 +572,7 @@ Overall (excl. Ops)              ~7.5/10
 Overall (incl. Ops)              ~5.5/10
 ```
 
-**Summary**: Chorus now covers AI-DLC Inception phase well — structured Q&A elaboration with iterative rounds, elaboration gate enforcing clarification before Proposal creation, adaptive depth, and a simplified Idea lifecycle (`open → elaborating → proposal_created → completed`). The remaining critical gap is **task auto-scheduling** (P0) for the Construction phase. Addressing this would raise the score to ~8.5 (excluding Operations).
+**Summary**: Chorus now covers AI-DLC Inception phase well — structured Q&A elaboration with iterative rounds, elaboration gate enforcing clarification before Proposal creation, adaptive depth, and a simplified Feature lifecycle (`open → elaborating → proposal_created → completed`). The remaining critical gap is **task auto-scheduling** (P0) for the Construction phase. Addressing this would raise the score to ~8.5 (excluding Operations).
 
 ---
 
@@ -590,10 +590,10 @@ Implementing P0 (scheduler + notifications) effectively enables Bolt-style veloc
 ## Recommended Implementation Order
 
 1. **Task auto-scheduling** (P0) — Most impactful remaining feature. Transforms Chorus from record-keeper to orchestrator. Add `task_unblocked` notification type; event-driven push when task dependencies resolve.
-2. ~~**Structured inception process** (P1)~~ — ✅ **DONE**. Requirements Elaboration implemented with structured Q&A, elaboration gate, simplified Idea lifecycle, dual-channel answering.
+2. ~~**Structured inception process** (P1)~~ — ✅ **DONE**. Requirements Elaboration implemented with structured Q&A, elaboration gate, simplified Feature lifecycle, dual-channel answering.
 3. ~~**Expand notification types** (P1)~~ — ✅ **DONE**. Elaboration notification types added (`elaboration_started`, `elaboration_answered`, `elaboration_followup`, `elaboration_resolved`). Remaining: `task_unblocked`, `session_expired`.
 4. **Session auto-expiry** (P1) — Quick win. Cron job + status update. Add `session_expired` notification type.
-5. **Proposal state validation** (P2) — Quick win. Mirror Idea/Task pattern. Small engineering effort.
+5. **Proposal state validation** (P2) — Quick win. Mirror Feature/Task pattern. Small engineering effort.
 6. **Execution metrics** (P1) — Add timestamps to status transitions, build aggregation later. Enables Agent Hours measurement.
 7. **Proposal granular review** (P1) — Larger scope, design carefully. Multi-stage gates within Proposal creation.
 8. **Checkin context density** (P2) — Incremental enrichment of checkin response. Improves Context Continuity.

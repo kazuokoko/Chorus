@@ -342,7 +342,7 @@ describe("resolveEntityProjectUuid / requireEntityAccess", () => {
 
     const missing = await requireEntityAccess(user("u-admin"), "idea", "nope", "viewer").catch((e) => e);
     expect(missing).toBeInstanceOf(ProjectNotFoundError);
-    expect(missing.message).toBe("Idea not found");
+    expect(missing.message).toBe("Feature not found");
   });
 
   it("403s a viewer writing, allows an agent of an editor", async () => {
@@ -554,7 +554,7 @@ describe("requireProposalInputsAccess", () => {
     await expect(requireProposalInputsAccess(user("u-viewer"), "pr-ok")).resolves.toBeUndefined();
     const hidden = await requireProposalInputsAccess(user("u-nobody"), "pr-ok").catch((e) => e);
     expect(hidden).toBeInstanceOf(ProjectNotFoundError);
-    expect(hidden.message).toBe("Idea not found");
+    expect(hidden.message).toBe("Feature not found");
     await expect(requireProposalInputsAccess(user("u-admin"), "pr-gone")).rejects.toBeInstanceOf(ProjectNotFoundError);
   });
 

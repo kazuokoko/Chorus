@@ -53,7 +53,7 @@ Agent configuration lives in `~/.chorus/daemon.json`; `chorus agents` is the CRU
   `chorus daemon` serving the **same machine + directory** resumes the SAME backend
   conversation and answers the queued messages. No daemon running there → one warning line
   at launch; the session becomes continuable once a daemon starts in that directory.
-  - `--idea <uuid>` anchors the conversation to an Idea (default: ad-hoc).
+  - `--idea <uuid>` anchors the conversation to a Feature (default: ad-hoc).
   - `--no-sync` registers nothing (zero Chorus session calls) — the plain foreground launch.
   - Claude Code / Pi get a derived session id injected; passing your own session flag
     after `--` (e.g. `--session-id`, `--resume`, `--continue`) keeps the run visible but not

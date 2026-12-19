@@ -26,6 +26,7 @@ export const POST = withErrorHandler<{ uuid: string; documentUuid: string }>(
       assigneeType?: string;
       assigneeUuid?: string;
       repoScanConfig?: Record<string, unknown> | null;
+      inputDocumentUuids?: unknown;
     }>(request);
 
     if (!body.surveyScope || !["document_only", "document_and_code"].includes(body.surveyScope)) {
@@ -37,11 +38,23 @@ export const POST = withErrorHandler<{ uuid: string; documentUuid: string }>(
     if (!body.assigneeUuid || typeof body.assigneeUuid !== "string") {
       return errors.validationError({ assigneeUuid: "assigneeUuid is required" });
     }
+    if (
+      body.inputDocumentUuids !== undefined &&
+      (!Array.isArray(body.inputDocumentUuids) ||
+        body.inputDocumentUuids.some((uuid) => typeof uuid !== "string" || !uuid.trim()))
+    ) {
+      return errors.validationError({
+        inputDocumentUuids: "inputDocumentUuids must be an array of document UUIDs",
+      });
+    }
 
     const run = await startDocumentWorkflow({
       companyUuid: auth.companyUuid,
       projectUuid,
       documentUuid,
+      ...(Array.isArray(body.inputDocumentUuids)
+        ? { inputDocumentUuids: body.inputDocumentUuids as string[] }
+        : {}),
       surveyScope: body.surveyScope,
       assigneeType: body.assigneeType,
       assigneeUuid: body.assigneeUuid,

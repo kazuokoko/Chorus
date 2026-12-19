@@ -119,7 +119,7 @@ function reportNotification() {
     projectName: "Test Project",
     entityType: "idea",
     entityUuid: IDEA_UUID,
-    entityTitle: "Idea: build the thing",
+    entityTitle: "Feature: build the thing",
     action: "report_created",
     message: "A new report was created",
     actorType: "agent",
@@ -146,8 +146,8 @@ describe("NotificationPopup — report_created deep link", () => {
   });
 
   it.each([
-    ["en", "Create Idea", "Research"], ["zh", "创建 Idea", "调研"],
-    ["ja", "Idea を作成", "リサーチ"], ["ko", "Idea 생성", "리서치"],
+    ["en", "Create Feature", "Research"], ["zh", "创建功能", "调研"],
+    ["ja", "機能を作成", "リサーチ"], ["ko", "기능 생성", "리서치"],
   ])("%s displays canonical operation notifications with business labels", async (locale, creationLabel, researchLabel) => {
     currentLocale = locale;
     const notifications = [

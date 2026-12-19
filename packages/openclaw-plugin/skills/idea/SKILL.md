@@ -1,6 +1,6 @@
 ---
 name: idea
-description: Chorus Idea workflow — claim ideas, run elaboration rounds, and prepare for proposal creation.
+description: Chorus Feature workflow — claim ideas, run elaboration rounds, and prepare for proposal creation.
 license: AGPL-3.0
 metadata:
   author: chorus
@@ -9,9 +9,9 @@ metadata:
   mcp_server: chorus
 ---
 
-# Idea Skill
+# Feature Skill
 
-This skill covers the **Ideation** stage of the AI-DLC workflow: claiming Ideas, running structured elaboration rounds to clarify requirements, and preparing for Proposal creation.
+This skill covers the **Ideation** stage of the AI-DLC workflow: claiming Features, running structured elaboration rounds to clarify requirements, and preparing for Proposal creation.
 
 > **Tool namespace:** Chorus tools are exposed by the connected MCP server under a `chorus__` prefix on OpenClaw (e.g. `chorus__chorus_get_idea`). Bare names are used below for readability — prepend `chorus__` when invoking. See `/chorus` for the full rule.
 
@@ -19,21 +19,21 @@ This skill covers the **Ideation** stage of the AI-DLC workflow: claiming Ideas,
 
 ## Overview
 
-Ideas are the starting point of the AI-DLC pipeline. Humans (or Admin agents) create Ideas describing what they need. The PM Agent claims an Idea, runs elaboration to clarify requirements, and then moves on to `/proposal` to create a Proposal with document and task drafts.
+Features are the starting point of the AI-DLC pipeline. Humans (or Admin agents) create Features describing what they need. The PM Agent claims a Feature, runs elaboration to clarify requirements, and then moves on to `/proposal` to create a Proposal with document and task drafts.
 
-**Idea status lifecycle (3 stored states):**
+**Feature status lifecycle (3 stored states):**
 
 ```
 open --> elaborating --> elaborated
 ```
 
-All post-elaboration progress (planning, building, verifying, done) is **derived** from the state of linked Proposals and Tasks. No agent should set Idea status directly beyond elaboration -- all transitions are side-effects of claiming, releasing, or completing elaboration.
+All post-elaboration progress (planning, building, verifying, done) is **derived** from the state of linked Proposals and Tasks. No agent should set Feature status directly beyond elaboration -- all transitions are side-effects of claiming, releasing, or completing elaboration.
 
 ---
 
 ## Tools
 
-**Idea Management:**
+**Feature Management:**
 
 | Tool | Purpose |
 |------|---------|
@@ -42,7 +42,7 @@ All post-elaboration progress (planning, building, verifying, done) is **derived
 | `chorus_claim_idea` | Claim an open idea (open -> elaborating) |
 | `chorus_release_idea` | Release a claimed idea (elaborating -> open) |
 | `chorus_pm_assign_idea` | Assign an idea to an agent (must hold `idea:write`) or a user, on a human's behalf — the counterpart to `chorus_claim_idea` (self-claim). Silently takes over any existing assignee; an `open` idea moves to `elaborating`, any other status is preserved. Optional `instanceUuid` pins an **agent** assignment to a specific AgentInstance (agent-only) — but a project-fixed cwd target configured for the owner takes precedence and supplies the instance automatically, overriding `instanceUuid`. Assigning a **new** owner wakes it best-effort (offline still persists the assignment); re-assigning the same owner may update its pin/cwd but is wake-deduplicated. Assigning to a user notifies them with no daemon wake. Requires `idea:admin`. |
-| `chorus_move_idea` | Move an Idea to a different Project. Cascade-migrates the Idea **and its full lineage subtree** (all descendant Ideas; the moved root is detached from any parent left behind), all linked Proposals (any status), all materialized Documents and Tasks, and all related Activities atomically. Comments, TaskDependency, AcceptanceCriterion, AgentSession, SessionTaskCheckin, Notification history, and Task assignees are NOT modified. Returns `moved: { ideas, proposals, documents, tasks, activities }` counts. Requires `idea:write` (no `project:*` bit) plus Editor access on both the source and target projects — for an agent, its owner's effective level; a target you cannot see returns `Target project not found`. Fails without moving anything if a live assignee in the moved set lacks Editor on the target; the error names every blocked assignee. |
+| `chorus_move_idea` | Move a Feature to a different Project. Cascade-migrates the Feature **and its full lineage subtree** (all descendant Features; the moved root is detached from any parent left behind), all linked Proposals (any status), all materialized Documents and Tasks, and all related Activities atomically. Comments, TaskDependency, AcceptanceCriterion, AgentSession, SessionTaskCheckin, Notification history, and Task assignees are NOT modified. Returns `moved: { ideas, proposals, documents, tasks, activities }` counts. Requires `idea:write` (no `project:*` bit) plus Editor access on both the source and target projects — for an agent, its owner's effective level; a target you cannot see returns `Target project not found`. Fails without moving anything if a live assignee in the moved set lacks Editor on the target; the error names every blocked assignee. |
 
 **Requirements Elaboration:**
 
@@ -50,7 +50,7 @@ All post-elaboration progress (planning, building, verifying, done) is **derived
 |------|---------|
 | `chorus_pm_start_elaboration` | Generate an elaboration round (first, follow-up, or appended-after-resolution) |
 | `chorus_pm_validate_elaboration` | Mark the whole elaboration complete (requires `idea:admin`; requires human confirmation first) |
-| `chorus_pm_skip_elaboration` | Skip elaboration for trivially clear Ideas |
+| `chorus_pm_skip_elaboration` | Skip elaboration for trivially clear Features |
 | `chorus_answer_elaboration` | Submit answers for an elaboration round (`roundUuid` optional — auto-locates the active round) |
 | `chorus_get_elaboration` | Get full elaboration state (rounds, questions, answers) |
 
@@ -60,17 +60,17 @@ All post-elaboration progress (planning, building, verifying, done) is **derived
 
 ## Tracker Research action: research-only entry
 
-When the current instruction is an explicit Tracker Research action, route directly to `/research` ([research-only contract](../research/SKILL.md)) and the result-saving rules in Step 4.45. Check current authoritative development eligibility before executing. This branch bypasses the normal claim and elaboration sequence below: preserve the existing Idea, root session, pending questions, answers, resolution, proposal approval and task states. Save findings to the latest Idea body with real citations and report, then **return**. If development has begun, report the changed stage without researching or editing. Record impacts on approved scope as follow-up in the Idea; do not mutate locked proposals.
+When the current instruction is an explicit Tracker Research action, route directly to `/research` ([research-only contract](../research/SKILL.md)) and the result-saving rules in Step 4.45. Check current authoritative development eligibility before executing. This branch bypasses the normal claim and elaboration sequence below: preserve the existing Feature, root session, pending questions, answers, resolution, proposal approval and task states. Save findings to the latest Feature body with real citations and report, then **return**. If development has begun, report the changed stage without researching or editing. Record impacts on approved scope as follow-up in the Feature; do not mutate locked proposals.
 
 ---
 
-## Team-managed Ideas (check first)
+## Team-managed Features (check first)
 
 Before the workflow below, call `chorus_get_idea_team_context({ideaUuid})`. If `managed: true` and you are the `orchestrator`, route the work instead of doing every stage yourself:
 
 - **Product work** (elaboration + proposal): `chorus_recommend_team_agent({ideaUuid, role: "product"})`, then `chorus_delegate_team_product({ideaUuid, agentUuid})`. If the recommendation is yourself, do it yourself with the workflow below.
-- If you are the **product delegate** (not the orchestrator): run elaboration and author/submit the proposal with the workflow below, but never claim, release or reassign the Idea; leave resolving elaboration to the orchestrator or a human.
-- Unmanaged Ideas (`managed: false`): follow the workflow below unchanged. See the orchestrate skill for the full Team routing contract.
+- If you are the **product delegate** (not the orchestrator): run elaboration and author/submit the proposal with the workflow below, but never claim, release or reassign the Feature; leave resolving elaboration to the orchestrator or a human.
+- Unmanaged Features (`managed: false`): follow the workflow below unchanged. See the orchestrate skill for the full Team routing contract.
 
 ## Workflow
 
@@ -94,9 +94,9 @@ Or check existing assignments:
 chorus_get_my_assignments()
 ```
 
-### Step 3: Claim an Idea
+### Step 3: Claim a Feature
 
-Claiming automatically transitions the Idea to `elaborating` status:
+Claiming automatically transitions the Feature to `elaborating` status:
 
 ```
 chorus_claim_idea({ ideaUuid: "<idea-uuid>" })
@@ -134,7 +134,7 @@ Before elaborating, understand the full picture:
 
 ### Step 4.4: Attach External References
 
-**Make attaching external references a reflex, not an afterthought.** While gathering context you will often surface external links that are *evidence* for this Idea — a precedent issue or PR, a reference implementation, official documentation, a paper or blog post. The moment you see one, attach it as a reference artifact. References are read back inline by `chorus_get_idea` / `chorus_get_proposal` / `chorus_get_task`, so they carry the "why" forward to whoever picks up the proposal or task next. (Tool names are bare here per the namespace note above — prepend `chorus__` when invoking on OpenClaw.)
+**Make attaching external references a reflex, not an afterthought.** While gathering context you will often surface external links that are *evidence* for this Feature — a precedent issue or PR, a reference implementation, official documentation, a paper or blog post. The moment you see one, attach it as a reference artifact. References are read back inline by `chorus_get_idea` / `chorus_get_proposal` / `chorus_get_task`, so they carry the "why" forward to whoever picks up the proposal or task next. (Tool names are bare here per the namespace note above — prepend `chorus__` when invoking on OpenClaw.)
 
 **Prefer attaching at creation time** via the inline `references[]` param on `chorus_pm_create_idea` (and later `chorus_pm_create_proposal` / `chorus_create_tasks`) rather than a post-hoc `chorus_add_reference`. Attaching at create means the evidence is present from the first read; use `chorus_add_reference` only when the link surfaces after the entity already exists.
 
@@ -147,7 +147,7 @@ Before elaborating, understand the full picture:
 | `issue_pr` | An issue or pull-request thread — precedent, prior art, the delivering PR |
 | `paper_blog` | A paper or blog post — background or design rationale |
 
-**Example** — a new localization Idea, attaching the precedent PR and the framework docs inline at creation:
+**Example** — a new localization Feature, attaching the precedent PR and the framework docs inline at creation:
 
 ```
 chorus_pm_create_idea({
@@ -165,13 +165,13 @@ chorus_pm_create_idea({
 
 ### Step 4.45: Optional Lightweight Research
 
-Before the first formal clarification round, delegate factual checks to `/research` ([shared rules](../research/SKILL.md)). Supply the Idea stage, focused question, current body and evidence, user intent and budget. This applies equally to conversational, form-created and MCP-created Ideas; it does not depend on a Checkbox or daemon flag. Follow the shared trigger/skip and re-entry rules. If the direction is still fuzzy, use the existing focusing/brainstorm choice first; once focused, apply these rules before synthesizing formal questions.
+Before the first formal clarification round, delegate factual checks to `/research` ([shared rules](../research/SKILL.md)). Supply the Feature stage, focused question, current body and evidence, user intent and budget. This applies equally to conversational, form-created and MCP-created Features; it does not depend on a Checkbox or daemon flag. Follow the shared trigger/skip and re-entry rules. If the direction is still fuzzy, use the existing focusing/brainstorm choice first; once focused, apply these rules before synthesizing formal questions.
 
-Consume useful findings by reusing existing References or attaching new sources with `chorus__add_reference` (the Idea already exists). Use its returned reference `uuid`, or read `chorus__get_idea().references[].uuid`; the Idea UUID is not an evidence UUID. Re-read the latest Idea body, merge facts and implications while preserving user text, and save with `chorus__edit_idea`, citing relevant statements as `[1](ref:<actual-reference-uuid>)`. Keep uncertainty explicit; empty/unavailable results do not need invented citations. Then continue the existing elaboration/decomposition flow and human gates. Returning from brainstorm consumes any returned findings here without searching again.
+Consume useful findings by reusing existing References or attaching new sources with `chorus__add_reference` (the Feature already exists). Use its returned reference `uuid`, or read `chorus__get_idea().references[].uuid`; the Feature UUID is not an evidence UUID. Re-read the latest Feature body, merge facts and implications while preserving user text, and save with `chorus__edit_idea`, citing relevant statements as `[1](ref:<actual-reference-uuid>)`. Keep uncertainty explicit; empty/unavailable results do not need invented citations. Then continue the existing elaboration/decomposition flow and human gates. Returning from brainstorm consumes any returned findings here without searching again.
 
 ### Step 4.5: Brainstorm Mode (Optional Prelude)
 
-If the Idea is fuzzy and you'd struggle to enumerate concrete multi-choice questions, offer the user a brainstorm prelude before structured elaboration.
+If the Feature is fuzzy and you'd struggle to enumerate concrete multi-choice questions, offer the user a brainstorm prelude before structured elaboration.
 
 > **OpenClaw note:** there is no `AskUserQuestion` primitive. Ask the user once **as a plain-text prompt** whether they want to brainstorm first or jump straight to structured elaboration, e.g.:
 >
@@ -187,11 +187,11 @@ When `/brainstorm` returns, you own the lifecycle decision (the brainstorm skill
 
 Either outcome ends Step 4.5; skip Step 5.
 
-### Step 5: Elaborate on the Idea
+### Step 5: Elaborate on the Feature
 
-**Every Idea should go through elaboration.** Skip only when requirements are completely unambiguous (e.g., bug fix with clear steps). Elaboration improves Proposal quality and reduces rejection cycles.
+**Every Feature should go through elaboration.** Skip only when requirements are completely unambiguous (e.g., bug fix with clear steps). Elaboration improves Proposal quality and reduces rejection cycles.
 
-#### Simple Ideas (skip elaboration)
+#### Simple Features (skip elaboration)
 
 You may skip elaboration, but **you MUST ask the user for permission first** before calling `chorus_pm_skip_elaboration`. On OpenClaw, ask as a plain-text prompt (e.g. "This idea has clear reproduction steps. OK to skip elaboration? Reply yes/no."). Never skip on your own judgment alone.
 
@@ -202,7 +202,7 @@ chorus_pm_skip_elaboration({
 })
 ```
 
-#### Standard/Complex Ideas (run elaboration)
+#### Standard/Complex Features (run elaboration)
 
 > **Elaboration is a loop, not a straight line.** Steps 2–5 below are **one round**. Keep looping back to `chorus_pm_start_elaboration` (a new round) until every open question is settled, then resolve **once** in Step 6. You re-enter the loop whenever:
 > - the answers to a round **derive new questions** or surface a contradiction/gap, **or**
@@ -270,7 +270,7 @@ chorus_pm_skip_elaboration({
    - **Select an option + add a note**: `selectedOptionId: "a", customText: "additional context"`
    - **Free text (no option matched)**: `selectedOptionId: null, customText: "your answer"` — customText is required when no option is selected
 
-   > `roundUuid` is **optional** on `chorus_answer_elaboration`. Omit it and the service auto-locates the Idea's single active (`pending_answers`) round. Pass it explicitly only when you need to target a specific round.
+   > `roundUuid` is **optional** on `chorus_answer_elaboration`. Omit it and the service auto-locates the Feature's single active (`pending_answers`) round. Pass it explicitly only when you need to target a specific round.
 
 5. **Review answers and confirm with the owner (@mention flow):**
 
@@ -300,15 +300,15 @@ chorus_pm_skip_elaboration({
 
 6. **Resolve the elaboration (the single commit gate — only when the loop is done):**
 
-   Resolving marks the **whole elaboration phase** complete — it sets `idea.elaborationStatus = "resolved"` (Idea → `elaborated`), which is the gating signal that lets a downstream Proposal be submitted. It is an **Idea-level** action (takes only `ideaUuid`, does not target a round). Resolve **once**, only after the Step 5d loop has fully settled — every derived question answered and the human has no remaining concerns. If anything is still open, go back to `chorus_pm_start_elaboration` instead of resolving.
+   Resolving marks the **whole elaboration phase** complete — it sets `idea.elaborationStatus = "resolved"` (Feature → `elaborated`), which is the gating signal that lets a downstream Proposal be submitted. It is an **Feature-level** action (takes only `ideaUuid`, does not target a round). Resolve **once**, only after the Step 5d loop has fully settled — every derived question answered and the human has no remaining concerns. If anything is still open, go back to `chorus_pm_start_elaboration` instead of resolving.
 
-   > **Precondition:** resolve requires the Idea to have at least one round and **every** round to be fully answered (none left in `pending_answers`). If a round still has open questions, answer it (or it'll be rejected).
+   > **Precondition:** resolve requires the Feature to have at least one round and **every** round to be fully answered (none left in `pending_answers`). If a round still has open questions, answer it (or it'll be rejected).
 
    > **⚠️ Human confirmation required.** Outside YOLO automation you MUST obtain explicit human confirmation before resolving (a plain-text yes/no prompt is fine on OpenClaw). The "Confirmed" reply in step 5d above counts as that confirmation. Never resolve on your own judgment alone.
 
    > **Permission (N1): `chorus_pm_validate_elaboration` requires `idea:admin`.** The `pm_agent` preset only grants `idea:write`, so a PM-preset agent **cannot** resolve — it must hand off to an `admin_agent`-preset agent (or an admin-preset API key) to perform the resolve. If your key lacks `idea:admin`, surface this to the human and request the handoff instead of failing silently.
 
-   > **Assignee precondition (N2):** the resolving actor must be the Idea's **assignee**. A separate human reviewer resolving a PM-owned Idea therefore needs **both** `idea:admin` **and** to be assigned the Idea (claim/reassign it first). Admin permission alone is not enough.
+   > **Assignee precondition (N2):** the resolving actor must be the Feature's **assignee**. A separate human reviewer resolving a PM-owned Feature therefore needs **both** `idea:admin` **and** to be assigned the Feature (claim/reassign it first). Admin permission alone is not enough.
 
    ```
    chorus_pm_validate_elaboration({
@@ -316,7 +316,7 @@ chorus_pm_skip_elaboration({
    })
    ```
 
-   **Want a follow-up round instead of resolving?** Just call `chorus_pm_start_elaboration` again — there is no separate "open a round" flag. It works while still `elaborating` (a normal follow-up round) and, after you've already resolved, as an **appended round** (`isAppended: true`) that keeps the Idea `elaborated` and never blocks an in-flight Proposal. Per-question issue tagging no longer exists.
+   **Want a follow-up round instead of resolving?** Just call `chorus_pm_start_elaboration` again — there is no separate "open a round" flag. It works while still `elaborating` (a normal follow-up round) and, after you've already resolved, as an **appended round** (`isAppended: true`) that keeps the Feature `elaborated` and never blocks an in-flight Proposal. Per-question issue tagging no longer exists.
 
 7. **Check elaboration status** at any time:
    ```
@@ -329,9 +329,9 @@ chorus_pm_skip_elaboration({
 
 ---
 
-## Idea Lineage (derive vs. task)
+## Feature Lineage (derive vs. task)
 
-Ideas can form a **single-parent forest**: an idea may have one parent (`parentUuid`), establishing a weak lineage. "Weak" means the parent only shows a read-only `+N derived` rollup of its **direct** children — it never blocks or alters either idea's elaboration/proposal/task flow, and a parent is always a full first-class idea (it can have its own content, proposals, and tasks).
+Features can form a **single-parent forest**: an idea may have one parent (`parentUuid`), establishing a weak lineage. "Weak" means the parent only shows a read-only `+N derived` rollup of its **direct** children — it never blocks or alters either idea's elaboration/proposal/task flow, and a parent is always a full first-class idea (it can have its own content, proposals, and tasks).
 
 When a new direction surfaces (during elaboration, brainstorm, or review), decide where it belongs:
 

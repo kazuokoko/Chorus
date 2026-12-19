@@ -3,7 +3,7 @@
 //
 // `chorus agents run` registers its foreground conversation as an ordinary DaemonSession so
 // it can be read live and later continued from Chorus by the local daemon:
-//   - registration creates the session (ad-hoc by default, or Idea-anchored via `ideaUuid`),
+//   - registration creates the session (ad-hoc by default, or Feature-anchored via `ideaUuid`),
 //     ONE running `cli_session` turn that receives the CLI transcript through the existing
 //     `POST /api/daemon/transcript` (by exact `turnUuid`), and a server-side CLI lease;
 //   - the CLI renews the lease every CLI_HEARTBEAT_INTERVAL_SEC (TTL CLI_LEASE_TTL_SEC);
@@ -62,7 +62,7 @@ export class CliLeaseConflictError extends Error {
 export class CliInvalidIdeaError extends Error {
   readonly code = "cli_invalid_idea";
   constructor() {
-    super("ideaUuid does not reference an Idea this agent can access.");
+    super("ideaUuid does not reference a Feature this agent can access.");
     this.name = "CliInvalidIdeaError";
   }
 }
@@ -198,9 +198,9 @@ export async function findServingConnection(
  * POST /api/daemon-sessions/cli — register a foreground CLI conversation (D2).
  * Creates the session (server-generated `sessionId`; `directIdeaUuid = ideaUuid ?? null`),
  * its running `cli_session` turn and the lease, binding the origin when an online
- * connection serves the launch cwd (D5). An Idea-anchored CLI session keeps its OWN
- * sessionId (never the Idea uuid) so the Idea's autonomous wakes never land on it; it is
- * grouped under the Idea through `directIdeaUuid`.
+ * connection serves the launch cwd (D5). A Feature-anchored CLI session keeps its OWN
+ * sessionId (never the Feature uuid) so the Feature's autonomous wakes never land on it; it is
+ * grouped under the Feature through `directIdeaUuid`.
  */
 export async function registerCliSession(
   auth: AgentAuth,

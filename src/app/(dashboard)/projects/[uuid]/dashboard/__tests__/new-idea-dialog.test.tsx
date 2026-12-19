@@ -136,10 +136,10 @@ describe("NewIdeaDialog — mode gating", () => {
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
     const { onOpenChange, onCreated } = renderDialog();
-    await user.type(screen.getByLabelText("Title"), "Static Idea");
+    await user.type(screen.getByLabelText("Title"), "Static Feature");
     await user.click(screen.getByRole("button", { name: "Create" }));
     expect(fetchMock).toHaveBeenCalledWith("/api/projects/proj-1/ideas", expect.objectContaining({
-      method: "POST", body: JSON.stringify({ title: "Static Idea" }),
+      method: "POST", body: JSON.stringify({ title: "Static Feature" }),
     }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(onCreated).toHaveBeenCalledExactlyOnceWith("static-idea");
@@ -153,7 +153,7 @@ describe("NewIdeaDialog — mode gating", () => {
     const user = userEvent.setup();
     const { onOpenChange, onCreated } = renderDialog();
     await user.click(screen.getByRole("tab", { name: "Describe to an agent" }));
-    if (decompose) await user.click(screen.getByRole("checkbox", { name: "Help me break this into child ideas" }));
+    if (decompose) await user.click(screen.getByRole("checkbox", { name: "Help me break this into child features" }));
     await user.click(screen.getByRole("checkbox", { name: "Research before clarifying" }));
     const text = screen.getByPlaceholderText(/Describe what you want/);
     fireEvent.change(text, { target: { value: "Keep this description for retry" } });
@@ -179,7 +179,7 @@ describe("NewIdeaDialog — mode gating", () => {
     await user.keyboard("{Enter}");
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(mockAuthFetch.mock.calls.filter(([url]) => url === "/api/ideas/conversational")).toHaveLength(2);
-    expect(mockSuccess).toHaveBeenCalledExactlyOnceWith("Idea request submitted.");
+    expect(mockSuccess).toHaveBeenCalledExactlyOnceWith("Feature request submitted.");
     expect(mockSetModalOpen).not.toHaveBeenCalled();
     expect(onCreated).not.toHaveBeenCalled();
   });
@@ -243,7 +243,7 @@ describe("NewIdeaDialog — mode gating", () => {
 
     // Toggle the theme-decompose intent (rendered above the entry pane).
     await user.click(
-      screen.getByLabelText("Help me break this into child ideas"),
+      screen.getByLabelText("Help me break this into child features"),
     );
 
     const props = entryProps.mock.calls[entryProps.mock.calls.length - 1][0];
@@ -316,7 +316,7 @@ describe("NewIdeaDialog — mode gating", () => {
       .toBe("When unchecked, the agent may still research as needed.");
     checkbox.focus();
     await user.keyboard(" ");
-    await user.click(screen.getByLabelText("Help me break this into child ideas"));
+    await user.click(screen.getByLabelText("Help me break this into child features"));
     mockAuthFetch.mockResolvedValue({
       ok: true, status: 200,
       json: async () => ({ success: true, data: { session: { uuid: "s-research" } } }),
@@ -362,12 +362,12 @@ describe("NewIdeaDialog — mode gating", () => {
     const user = userEvent.setup();
     const { onOpenChange, onCreated } = renderDialog();
     await user.click(screen.getByRole("tab", { name: "Describe to an agent" }));
-    if (decompose) await user.click(screen.getByRole("checkbox", { name: "Help me break this into child ideas" }));
+    if (decompose) await user.click(screen.getByRole("checkbox", { name: "Help me break this into child features" }));
     const session = { uuid: "s-1", agentUuid: "agent-1" };
     entryProps.mock.calls[0][0].onStarted(session);
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(mockSetModalOpen).not.toHaveBeenCalled();
-    expect(mockSuccess).toHaveBeenCalledExactlyOnceWith("Idea request submitted.");
+    expect(mockSuccess).toHaveBeenCalledExactlyOnceWith("Feature request submitted.");
     expect(onCreated).not.toHaveBeenCalled();
   });
 

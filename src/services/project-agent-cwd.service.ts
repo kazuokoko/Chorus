@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { eventBus, controlEventName } from "@/lib/event-bus";
-import { guardProjectCreation, initProjectAccess, logProjectCreated, lockProjectManagement, resolveWorkflowSettingsUpdate } from "@/services/project.service";
+import { guardProjectCreation, initProjectAccess, logProjectCreated, lockProjectManagement } from "@/services/project.service";
 import type { ProjectVisibility } from "@/services/project-access.service";
 import type { AuthContext } from "@/types/auth";
 import {
@@ -269,13 +269,29 @@ export async function createProjectWithAgentCwds(params: {
   return created;
 }
 
+/**
+ * Update project name/description and Agent cwd preferences in one locked
+ * transaction. Legacy workflow fields (`documentFirstEnabled`,
+ * `defaultWorkflowType`) are accepted for backward compatibility but ignored:
+ * document_first is always available by permission.
+ *
+ * @param params - Project identity, editable settings, cwd mutations, and optional auth.
+ * @returns Updated project summary row.
+ * @throws CwdServiceError when a cwd target validation fails.
+ *
+ * ---
+ * Cập nhật name/description và cwd preference của Agent trong một transaction
+ * có lock. Hai field workflow cũ được nhận nhưng bỏ qua hoàn toàn.
+ */
 export async function updateProjectWithAgentCwds(params: {
   companyUuid: string;
   userUuid: string;
   projectUuid: string;
   name?: string;
   description?: string | null;
+  /** @deprecated Accepted and ignored; document_first is always available by permission. */
   documentFirstEnabled?: boolean;
+  /** @deprecated Accepted and ignored; workflow preselect is remembered per user in UI. */
   defaultWorkflowType?: string;
   agentCwds: ProjectAgentCwdMutations;
   auth?: AuthContext;
@@ -300,36 +316,17 @@ export async function updateProjectWithAgentCwds(params: {
 
   return prisma.$transaction(async (tx) => {
     await lockProjectManagement(tx, params.companyUuid, params.projectUuid, params.auth);
-    const current = await tx.project.findFirst({
-      where: { uuid: params.projectUuid, companyUuid: params.companyUuid },
-      select: { documentFirstEnabled: true, defaultWorkflowType: true },
-    });
-    const workflowSettings =
-      params.documentFirstEnabled !== undefined || params.defaultWorkflowType !== undefined
-        ? resolveWorkflowSettingsUpdate(
-            {
-              documentFirstEnabled: current?.documentFirstEnabled ?? false,
-              defaultWorkflowType: current?.defaultWorkflowType ?? "idea_first",
-            },
-            {
-              documentFirstEnabled: params.documentFirstEnabled,
-              defaultWorkflowType: params.defaultWorkflowType,
-            },
-          )
-        : {};
+    // Deprecated workflow fields are intentionally not read or persisted.
     const project = await tx.project.update({
       where: { uuid: params.projectUuid },
       data: {
         ...(params.name !== undefined ? { name: params.name } : {}),
         ...(params.description !== undefined ? { description: params.description } : {}),
-        ...workflowSettings,
       },
       select: {
         uuid: true,
         name: true,
         description: true,
-        documentFirstEnabled: true,
-        defaultWorkflowType: true,
         createdAt: true,
         updatedAt: true,
       },

@@ -21,12 +21,14 @@ Chorus is the harness for your coding agents. A coding agent harnesses a model t
 
 Inspired by the **[AI-DLC (AI-Driven Development Lifecycle)](https://aws.amazon.com/blogs/devops/ai-driven-development-life-cycle/)** methodology. Core philosophy: **Reversed Conversation** — AI proposes, humans verify.
 
+> **Terminology — Feature (formerly Idea):** user-facing and domain language uses **Feature**. API routes, DB models/columns, permission keys, MCP tool/parameter names, and event keys keep their canonical `idea*` names. See [docs/FEATURE_ALIAS.md](docs/FEATURE_ALIAS.md) for the mapping and deprecation window.
+
 ---
 
 ## AI-DLC Workflow
 
 ```
-Idea ──> Proposal ──> [Document + Task DAG] ──> Execute ──> Verify ──> Done
+Feature ──> Proposal ──> [Document + Task DAG] ──> Execute ──> Verify ──> Done
   ^          ^               ^                     ^          ^         ^
 Human     idea:write     proposal:write         task:write   *:admin    *:admin
 creates   + elaborate    + drafts                + reports   + verifies + closes
@@ -38,7 +40,7 @@ The labels under each stage are the **permissions** an actor needs there — gra
 
 ## What's New
 
-**[v0.24.0](https://chorus-ai.dev/blog/chorus-v0.24.0-release/)**: Organize your agents into a private per-project Team so product work, development tasks, and reviews route to different members. Reviews now run in sessions of their own without development memory, one agent can push several tasks of an Idea at once, and a Quick Task can link directly to an Idea.
+**[v0.24.0](https://chorus-ai.dev/blog/chorus-v0.24.0-release/)**: Organize your agents into a private per-project Team so product work, development tasks, and reviews route to different members. Reviews now run in sessions of their own without development memory, one agent can push several tasks of a Feature at once, and a Quick Task can link directly to a Feature.
 
 **[v0.23.0](https://chorus-ai.dev/blog/chorus-v0.23.0-release/)**: Manage workspace-local accounts and personalize display names and avatars. Adds proposal dependency validation, optional Pi pre-submit checks, and shared Redis auth rate limits; fixes task actor attribution and duplicate mention notifications.
 
@@ -50,15 +52,15 @@ The labels under each stage are the **permissions** an actor needs there — gra
 
 **[v0.20.0](https://chorus-ai.dev/blog/chorus-v0.20.0-release/)** — Daemon backends now use Codex App Server, bidirectional Claude Code stream-json, and native Pi RPC for protocol-based interruption and execution tracking. New `chorus upgrade` updates npm-global CLI installations; `--plugins` also refreshes configured Claude Code, Codex, Kiro, and Pi integrations.
 
-**[v0.19.1](https://chorus-ai.dev/blog/chorus-v0.19.1-release/)** — Lightweight Research checks factual gaps during Idea and Proposal preparation. Inline evidence citations put sources next to claims, and Tracker can request more research before development starts.
+**[v0.19.1](https://chorus-ai.dev/blog/chorus-v0.19.1-release/)** — Lightweight Research checks factual gaps during Feature and Proposal preparation. Inline evidence citations put sources next to claims, and Tracker can request more research before development starts.
 
 **[v0.19.0](https://chorus-ai.dev/blog/chorus-v0.19.0-release/)** — Cloudflare-inspired reviewer rules: clearer scope, complete blocker evidence, and stable finding IDs across rounds. Task reviews now check code quality beyond acceptance criteria.
 
-**[v0.18.0](https://chorus-ai.dev/blog/chorus-v0.18.0-release/)** — Built-in `spec-lite` adds a lightweight, Git-native local spec workflow alongside OpenSpec. Live session anchors let daemon agents return replies to the initiating agent's existing Idea session.
+**[v0.18.0](https://chorus-ai.dev/blog/chorus-v0.18.0-release/)** — Built-in `spec-lite` adds a lightweight, Git-native local spec workflow alongside OpenSpec. Live session anchors let daemon agents return replies to the initiating agent's existing Feature session.
 
 **[v0.17.2](https://chorus-ai.dev/blog/chorus-v0.17.2-release/)** — Pi is now a published, wakeable Chorus agent, and `chorus agents run` switches local agent profiles with one command.
 
-**[v0.17.0–0.17.1](https://github.com/Chorus-AIDLC/Chorus/releases/tag/v0.17.1)** — One CLI now installs and refreshes Chorus across your coding agents. Live daemon activity is visible directly on Ideas in Tracker, Graph, and detail views.
+**[v0.17.0–0.17.1](https://github.com/Chorus-AIDLC/Chorus/releases/tag/v0.17.1)** — One CLI now installs and refreshes Chorus across your coding agents. Live daemon activity is visible directly on Features in Tracker, Graph, and detail views.
 
 > Full changelog: [CHANGELOG.md](CHANGELOG.md)
 
@@ -110,7 +112,7 @@ Assign an idea to a directory on a remote agent, then open the conversation and 
 
 ![Project Resource Graph](packages/landing/public/images/mind-map.png)
 
-Ideas, Proposals, Documents, and Tasks laid out as one connected tree, with each card's status updating live as the agents work.
+Features, Proposals, Documents, and Tasks laid out as one connected tree, with each card's status updating live as the agents work.
 
 ### Proposal — AI generates plans in real time
 

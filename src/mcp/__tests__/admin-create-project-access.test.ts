@@ -17,9 +17,11 @@ type ToolHandler = (params: Record<string, unknown>) => Promise<{
   isError?: boolean;
 }>;
 const toolHandlers: Record<string, ToolHandler> = {};
+const toolConfigs: Record<string, { inputSchema?: { safeParse: (v: unknown) => { success: boolean } } }> = {};
 const fakeMcpServer = {
-  registerTool: (name: string, _meta: unknown, handler: ToolHandler) => {
+  registerTool: (name: string, meta: { inputSchema?: { safeParse: (v: unknown) => { success: boolean } } }, handler: ToolHandler) => {
     toolHandlers[name] = handler;
+    toolConfigs[name] = meta;
   },
 };
 
@@ -77,5 +79,25 @@ describe("chorus_admin_create_project — access control", () => {
     const res = await toolHandlers.chorus_admin_create_project({ name: "N", visibility: "private" });
     expect(res.isError).toBe(true);
     expect(mockProjectService.createProject).not.toHaveBeenCalled();
+  });
+
+  it("accepts and ignores deprecated workflow fields without validation errors", async () => {
+    register("owner-1");
+    const config = toolConfigs.chorus_admin_create_project;
+    expect(
+      config.inputSchema!.safeParse({
+        name: "N",
+        documentFirstEnabled: "any-legacy-value",
+        defaultWorkflowType: { legacy: true },
+      }).success,
+    ).toBe(true);
+
+    const res = await toolHandlers.chorus_admin_create_project({
+      name: "N",
+      documentFirstEnabled: false,
+      defaultWorkflowType: "document_first",
+    });
+    expect(res.isError).toBeUndefined();
+    expect(mockProjectService.createProject).toHaveBeenCalledWith(expect.objectContaining({ name: "N" }));
   });
 });

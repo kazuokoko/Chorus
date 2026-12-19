@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({ db: null as unknown }));
 vi.mock("@/lib/prisma", () => ({ get prisma() { return state.db; } }));
 vi.mock("@/lib/event-bus", () => ({ eventBus: { emit: vi.fn(), emitChange: vi.fn(), on: vi.fn() }, controlEventName: (uuid: string) => `control:${uuid}`, transcriptEventName: (uuid: string) => `transcript:${uuid}` }));
 
-describe("Idea Team (derived, zero-schema) against isolated PostgreSQL", () => {
+describe("Feature Team (derived, zero-schema) against isolated PostgreSQL", () => {
   let database: PGlite;
   let server: PGLiteSocketServer;
   let directory: string;
@@ -86,10 +86,10 @@ describe("Idea Team (derived, zero-schema) against isolated PostgreSQL", () => {
     bindingCreatedAt = (await db.projectAgentTeam.create({ data: { companyUuid: company.uuid, ownerUuid: owner.actorUuid, projectUuid, templateUuid: template.uuid, templateName: "Team", snapshot: {} } })).createdAt;
   });
 
-  // An Idea assigned to `assignee` by `by` (default: the owner, after the Team binding).
+  // An Feature assigned to `assignee` by `by` (default: the owner, after the Team binding).
   async function idea(assignee: AuthContext | null, by: AuthContext | null = owner, data: Partial<Prisma.IdeaUncheckedCreateInput> = {}) {
     return db.idea.create({ data: {
-      companyUuid: owner.companyUuid, projectUuid, title: "Idea", createdByUuid: owner.actorUuid, status: "elaborating",
+      companyUuid: owner.companyUuid, projectUuid, title: "Feature", createdByUuid: owner.actorUuid, status: "elaborating",
       ...(assignee ? { assigneeType: "agent", assigneeUuid: assignee.actorUuid, assignedAt: later() } : {}),
       ...(assignee && by ? { assignedByType: by.type, assignedByUuid: by.actorUuid } : {}),
       ...data,
@@ -147,8 +147,8 @@ describe("Idea Team (derived, zero-schema) against isolated PostgreSQL", () => {
       const unrelated = await proposal([(await idea(lead)).uuid]);
       const task = await db.task.create({ data: { companyUuid: owner.companyUuid, projectUuid, title: "Other task", proposalUuid: unrelated.uuid, createdByUuid: owner.actorUuid } });
       await expect(service.recommendIdeaTeamRole(lead, managed.uuid, "review", task.uuid, unrelated.uuid)).rejects.toMatchObject({ status: 400 });
-      await expect(service.recommendIdeaTeamRole(lead, managed.uuid, "review", task.uuid)).rejects.toMatchObject({ status: 403, message: "Task does not belong to this Idea" });
-      await expect(service.recommendIdeaTeamRole(lead, managed.uuid, "review", undefined, unrelated.uuid)).rejects.toMatchObject({ status: 403, message: "Proposal does not belong to this Idea" });
+      await expect(service.recommendIdeaTeamRole(lead, managed.uuid, "review", task.uuid)).rejects.toMatchObject({ status: 403, message: "Task does not belong to this Feature" });
+      await expect(service.recommendIdeaTeamRole(lead, managed.uuid, "review", undefined, unrelated.uuid)).rejects.toMatchObject({ status: 403, message: "Proposal does not belong to this Feature" });
       await expect(service.recommendIdeaTeamRole(lead, managed.uuid, "review", undefined, randomUUID())).rejects.toMatchObject({ status: 403 });
       const source = await proposal([managed.uuid]);
       const document = await db.document.create({ data: { companyUuid: owner.companyUuid, projectUuid, title: "PRD", type: "prd", proposalUuid: source.uuid, createdByUuid: owner.actorUuid } });
@@ -217,7 +217,7 @@ describe("Idea Team (derived, zero-schema) against isolated PostgreSQL", () => {
     await db.activity.create({ data: { companyUuid: owner.companyUuid, projectUuid, targetType: "idea", targetUuid: ideaUuid, action: "yolo_requested", actorType: by.type, actorUuid: by.actorUuid } });
   }
 
-  it("manages an Idea the owner assigns to ANY of their agents, not only the Team lead", async () => {
+  it("manages an Feature the owner assigns to ANY of their agents, not only the Team lead", async () => {
     const managed = await idea(developer);
     expect(await service.getIdeaTeamContext(owner, managed.uuid)).toMatchObject({
       managed: true, state: "active", orchestrator: { agentUuid: developer.actorUuid },
@@ -237,7 +237,7 @@ describe("Idea Team (derived, zero-schema) against isolated PostgreSQL", () => {
     for (const entry of cases) expect((await service.getIdeaTeamContext(owner, entry.uuid)).state).toBe("unmanaged");
   });
 
-  it("inherits authority for child Ideas the parent's agent assigns, and keeps it after the parent is reassigned", async () => {
+  it("inherits authority for child Features the parent's agent assigns, and keeps it after the parent is reassigned", async () => {
     const parent = await idea(lead, owner, { isContainer: true });
     const child = await idea(developer, lead, { parentUuid: parent.uuid });
     expect(await service.getIdeaTeamContext(owner, child.uuid)).toMatchObject({ managed: true, orchestrator: { agentUuid: developer.actorUuid } });
@@ -251,7 +251,7 @@ describe("Idea Team (derived, zero-schema) against isolated PostgreSQL", () => {
     expect((await service.getIdeaTeamContext(owner, orphanChild.uuid)).managed).toBe(false);
   });
 
-  it("unbinding the Team returns managed Ideas to the legacy workflow", async () => {
+  it("unbinding the Team returns managed Features to the legacy workflow", async () => {
     const managed = await idea(lead);
     await db.projectAgentTeam.deleteMany({ where: { projectUuid } });
     expect((await service.getIdeaTeamContext(owner, managed.uuid)).state).toBe("unmanaged");
@@ -274,7 +274,7 @@ describe("Idea Team (derived, zero-schema) against isolated PostgreSQL", () => {
     await tasks.updateTask(task.uuid, { status: "done" }, actor(developer));
   });
 
-  it("product delegation lets the delegate author without owning the Idea; reassignment revokes it", async () => {
+  it("product delegation lets the delegate author without owning the Feature; reassignment revokes it", async () => {
     const managed = await idea(lead);
     await expect(service.delegateIdeaTeamProduct(developer, managed.uuid, product.actorUuid)).rejects.toThrow("current assignee");
     await expect(service.delegateIdeaTeamProduct(lead, managed.uuid, developer.actorUuid)).rejects.toThrow("eligible product member");
@@ -299,7 +299,7 @@ describe("Idea Team (derived, zero-schema) against isolated PostgreSQL", () => {
     expect(await service.getIdeaTeamOrchestrators(owner.companyUuid, "proposal", child.uuid)).toEqual([{ ideaUuid: managed.uuid, agentUuid: lead.actorUuid }]);
   });
 
-  it("treats a Quick Task linked via ideaUuid as belonging to its Idea for handoff and review routing", async () => {
+  it("treats a Quick Task linked via ideaUuid as belonging to its Feature for handoff and review routing", async () => {
     const managed = await idea(lead);
     const other = await idea(lead);
     const linked = await db.task.create({ data: { companyUuid: owner.companyUuid, projectUuid, title: "Quick", status: "to_verify", ideaUuid: managed.uuid, createdByUuid: owner.actorUuid, assigneeType: "agent", assigneeUuid: developer.actorUuid } });
@@ -309,8 +309,8 @@ describe("Idea Team (derived, zero-schema) against isolated PostgreSQL", () => {
     expect(await service.recommendIdeaTeamRole(lead, managed.uuid, "review", linked.uuid)).toMatchObject({ decision: "recommended" });
     // Development routing accepts the linked task too (no online developer → manual, not 403).
     expect(await service.recommendIdeaTeamRole(lead, managed.uuid, "development", linked.uuid)).toMatchObject({ decision: "manual" });
-    await expect(service.recommendIdeaTeamRole(lead, other.uuid, "review", linked.uuid)).rejects.toMatchObject({ status: 403, message: "Task does not belong to this Idea" });
-    await expect(service.recommendIdeaTeamRole(lead, managed.uuid, "review", plain.uuid)).rejects.toMatchObject({ status: 403, message: "Task does not belong to this Idea" });
+    await expect(service.recommendIdeaTeamRole(lead, other.uuid, "review", linked.uuid)).rejects.toMatchObject({ status: 403, message: "Task does not belong to this Feature" });
+    await expect(service.recommendIdeaTeamRole(lead, managed.uuid, "review", plain.uuid)).rejects.toMatchObject({ status: 403, message: "Task does not belong to this Feature" });
     // A project without a Team binding yields no orchestrators for a linked task.
     await db.projectAgentTeam.deleteMany({ where: { projectUuid } });
     expect(await service.getIdeaTeamOrchestrators(owner.companyUuid, "task", linked.uuid)).toEqual([]);

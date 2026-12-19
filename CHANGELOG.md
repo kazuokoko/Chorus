@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Start A Feature + `document_first` always-on**: the Project Overview CTA opens a unified **Start A Feature** dialog with always-enabled **Feature-first** and **Document-first** branches; the last branch is remembered per user in `localStorage` (`chorus:lastWorkflowChoice:{companyUuid}:{userUuid}`, default Feature-first). The Document-first form accepts an optional multi-document bundle (paste Markdown/text, upload `.md`/`.txt`, pick existing project documents), validates all inputs first (no-orphan guard plus per-document active-run guard), creates/imports the documents, starts the run, and shows a toast with **View document** / **View run** links. Project Overview lists active **Document Workflow Runs** with a status badge and link.
+- **Workflow settings removed / permission-based Document-first**: Project Settings and Create Project no longer expose `documentFirstEnabled` or `defaultWorkflowType`; Project Groups have no workflow config. REST/MCP payloads continue to accept and ignore both deprecated fields so old clients do not break. Removing the `documentFirstEnabled` gate makes `document_first` available to every project according to existing permissions — **including projects that previously disabled the gate on purpose; this exposure is an accepted risk per decision D2**. In-flight runs are unaffected. Additive migration `20261218000000_document_workflow_input_document_uuids` adds `DocumentWorkflowRun.inputDocumentUuids`.
+- **Feature terminology (formerly Idea)**: user-facing and domain language now uses **Feature**; canonical API/DB/route/MCP identifiers keep their `idea*` names. See [docs/FEATURE_ALIAS.md](docs/FEATURE_ALIAS.md) for the Feature ⇄ Idea alias mapping and deprecation window.
+
+---
+
 ## [0.25.0] - 2026-12-19
 
 ### Added
@@ -31,6 +41,9 @@
 - **ACP tool capture**: Plugin and daemon capture paths record structured tool events for Claude Code, Codex, and ACP stdio backends with bounded payloads and secret redaction.
 
 ---
+
+---
+
 
 ## [0.24.1] - 2026-11-14
 

@@ -105,7 +105,7 @@ Every `chorus mcp call` must check three signals: exit code, `"error":` in body,
 `openspec/changes/<slug>/` is the local change folder. The slug must be:
 
 - kebab-case (`add-export-csv`, not `addExportCsv` or `add_export_csv`),
-- derived from the source Idea title,
+- derived from the source Feature title,
 - unique within `openspec/changes/`.
 
 Record it for later steps:

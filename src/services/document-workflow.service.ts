@@ -25,6 +25,7 @@ import {
 } from "@/services/project-access.service";
 import { resolveProjectAgentCwdTarget } from "@/services/project-agent-cwd.service";
 import { listConnectionsForAgent } from "@/services/daemon-connection.service";
+import { ACTIVE_RUN_STATUSES, isTerminalRunStatus } from "@/lib/workflow-run-status";
 
 // A client shaped like the extended `prisma` (and like the transaction client
 // Prisma passes to a `$transaction` callback) — see research-eligibility.service.
@@ -33,24 +34,15 @@ export type DocumentWorkflowDb = Omit<
   "$connect" | "$disconnect" | "$on" | "$transaction" | "$extends"
 >;
 
-// Non-terminal statuses — exactly the set the partial unique index considers
-// "active" (a second non-terminal run for the same document is rejected).
-export const ACTIVE_RUN_STATUSES = [
-  "surveying",
-  "clarifying",
-  "survey_review",
-  "planning",
-  "proposal_review",
-  "implementing",
-  "verifying",
-] as const;
-
-// Terminal statuses — a done/cancelled run does NOT block a new run.
-export const TERMINAL_RUN_STATUSES = ["done", "cancelled"] as const;
-
-export type DocumentWorkflowRunStatus =
-  | (typeof ACTIVE_RUN_STATUSES)[number]
-  | (typeof TERMINAL_RUN_STATUSES)[number];
+// Status constants are re-exported from the client-safe workflow-run-status
+// module so UI badges share the exact service classification.
+export {
+  ACTIVE_RUN_STATUSES,
+  TERMINAL_RUN_STATUSES,
+  isActiveRunStatus,
+  isTerminalRunStatus,
+  type DocumentWorkflowRunStatus,
+} from "@/lib/workflow-run-status";
 
 export const DOCUMENT_WORKFLOW_TYPE = "document_first";
 export const SURVEY_SCOPES = ["document_only", "document_and_code"] as const;
@@ -71,16 +63,6 @@ export const REQUIRED_ORCHESTRATOR_PERMISSIONS = [
   "task:write",
   "project:read",
 ] as const;
-
-/** True when `status` is a non-terminal (active) run status. */
-export function isActiveRunStatus(status: string): boolean {
-  return (ACTIVE_RUN_STATUSES as readonly string[]).includes(status);
-}
-
-/** True when `status` is a terminal run status. */
-export function isTerminalRunStatus(status: string): boolean {
-  return (TERMINAL_RUN_STATUSES as readonly string[]).includes(status);
-}
 
 /** SHA-256 hex of the exact stored UTF-8 content (null → empty string). */
 export function computeContentHash(content: string | null | undefined): string {
@@ -167,12 +149,17 @@ export async function hasActiveRun(
   projectUuid: string,
   documentUuid: string,
 ): Promise<boolean> {
+  // A document is busy when it is the primary document of an active run OR it
+  // is attached as an additional input document of an active multi-doc bundle.
   const active = await tx.documentWorkflowRun.findFirst({
     where: {
       companyUuid,
       projectUuid,
-      documentUuid,
       status: { in: [...ACTIVE_RUN_STATUSES] },
+      OR: [
+        { documentUuid },
+        { inputDocumentUuids: { has: documentUuid } },
+      ],
     },
     select: { uuid: true },
   });
@@ -183,7 +170,15 @@ export interface StartDocumentWorkflowRunParams {
   companyUuid: string;
   /** Project scope; required for full start-policy validation. */
   projectUuid?: string;
+  /** Primary document for the run (receives the input snapshot). */
   documentUuid: string;
+  /**
+   * Optional additional documents in a multi-document bundle. Additive and
+   * backward compatible: the primary document stays `documentUuid`; every UUID
+   * here is validated for company/project scope and active-run guard before the
+   * run is created (no partial start).
+   */
+  inputDocumentUuids?: string[];
   surveyScope: string; // document_only | document_and_code
   assigneeType: string; // agent | agent_instance (v1 rejects user/null)
   assigneeUuid: string;
@@ -214,6 +209,8 @@ export interface DocumentWorkflowRunResult {
   inputDocumentVersion: number;
   inputDocumentVersionUuid: string;
   inputContentHash: string;
+  /** Additional bundle document UUIDs (never includes the primary document). */
+  inputDocumentUuids: string[];
   cwdSource?: string | null;
   cwdHost?: string | null;
   runtimeCwd?: string | null;
@@ -472,18 +469,34 @@ export async function resolveDocumentWorkflowAssigneeView(
 }
 
 /**
- * Validate the full start policy inside the caller's transaction:
- * - project exists and documentFirstEnabled is true;
- * - assignee is an agent/agent_instance with the required capability set and
- *   project access;
+ * Validate the full start policy inside the caller's transaction.
+ *
+ * The legacy project-level `documentFirstEnabled` capability gate is removed:
+ * document-first runs are available to any project for actors holding the
+ * existing document/project permissions (permission-based availability).
+ * - project exists in the caller's company;
+ * - assignee is an agent/agent_instance with the required 7 orchestrator
+ *   capabilities and project editor access;
  * - document_and_code resolves a HARD execution target (explicit registered
  *   instance or project-fixed cwd) that is ready with host+cwd non-null — an
  *   `unconfigured` online-first connection is never accepted.
+ *
+ * ---
+ * Kiểm tra toàn bộ policy bắt đầu run trong transaction của caller.
+ *
+ * Gate capability cấp project `documentFirstEnabled` đã được gỡ bỏ: run
+ * document-first khả dụng với mọi project nếu actor có quyền document/project
+ * hiện có (khả dụng theo quyền).
+ * - Project tồn tại trong cùng company;
+ * - Assignee là agent/agent_instance có đủ 7 quyền orchestrator bắt buộc và
+ *   quyền project editor;
+ * - `document_and_code` phải resolve được execution target cứng (instance đã
+ *   đăng ký hoặc cwd cố định của project) ở trạng thái ready với host+cwd.
  */
-async function validateStartPolicy(
+export async function validateStartPolicy(
   tx: DocumentWorkflowDb,
   params: StartDocumentWorkflowRunParams,
-  document: SnapshotDocumentShape,
+  document: Pick<SnapshotDocumentShape, "projectUuid">,
 ): Promise<{
   assignee: ResolvedAssignee;
   cwdSource: string | null;
@@ -492,19 +505,14 @@ async function validateStartPolicy(
 }> {
   const projectUuid = params.projectUuid ?? document.projectUuid;
 
+  // Deprecated `Project.documentFirstEnabled` is intentionally not selected:
+  // it is no longer a start gate (kept in DB only for schema compatibility).
   const project = await tx.project.findFirst({
     where: { uuid: projectUuid, companyUuid: params.companyUuid },
-    select: { uuid: true, documentFirstEnabled: true },
+    select: { uuid: true },
   });
   if (!project) {
     throw new ApiError("NOT_FOUND", "Project not found", 404);
-  }
-  if (!project.documentFirstEnabled) {
-    throw new ApiError(
-      "VALIDATION_ERROR",
-      "Document-first workflow is disabled for this project",
-      400,
-    );
   }
 
   const assignee = await resolveWorkflowAssignee(
@@ -581,6 +589,154 @@ async function validateStartPolicy(
 }
 
 /**
+ * Validate run configuration (caller access, orchestrator permissions/project
+ * scope, cwd policy) WITHOUT materializing any document or starting a run.
+ * Used by the Start A Feature popup so validation failures never leave orphan
+ * documents behind.
+ */
+export async function validateDocumentWorkflowStartConfig(params: {
+  companyUuid: string;
+  projectUuid: string;
+  surveyScope: string;
+  assigneeType: string;
+  assigneeUuid: string;
+  auth?: AuthContext;
+  actorUserUuid?: string | null;
+}): Promise<void> {
+  if (!isValidSurveyScope(params.surveyScope)) {
+    throw new ApiError(
+      "VALIDATION_ERROR",
+      `Invalid surveyScope '${params.surveyScope}'; expected document_only or document_and_code`,
+      400,
+    );
+  }
+  if (params.assigneeType === "user" || !params.assigneeType) {
+    throw new ApiError(
+      "VALIDATION_ERROR",
+      "Document workflow runs require an agent assignee; assigneeType=user is not supported",
+      400,
+    );
+  }
+  if (params.auth) {
+    if (params.auth.companyUuid !== params.companyUuid) {
+      throw new ApiError("FORBIDDEN", "Access denied", 403);
+    }
+    const access = await computeProjectAccess(params.auth, params.projectUuid);
+    if (!access.project || access.level === "none") {
+      throw new ProjectNotFoundError("project");
+    }
+    if (!levelAtLeast(access.level, "editor")) {
+      throw new ApiError("FORBIDDEN", "Insufficient project access", 403);
+    }
+  }
+  await validateStartPolicy(
+    prisma as unknown as DocumentWorkflowDb,
+    {
+      companyUuid: params.companyUuid,
+      projectUuid: params.projectUuid,
+      documentUuid: "",
+      surveyScope: params.surveyScope,
+      assigneeType: params.assigneeType,
+      assigneeUuid: params.assigneeUuid,
+      createdByType: "user",
+      createdByUuid: "",
+      auth: params.auth,
+      actorUserUuid: params.actorUserUuid,
+    },
+    { projectUuid: params.projectUuid },
+  );
+}
+
+/**
+ * Validate a bundle of EXISTING documents before any new seed document is
+ * materialized: every document must exist in the company/project and have no
+ * active workflow run. Rejection names the offending document.
+ */
+export async function validateWorkflowInputDocuments(params: {
+  companyUuid: string;
+  projectUuid: string;
+  documentUuids: string[];
+}): Promise<void> {
+  const seen = new Set<string>();
+  for (const rawUuid of params.documentUuids) {
+    const documentUuid = rawUuid?.trim?.();
+    if (!documentUuid || seen.has(documentUuid)) continue;
+    seen.add(documentUuid);
+    const document = await prisma.document.findFirst({
+      where: { uuid: documentUuid, companyUuid: params.companyUuid },
+      select: { uuid: true, projectUuid: true, title: true },
+    });
+    if (!document || document.projectUuid !== params.projectUuid) {
+      throw new ApiError(
+        "NOT_FOUND",
+        `Input document not found: ${documentUuid}`,
+        404,
+      );
+    }
+    if (
+      await hasActiveRun(
+        prisma as unknown as DocumentWorkflowDb,
+        params.companyUuid,
+        params.projectUuid,
+        document.uuid,
+      )
+    ) {
+      throw new ApiError(
+        "CONFLICT",
+        `An active document workflow run already exists for document "${document.title}" (${document.uuid})`,
+        409,
+      );
+    }
+  }
+}
+
+/**
+ * List project documents for the Document-first start popup picker, flagging
+ * documents that already have an active workflow run so the UI can lock them.
+ */
+export async function listProjectDocumentsWithActiveRun(params: {
+  companyUuid: string;
+  projectUuid: string;
+  limit?: number;
+}): Promise<Array<{
+  uuid: string;
+  title: string;
+  type: string;
+  updatedAt: Date;
+  hasActiveRun: boolean;
+}>> {
+  const documents = await prisma.document.findMany({
+    where: { companyUuid: params.companyUuid, projectUuid: params.projectUuid },
+    orderBy: { updatedAt: "desc" },
+    take: params.limit ?? 200,
+    select: { uuid: true, title: true, type: true, updatedAt: true },
+  });
+  if (documents.length === 0) return [];
+  const documentUuids = documents.map((doc) => doc.uuid);
+  const activeRuns = await prisma.documentWorkflowRun.findMany({
+    where: {
+      companyUuid: params.companyUuid,
+      projectUuid: params.projectUuid,
+      status: { in: [...ACTIVE_RUN_STATUSES] },
+      OR: [
+        { documentUuid: { in: documentUuids } },
+        { inputDocumentUuids: { hasSome: documentUuids } },
+      ],
+    },
+    select: { documentUuid: true, inputDocumentUuids: true },
+  });
+  const active = new Set<string>();
+  for (const run of activeRuns) {
+    active.add(run.documentUuid);
+    for (const attachedUuid of run.inputDocumentUuids ?? []) active.add(attachedUuid);
+  }
+  return documents.map((doc) => ({
+    ...doc,
+    hasActiveRun: active.has(doc.uuid),
+  }));
+}
+
+/**
  * Start a document-first workflow run for a document.
  *
  * Serializes concurrent starts with a Document row lock, then rejects when a
@@ -589,8 +745,13 @@ async function validateStartPolicy(
  * snapshot and references it as the run's immutable input (tech design §D4).
  *
  * When called with `projectUuid` / `auth` / `validateStartPolicy` the full
- * start policy (enablement, orchestrator capabilities, project access, cwd
- * resolution) is validated inside the same transaction.
+ * start policy (orchestrator capabilities, project access, cwd resolution) is
+ * validated before the transaction; project-level enablement is always on.
+ *
+ * ---
+ * Bắt đầu run document-first cho một document. Không còn kiểm tra
+ * `Project.documentFirstEnabled`; quyền và policy orchestrator vẫn được
+ * enforce đầy đủ.
  */
 export async function startDocumentWorkflowRun(
   params: StartDocumentWorkflowRunParams,
@@ -610,6 +771,17 @@ export async function startDocumentWorkflowRun(
       400,
     );
   }
+
+  const extraInputDocumentUuids = Array.from(
+    new Set(
+      (params.inputDocumentUuids ?? [])
+        .map((uuid) => (typeof uuid === "string" ? uuid.trim() : ""))
+        .filter((uuid) => uuid.length > 0 && uuid !== params.documentUuid),
+    ),
+  );
+  // Lock/read primary first, then extras in deterministic order to avoid
+  // deadlocks between concurrent bundle starts.
+  const bundleDocumentUuids = [params.documentUuid, ...extraInputDocumentUuids];
 
   const shouldValidate =
     params.validateStartPolicy === true ||
@@ -651,34 +823,62 @@ export async function startDocumentWorkflowRun(
   }
 
   return prisma.$transaction(async (tx) => {
-    // Serialize concurrent starts for the same document BEFORE reading it, so
-    // the existence/content read and the active-run check happen under the lock.
-    await lockDocumentForUpdate(tx, params.companyUuid, params.documentUuid);
-
-    const document = await tx.document.findFirst({
-      where: { uuid: params.documentUuid, companyUuid: params.companyUuid },
-    });
-    if (!document) {
-      throw new ApiError("NOT_FOUND", "Document not found", 404);
-    }
-    if (params.projectUuid && document.projectUuid !== params.projectUuid) {
-      throw new ApiError("VALIDATION_ERROR", "Document does not belong to the specified project", 400);
+    // Serialize concurrent starts for EVERY document in the bundle BEFORE
+    // reading them, so existence/content reads and active-run checks happen
+    // under the row locks. Validate all documents first; create nothing until
+    // every document passes (no partial start).
+    const lockOrder = [...new Set(bundleDocumentUuids)].sort();
+    for (const bundleDocumentUuid of lockOrder) {
+      await lockDocumentForUpdate(tx, params.companyUuid, bundleDocumentUuid);
     }
 
-    if (
-      await hasActiveRun(
-        tx,
-        params.companyUuid,
-        document.projectUuid,
-        params.documentUuid,
-      )
-    ) {
-      throw new ApiError(
-        "CONFLICT",
-        "An active document workflow run already exists for this document",
-        409,
-      );
+    const documentsByUuid = new Map<string, SnapshotDocumentShape>();
+    for (const bundleDocumentUuid of bundleDocumentUuids) {
+      const found = await tx.document.findFirst({
+        where: { uuid: bundleDocumentUuid, companyUuid: params.companyUuid },
+      });
+      const isPrimary = bundleDocumentUuid === params.documentUuid;
+      if (!found) {
+        throw new ApiError(
+          "NOT_FOUND",
+          isPrimary ? "Document not found" : `Input document not found: ${bundleDocumentUuid}`,
+          404,
+        );
+      }
+      if (params.projectUuid && found.projectUuid !== params.projectUuid) {
+        throw new ApiError(
+          "VALIDATION_ERROR",
+          isPrimary
+            ? "Document does not belong to the specified project"
+            : `Input document does not belong to the specified project: ${bundleDocumentUuid}`,
+          400,
+        );
+      }
+      documentsByUuid.set(bundleDocumentUuid, found);
     }
+
+    for (const bundleDocumentUuid of bundleDocumentUuids) {
+      const bundleDocument = documentsByUuid.get(bundleDocumentUuid)!;
+      const isPrimary = bundleDocumentUuid === params.documentUuid;
+      if (
+        await hasActiveRun(
+          tx,
+          params.companyUuid,
+          bundleDocument.projectUuid,
+          bundleDocumentUuid,
+        )
+      ) {
+        throw new ApiError(
+          "CONFLICT",
+          isPrimary
+            ? "An active document workflow run already exists for this document"
+            : `An active document workflow run already exists for document "${bundleDocument.title}" (${bundleDocument.uuid})`,
+          409,
+        );
+      }
+    }
+
+    const document = documentsByUuid.get(params.documentUuid)!;
 
     const cwdSource = validatedCwd ? validatedCwd.cwdSource : (params.cwdSource ?? null);
     const cwdHost = validatedCwd ? validatedCwd.cwdHost : (params.cwdHost ?? null);
@@ -709,6 +909,7 @@ export async function startDocumentWorkflowRun(
         inputDocumentVersion: snapshot.version,
         inputDocumentVersionUuid: snapshot.uuid,
         inputContentHash: snapshot.contentHash,
+        inputDocumentUuids: extraInputDocumentUuids,
         createdByType: params.createdByType,
         createdByUuid: params.createdByUuid,
       },
@@ -728,6 +929,7 @@ export async function startDocumentWorkflowRun(
         inputDocumentVersion: true,
         inputDocumentVersionUuid: true,
         inputContentHash: true,
+        inputDocumentUuids: true,
         createdAt: true,
         updatedAt: true,
       },
@@ -842,6 +1044,7 @@ export interface DocumentWorkflowRunDetail {
   inputDocumentVersion: number;
   inputDocumentVersionUuid: string;
   inputContentHash: string;
+  inputDocumentUuids: string[];
   normalizedDocumentVersion: number | null;
   normalizedDocumentVersionUuid: string | null;
   surveyFindings: unknown;
@@ -1028,12 +1231,73 @@ export async function listDocumentWorkflowRuns(params: {
   });
 }
 
+export interface ActiveDocumentWorkflowRunSummary {
+  uuid: string;
+  projectUuid: string;
+  documentUuid: string;
+  documentTitle: string | null;
+  documentType: string | null;
+  status: string;
+  surveyScope: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/**
+ * List active (non-terminal) document workflow runs for a project, newest
+ * updated first, enriched with the current document title/type for overview
+ * cards. Returns an empty list when the project has no active runs.
+ */
+export async function listActiveRunsByProject(params: {
+  companyUuid: string;
+  projectUuid: string;
+}): Promise<ActiveDocumentWorkflowRunSummary[]> {
+  const runs = await prisma.documentWorkflowRun.findMany({
+    where: {
+      companyUuid: params.companyUuid,
+      projectUuid: params.projectUuid,
+      status: { in: [...ACTIVE_RUN_STATUSES] },
+    },
+    orderBy: { updatedAt: "desc" },
+    select: {
+      uuid: true,
+      projectUuid: true,
+      documentUuid: true,
+      status: true,
+      surveyScope: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
+  if (runs.length === 0) return [];
+
+  const documentUuids = [...new Set(runs.map((run) => run.documentUuid))];
+  const documents = await prisma.document.findMany({
+    where: {
+      companyUuid: params.companyUuid,
+      projectUuid: params.projectUuid,
+      uuid: { in: documentUuids },
+    },
+    select: { uuid: true, title: true, type: true },
+  });
+  const byUuid = new Map(documents.map((doc) => [doc.uuid, doc]));
+  return runs.map((run) => {
+    const doc = byUuid.get(run.documentUuid);
+    return {
+      ...run,
+      documentTitle: doc?.title ?? null,
+      documentType: doc?.type ?? null,
+    };
+  });
+}
+
 // ===== Start wrapper (emits activity/SSE) =====
 
 export async function startDocumentWorkflow(params: {
   companyUuid: string;
   projectUuid?: string;
   documentUuid: string;
+  inputDocumentUuids?: string[];
   surveyScope: string;
   assigneeType: string;
   assigneeUuid: string;
@@ -1047,6 +1311,7 @@ export async function startDocumentWorkflow(params: {
     companyUuid: params.companyUuid,
     projectUuid: params.projectUuid,
     documentUuid: params.documentUuid,
+    inputDocumentUuids: params.inputDocumentUuids,
     surveyScope: params.surveyScope,
     assigneeType: params.assigneeType,
     assigneeUuid: params.assigneeUuid,
@@ -1069,6 +1334,7 @@ export async function startDocumentWorkflow(params: {
       surveyScope: run.surveyScope,
       inputDocumentVersion: run.inputDocumentVersion,
       inputDocumentVersionUuid: run.inputDocumentVersionUuid,
+      inputDocumentUuids: run.inputDocumentUuids ?? [],
       cwdSource: run.cwdSource ?? null,
       cwdHost: run.cwdHost ?? null,
       runtimeCwd: run.runtimeCwd ?? null,

@@ -55,7 +55,7 @@ differences. Each trace below follows the delivered route and return boundary.
 
 | Input | Result of walkthrough |
 | --- | --- |
-| Focused, form-created Idea; unknown supported library version; no research flag | Idea Step 4.45 supplies the factual gap to research before formal questions; caller attaches findings and then elaborates. Same route applies to MCP-created Ideas. |
+| Focused, form-created Feature; unknown supported library version; no research flag | Feature Step 4.45 supplies the factual gap to research before formal questions; caller attaches findings and then elaborates. Same route applies to MCP-created Features. |
 | User says “skip research”; initial instruction carries `researchFirst: true` | Shared precedence returns skipped without retrieval; normal initialization continues. |
 | `researchFirst: false` or omitted; existing evidence answers the relevant facts | Automatic judgment reuses evidence; no search is needed. The false flag is not a prohibition. |
 | Goal/preference is missing | Caller focuses through the existing question/brainstorm gate. After direction selection, research may run once before synthesis; evidence never substitutes for user choice. |
@@ -63,12 +63,12 @@ differences. Each trace below follows the delivered route and return boundary.
 | Two useful sources, then no new evidence | Return the supported facts, implications and stop reason. No third-source quota or fabricated citation. |
 | Time/source budget exhausted | Check before the next tool call, stop initiating searches, return partial findings. An uninterruptible call does not create a hard five-minute SLA. |
 | Comment wake or brainstorm detour after an investigation | Read existing findings and request/session context; reuse rather than restarting. An ended turn or reference count alone is not completion evidence. |
-| Proposal preparation after Idea research; same facts | Reuse Idea evidence; no automatic repeat. A new design question can justify one new focused round. |
+| Proposal preparation after Feature research; same facts | Reuse Feature evidence; no automatic repeat. A new design question can justify one new focused round. |
 | New Proposal with a genuinely new source | Retain candidate URL/title/type, create container with inline references, read `references[].uuid`, then write citations. Container UUID is never used as evidence UUID. |
 | New evidence in OpenSpec or spec-lite mode | Caller updates authoritative local files, then mirrors file bytes via `--arg-file`; spec-lite durable `spec.md` remains local-only. |
-| Tracker request with pending answers, or approved Proposal with only open/assigned tasks | Caller rechecks eligibility from actual development facts. If eligible, research returns findings; caller merges the latest Idea body, saves real citations, reports, and returns. No question/answer/resolution reset or task/approval transition. |
-| Development starts after Tracker dispatch, or Idea is complete | Pre-execution eligibility check stops the request without research or body edits. Skill guidance relies on the separate server task for authoritative enforcement. |
-| Tracker finding affects approved scope | Save impact and needed revision in the Idea; do not edit locked drafts or expand approved tasks. |
+| Tracker request with pending answers, or approved Proposal with only open/assigned tasks | Caller rechecks eligibility from actual development facts. If eligible, research returns findings; caller merges the latest Feature body, saves real citations, reports, and returns. No question/answer/resolution reset or task/approval transition. |
+| Development starts after Tracker dispatch, or Feature is complete | Pre-execution eligibility check stops the request without research or body edits. Skill guidance relies on the separate server task for authoritative enforcement. |
+| Tracker finding affects approved scope | Save impact and needed revision in the Feature; do not edit locked drafts or expand approved tasks. |
 | A new explicit Tracker request after a finished round, still pre-development | One new bounded round is allowed; reuse prior evidence first. Re-entry of the same request is not a new invocation. |
 
 ## Version judgment

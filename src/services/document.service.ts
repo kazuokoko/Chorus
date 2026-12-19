@@ -196,7 +196,7 @@ export async function listDocuments({
 }
 
 // List Documents tied to one or more Proposals (e.g. all reports across an
-// Idea's approved Proposals). Returned with content so callers can render
+// Feature's approved Proposals). Returned with content so callers can render
 // Markdown without a follow-up `getDocument` per row.
 export async function listDocumentsByProposalUuids(
   companyUuid: string,
@@ -386,6 +386,62 @@ async function createDocumentWithValidatedType(
 }
 
 /**
+ * Roll back seed documents newly created by a multi-document workflow start
+ * that failed to start its run (no-orphan guard). Deletes the documents and
+ * their initial DocumentVersion snapshots in one transaction. Only call for
+ * documents created inside the failed submission.
+ */
+export async function deleteSeedDocumentsForRollback(params: {
+  companyUuid: string;
+  documentUuids: string[];
+}): Promise<void> {
+  const uuids = Array.from(new Set(params.documentUuids.filter(Boolean)));
+  if (uuids.length === 0) return;
+  await prisma.$transaction(async (tx) => {
+    // Safety guard: never delete a document that an existing DocumentWorkflowRun
+    // references (as primary documentUuid or as a bundle inputDocumentUuids item),
+    // even if rollback is invoked with stale/incorrect UUIDs.
+    const referencingRuns = await tx.documentWorkflowRun.findMany({
+      where: {
+        companyUuid: params.companyUuid,
+        OR: [
+          { documentUuid: { in: uuids } },
+          { inputDocumentUuids: { hasSome: uuids } },
+        ],
+      },
+      select: { documentUuid: true, inputDocumentUuids: true },
+    });
+    const referenced = new Set<string>();
+    for (const run of referencingRuns) {
+      if (uuids.includes(run.documentUuid)) referenced.add(run.documentUuid);
+      for (const inputUuid of run.inputDocumentUuids ?? []) {
+        if (uuids.includes(inputUuid)) referenced.add(inputUuid);
+      }
+    }
+    const deletableUuids = uuids.filter((uuid) => !referenced.has(uuid));
+    if (deletableUuids.length === 0) {
+      docLogger.warn(
+        { companyUuid: params.companyUuid, documentUuids: uuids },
+        "Skipped seed document rollback: all documents are referenced by a workflow run",
+      );
+      return;
+    }
+    if (referenced.size > 0) {
+      docLogger.warn(
+        { companyUuid: params.companyUuid, skippedDocumentUuids: Array.from(referenced) },
+        "Skipped rollback of seed documents referenced by a workflow run",
+      );
+    }
+    await tx.documentVersion.deleteMany({
+      where: { companyUuid: params.companyUuid, documentUuid: { in: deletableUuids } },
+    });
+    await tx.document.deleteMany({
+      where: { companyUuid: params.companyUuid, uuid: { in: deletableUuids } },
+    });
+  });
+}
+
+/**
  * Import an external document (paste/upload) as a project-local Document with
  * immutable source metadata and SHA-256 content hash. The initial
  * DocumentVersion snapshot is written in the same transaction with reason
@@ -504,7 +560,7 @@ export async function importExternalDocument(
 // Encapsulates the report-only fan-out: document/created event, idea/updated
 // event, and the report_created Activity. Each step has its own try/catch so a
 // later failure cannot suppress an earlier success (and vice versa). Resolving
-// the parent Idea is gated on (a) the proposal being idea-rooted and (b) a
+// the parent Feature is gated on (a) the proposal being idea-rooted and (b) a
 // non-empty inputUuids array — anything else skips the idea-scoped events
 // without being treated as an error.
 async function emitReportSideEffects(
@@ -544,7 +600,7 @@ async function emitReportSideEffects(
   } catch (err) {
     docLogger.warn(
       { err, reportUuid, proposalUuid: params.proposalUuid },
-      "Failed to resolve parent Idea for report side effects",
+      "Failed to resolve parent Feature for report side effects",
     );
     return;
   }

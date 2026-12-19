@@ -1992,7 +1992,7 @@ describe("task update actor and mention regression", () => {
   });
 });
 
-// ---------- Direct Idea link (link-quick-task-to-idea) ----------
+// ---------- Direct Feature link (link-quick-task-to-idea) ----------
 
 describe("assertValidTaskIdeaLink", () => {
   const IDEA = "idea-linked";
@@ -2006,7 +2006,7 @@ describe("assertValidTaskIdeaLink", () => {
   it("rejects a proposal task", async () => {
     await expect(
       assertValidTaskIdeaLink(COMPANY_UUID, { projectUuid: PROJECT_UUID, proposalUuid: "prop", ideaUuid: IDEA }),
-    ).rejects.toMatchObject({ status: 400, message: "A task linked to a proposal cannot also link to an idea directly" });
+    ).rejects.toMatchObject({ status: 400, message: "A task linked to a proposal cannot also link to a feature directly" });
     expect(mockPrisma.idea.findFirst).not.toHaveBeenCalled();
   });
 
@@ -2014,7 +2014,7 @@ describe("assertValidTaskIdeaLink", () => {
     mockPrisma.idea.findFirst.mockResolvedValue(null);
     await expect(
       assertValidTaskIdeaLink(COMPANY_UUID, { projectUuid: PROJECT_UUID, ideaUuid: IDEA }),
-    ).rejects.toMatchObject({ status: 404, message: "Idea not found" });
+    ).rejects.toMatchObject({ status: 404, message: "Feature not found" });
     expect(mockPrisma.idea.findFirst).toHaveBeenCalledWith({
       where: { uuid: IDEA, companyUuid: COMPANY_UUID },
       select: { projectUuid: true, isContainer: true },
@@ -2025,14 +2025,14 @@ describe("assertValidTaskIdeaLink", () => {
     mockPrisma.idea.findFirst.mockResolvedValue({ projectUuid: "other-project", isContainer: false });
     await expect(
       assertValidTaskIdeaLink(COMPANY_UUID, { projectUuid: PROJECT_UUID, ideaUuid: IDEA }),
-    ).rejects.toMatchObject({ status: 400, message: "Idea must be in the same project as the task" });
+    ).rejects.toMatchObject({ status: 400, message: "Feature must be in the same project as the task" });
   });
 
   it("rejects a theme (container) idea", async () => {
     mockPrisma.idea.findFirst.mockResolvedValue({ projectUuid: PROJECT_UUID, isContainer: true });
     await expect(
       assertValidTaskIdeaLink(COMPANY_UUID, { projectUuid: PROJECT_UUID, ideaUuid: IDEA }),
-    ).rejects.toMatchObject({ status: 400, message: "Theme ideas cannot have tasks; link a child idea" });
+    ).rejects.toMatchObject({ status: 400, message: "Theme features cannot have tasks; link a child feature" });
   });
 
   it.each(["open", "elaborating", "elaborated", "proposal_created", "completed", "closed"])(
@@ -2048,7 +2048,7 @@ describe("assertValidTaskIdeaLink", () => {
   );
 });
 
-describe("createTask — direct Idea link", () => {
+describe("createTask — direct Feature link", () => {
   it("validates and persists ideaUuid, exposing it on the response", async () => {
     mockPrisma.idea.findFirst.mockResolvedValue({ projectUuid: PROJECT_UUID, isContainer: false });
     mockPrisma.task.create.mockResolvedValue(rawTask({ ideaUuid: "idea-1" }));
@@ -2089,7 +2089,7 @@ describe("createTask — direct Idea link", () => {
   });
 });
 
-describe("updateTask — direct Idea link", () => {
+describe("updateTask — direct Feature link", () => {
   it("validates against the current row's project and persists the new link", async () => {
     mockPrisma.task.findUnique.mockResolvedValue(rawTask({ proposalUuid: null }));
     mockPrisma.idea.findFirst.mockResolvedValue({ projectUuid: PROJECT_UUID, isContainer: false });

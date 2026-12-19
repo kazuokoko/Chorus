@@ -18,7 +18,7 @@
 // queue / backfill of pending turns).
 //
 // DIRECTED LIVE DELIVERY (fix-pinned-wake-directed-delivery, T1): a PINNED autonomous wake
-// (`mentioned` with a markup pin, or an assignment wake whose Task / root Idea is pinned to
+// (`mentioned` with a markup pin, or an assignment wake whose Task / root Feature is pinned to
 // an `agent_instance`) and the idea-anchored `elaboration_verified` wake are DIRECTED so
 // only the resolved instance wakes — mirroring the `human_instruction` keystone (子2). When
 // such a wake resolves to an ONLINE target connection, the turn is created against THAT
@@ -30,7 +30,7 @@
 //
 // HARD PINS — the UNIFIED offline policy (owner choice B, pin-cwd-before-wake): EVERY pin
 // is HARD. Whether the pin came from a human-typed mention `(host, cwd)` OR from an
-// assignment (the Task's own `agent_instance` override, or the inherited root-Idea
+// assignment (the Task's own `agent_instance` override, or the inherited root-Feature
 // instance), an offline pin is NOTIFY-ONLY, NO WAKE — no turn, no ping, no target; the
 // already-created Notification stands as the plain record (recovered on reconnect by the
 // pending-turn backfill for recoverable triggers). This is a deliberate REVERSAL of #354's
@@ -247,7 +247,7 @@ async function logicalAssignee(
 
 // ===== Document-first workflow routing helpers =====
 //
-// Document-first workflows deliberately have no synthetic Idea: the run is keyed on
+// Document-first workflows deliberately have no synthetic Feature: the run is keyed on
 // its Document (`document:<documentUuid>`) and never populates `directIdeaUuid`.
 // Wakes can target the run directly, or target a Document / Proposal / Task that
 // resolves back to a run. The helpers below are the single reverse-resolution path
@@ -382,8 +382,8 @@ export async function resolveWakeSessionAnchor(
   ctx: WakeNotificationContext,
   directIdeaUuid: string | null,
 ): Promise<string> {
-  // Document-first routing runs BEFORE both the direct-Idea hint/fallback and the
-  // no-direct-Idea fallback. Orchestration wakes (run/document/proposal, plus task wakes
+  // Document-first routing runs BEFORE both the direct-Feature hint/fallback and the
+  // no-direct-Feature fallback. Orchestration wakes (run/document/proposal, plus task wakes
   // addressed to the run orchestrator) share the stable document session; task
   // implementation wakes for a task's logical assignee are task-scoped. `directIdeaUuid`
   // stays null and is never populated with a document UUID, even when an internal
@@ -425,10 +425,10 @@ export async function resolveWakeSessionAnchor(
       ) {
         return hint.sessionId;
       }
-      // A bad hint falls straight to the Idea, never through task ownership.
+      // A bad hint falls straight to the Feature, never through task ownership.
       turnLogger.warn(
         { sessionAnchorHint: ctx.sessionAnchorHint, directIdeaUuid, companyUuid: ctx.companyUuid },
-        "Invalid wake session anchor hint; using Idea session",
+        "Invalid wake session anchor hint; using Feature session",
       );
       return directIdeaUuid;
     }
@@ -485,7 +485,7 @@ export interface WakeNotificationContext {
   // connection and pins the session origin there. This is a HARD pin (a human typed an
   // exact place), so an offline mention pin stays notify-only (no wake, no re-route).
   // A `task_assigned` / `idea_claimed` wake does NOT use these — it reads its pin from
-  // the assignment lineage (the Task's / root Idea's `agent_instance` assignee, also a
+  // the assignment lineage (the Task's / root Feature's `agent_instance` assignee, also a
   // HARD pin now: notify-only when offline, never re-routed). Both undefined/null → no
   // pin (online-first, exactly as before). `pinnedHost` "" = unknown-host instance;
   // `pinnedCwd` null = unknown-path instance.
@@ -1056,7 +1056,7 @@ export interface WakeTurnResult {
  *  2. Only agent recipients can be daemons — bail for `user` recipients.
  *  3. Resolve the wake's pinned target instance via assignment LINEAGE (cwd-addressable
  *     instances): the mention's `(host, cwd)` for a `mentioned` wake; else the Task's own
- *     `agent_instance` override, then the root Idea's `agent_instance` assignee under the
+ *     `agent_instance` override, then the root Feature's `agent_instance` assignee under the
  *     same-agent guard; else none here (DEC-5 is now SCOPED — this lineage step never infers
  *     from the project, but step 4a below adds the agent-owner project-cwd fallback). ALL pins are
  *     HARD now (owner choice B). Select the ONLINE origin, classified by HOW it was chosen:
@@ -1164,7 +1164,7 @@ export async function createTurnAndResolveTarget(
     }
     // Derive the document-first business anchor BEFORE the session-origin lookup so a
     // document-first wake can reuse its existing `document:<uuid>` / `task:<uuid>` origin
-    // even when `directIdeaUuid` is null (tech design §D6). Idea-anchored wakes keep
+    // even when `directIdeaUuid` is null (tech design §D6). Feature-anchored wakes keep
     // their existing deferred derivation so an offline pin never touches ownership reads.
     let sessionId: string | null = null;
     let anchor: ReturnType<typeof parseSessionAnchor> | null = null;
@@ -1173,7 +1173,7 @@ export async function createTurnAndResolveTarget(
       anchor = parseSessionAnchor(sessionId, directIdeaUuid);
     }
 
-    // (4) Idea-session-origin upgrade for AUTONOMOUS idea-anchored wakes (the family in
+    // (4) Feature-session-origin upgrade for AUTONOMOUS idea-anchored wakes (the family in
     // IDEA_SESSION_ORIGIN_UPGRADE_TRIGGERS: task_assigned — into which proposal_approved /
     // proposal_rejected / idea_claimed / task_* collapse — plus elaboration /
     // elaboration_verified). The idea's `agent_instance` assignee is the HIGHER-priority pin
@@ -1417,7 +1417,7 @@ export async function createTurnAndResolveTarget(
     // Re-pointing is safe for `claude --resume`: the daemon probes the transcript per-cwd,
     // so a session re-pointed to a new cwd simply starts a fresh session there rather than
     // failing to resume; the prior turns remain as read-only history on the same row.
-    // Purpose-based business key; Idea origin selection above stays Idea-keyed.
+    // Purpose-based business key; Feature origin selection above stays Feature-keyed.
     // Keep the originating entity key when there is no idea ancestor. Delivery
     // resolves this key to its current project; null lineage is not an access exemption.
     const sessionDirectIdeaUuid: string | null = directIdeaUuid;

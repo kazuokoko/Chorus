@@ -96,7 +96,7 @@ function ViewAllTrigger() {
   return <Button onClick={() => setModalOpen(true)}>view-all-trigger</Button>;
 }
 
-// A stand-in for the Idea Tracker / graph running-session affordance. It must
+// A stand-in for the Feature Tracker / graph running-session affordance. It must
 // preserve the activity's sessionUuid even outside the first conversation page.
 function OpenActiveIdeaSessionTrigger() {
   const { openChatForActiveSession } = useAgentPresence();
@@ -598,7 +598,7 @@ describe("Daemon chat modal — opening + conversation list", () => {
     expect(screen.queryByText(/Conversation s1|Conversation sid-/)).toBeNull();
   });
 
-  it("names an idea-anchored conversation by its idea title + an Idea badge", async () => {
+  it("names an idea-anchored conversation by its idea title + an Feature badge", async () => {
     respondWith({
       connections: [conn({ uuid: "1", agentUuid: "agent-1", agentName: "Alpha" })],
       sessions: [
@@ -616,7 +616,7 @@ describe("Daemon chat modal — opening + conversation list", () => {
       expect(screen.getAllByText("Realtime presence pill").length).toBeGreaterThan(0),
     );
     // The resource badge is shown for an idea-anchored conversation.
-    expect(screen.getAllByText("Idea").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Feature").length).toBeGreaterThan(0);
   });
 
   it("distinct error card on a list-load failure (no silent empty)", async () => {
@@ -999,7 +999,7 @@ describe("Daemon chat modal — manual agent focus", () => {
   });
 });
 
-describe("Daemon chat modal — active Idea session focus", () => {
+describe("Daemon chat modal — active Feature session focus", () => {
   it("opens the exact transcript and mobile drill-down instead of the conversation list", async () => {
     const ideaSession = session({
       uuid: "s-idea",
@@ -1400,7 +1400,7 @@ describe("purpose-scoped child conversations", () => {
     hasMore: false, oldestTurnSeq: null, oldestMsgSeq: null,
   });
 
-  it("groups Idea, task and review sessions with independent statuses and preserves ad-hoc rows", async () => {
+  it("groups Feature, task and review sessions with independent statuses and preserves ad-hoc rows", async () => {
     respondWith({ connections: [conn({ uuid: "1", agentUuid: "agent-1" })],
       sessions: [review, task, idea, session({ uuid: "adhoc", title: "Ad-hoc chat" })],
       executions: [exec("task:T"), exec("review:task:T", "interrupted")] });
@@ -1414,7 +1414,7 @@ describe("purpose-scoped child conversations", () => {
     expect(screen.getAllByText("Ad-hoc chat").length).toBeGreaterThan(0);
   });
 
-  it("keeps an Idea header when only child sessions are loaded", async () => {
+  it("keeps an Feature header when only child sessions are loaded", async () => {
     respondWith({ connections: [conn({ uuid: "1", agentUuid: "agent-1" })], sessions: [task, review] });
     await renderAndOpenModal();
     await screen.findAllByText("Anchor feature");
@@ -1427,7 +1427,7 @@ describe("purpose-scoped child conversations", () => {
       executions: [exec("task:T"), exec("review:task:T")], detail: detail(s, true) });
     const { user } = await renderAndOpenModal();
     await user.click((await screen.findAllByText(s.title!))[0].closest("button")!);
-    await screen.findAllByText("Send instructions from the Idea conversation. This child conversation is for task work or review.");
+    await screen.findAllByText("Send instructions from the Feature conversation. This child conversation is for task work or review.");
     expect(screen.queryByPlaceholderText("Reply in this conversation…")).toBeNull();
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
     const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();

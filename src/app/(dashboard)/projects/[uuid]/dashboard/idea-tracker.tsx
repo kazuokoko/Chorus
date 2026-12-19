@@ -151,7 +151,7 @@ export function IdeaTracker({ projectUuid, projectName, currentUserUuid, initial
             className="gap-1.5 rounded-md bg-primary px-3.5 py-2 text-white hover:bg-[#B56A42]"
           >
             <Plus className="h-4 w-4" />
-            {t("actions.newIdea")}
+            {t("startFeature.cta")}
           </Button>
         )}
       </div>
@@ -175,6 +175,7 @@ export function IdeaTracker({ projectUuid, projectName, currentUserUuid, initial
         onCloseAutoFocus={restoreNewIdeaFocus}
         projectUuid={projectUuid}
         projectName={projectName}
+        userUuid={currentUserUuid}
         onCreated={(uuid) => openPanel(uuid)}
       />
 

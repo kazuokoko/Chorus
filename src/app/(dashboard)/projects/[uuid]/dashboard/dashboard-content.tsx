@@ -8,6 +8,7 @@ import { IdeaTracker } from "./idea-tracker";
 import { CollapsibleMarkdown } from "@/components/collapsible-markdown";
 import { ProjectCwdSummary } from "./project-cwd-summary";
 import { ProjectLockIndicator } from "@/components/project-lock-indicator";
+import { ActiveWorkflowRuns } from "./active-workflow-runs";
 
 interface DashboardContentProps {
   projectUuid: string;
@@ -16,7 +17,7 @@ interface DashboardContentProps {
 
 export async function DashboardContent({ projectUuid, initialSelectedIdeaUuid }: DashboardContentProps) {
   const t = await getTranslations();
-  const { project, trackerData, stats, activities, currentUserUuid } = await getDashboardData(projectUuid);
+  const { project, trackerData, stats, activities, currentUserUuid, activeRuns } = await getDashboardData(projectUuid);
 
   return (
     <div className="flex h-full flex-col gap-5 p-5 md:p-6">
@@ -44,11 +45,10 @@ export async function DashboardContent({ projectUuid, initialSelectedIdeaUuid }:
             projectUuid={projectUuid}
             projectName={project.name}
             projectDescription={project.description ?? null}
-            documentFirstEnabled={project.documentFirstEnabled}
-            defaultWorkflowType={project.defaultWorkflowType}
           />
         </div>
       </div>
+      <ActiveWorkflowRuns projectUuid={projectUuid} runs={activeRuns} />
       <div className="min-h-0 flex-1">
         {/* IdeaTracker reads useSearchParams() (via usePanelUrl) so the idea
             side-panel selection tracks the URL on soft navigation. Next 15

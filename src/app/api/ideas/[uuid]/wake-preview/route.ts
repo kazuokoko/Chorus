@@ -1,5 +1,5 @@
 // src/app/api/ideas/[uuid]/wake-preview/route.ts
-// Read-only wake-target preview for an Idea (Part 1b — pin-cwd-before-wake).
+// Read-only wake-target preview for a Feature (Part 1b — pin-cwd-before-wake).
 //
 // GET /api/ideas/[uuid]/wake-preview → { outcome, assigneeAgentUuid, onlineInstances[] }.
 //
@@ -41,7 +41,7 @@ export const GET = withErrorHandler<{ uuid: string }>(
     const preview = await previewIdeaWakeTarget(auth.companyUuid, uuid, auth.actorUuid);
     // null → the idea does not exist in this company (or a foreign-company idea) → 404.
     if (!preview) {
-      return errors.notFound("Idea");
+      return errors.notFound("Feature");
     }
 
     return success(preview);

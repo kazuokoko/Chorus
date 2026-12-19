@@ -33,6 +33,10 @@ export function registerAdminTools(server: McpServer, auth: AgentAuthContext) {
         description: z.string().optional().describe("Project description"),
         groupUuid: z.string().optional().describe("Optional project group UUID to assign this project to. Use chorus_get_project_groups to list available groups."),
         visibility: z.enum(["public", "private"]).optional().describe("Project visibility (defaults to the group's visibility, or public when ungrouped). Private projects require an owner; your owner becomes the project admin."),
+        // Backward compatibility: legacy workflow fields are accepted and
+        // ignored; document_first is always available by permission.
+        documentFirstEnabled: z.unknown().optional().describe("Deprecated; accepted and ignored for backward compatibility (any value)"),
+        defaultWorkflowType: z.unknown().optional().describe("Deprecated; accepted and ignored for backward compatibility (any value)"),
       }),
     },
     async ({ name, description, groupUuid, visibility }) => {
@@ -360,28 +364,28 @@ export function registerAdminTools(server: McpServer, auth: AgentAuthContext) {
     }
   );
 
-  // chorus_admin_delete_idea - Delete an Idea
+  // chorus_admin_delete_idea - Delete a Feature
   registerPermissionedTool(
     server,
     auth,
     "idea:admin",
     "chorus_admin_delete_idea",
     {
-      description: "Delete an Idea (Admin exclusive, can delete any Idea)",
+      description: "Delete a Feature (Admin exclusive, can delete any Feature)",
       inputSchema: z.object({
-        ideaUuid: z.string().describe("Idea UUID"),
+        ideaUuid: z.string().describe("Feature UUID"),
       }),
     },
     async ({ ideaUuid }) => {
       const idea = await ideaService.getIdeaByUuid(auth.companyUuid, ideaUuid);
       if (!idea) {
-        return { content: [{ type: "text", text: "Idea not found" }], isError: true };
+        return { content: [{ type: "text", text: "Feature not found" }], isError: true };
       }
 
       await ideaService.deleteIdea(ideaUuid);
 
       return {
-        content: [{ type: "text", text: `Idea ${ideaUuid} deleted` }],
+        content: [{ type: "text", text: `Feature ${ideaUuid} deleted` }],
       };
     }
   );

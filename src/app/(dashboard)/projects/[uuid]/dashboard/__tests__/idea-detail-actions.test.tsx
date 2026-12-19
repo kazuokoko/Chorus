@@ -63,7 +63,7 @@ describe("Tracker panel action integration", { timeout: 20_000 }, () => {
   it("has independent Close, no footer, and inline Save/Cancel while editing", async () => {
     const user = userEvent.setup(); const view = render(<Panel />); await open(user);
     expect(view.container.querySelector(".border-t")).toBeNull();
-    await user.click(screen.getByRole("menuitem", { name: "Edit Idea" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit Feature" }));
     expect(screen.queryByRole("button", { name: "Actions" })).toBeNull();
     const title = screen.getByRole("textbox", { name: en.ideas.titleLabel });
     await user.clear(title); await user.type(title, "Updated");
@@ -72,7 +72,7 @@ describe("Tracker panel action integration", { timeout: 20_000 }, () => {
     expect(screen.getByRole("button", { name: "Cancel" }).closest('[data-slot="scroll-area"]')).toBeTruthy();
     await user.click(save);
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({ ideaUuid: "idea-1", projectUuid: "project-1", title: "Updated", content: "Body" }));
-    await open(user); await user.click(screen.getByRole("menuitem", { name: "Edit Idea" }));
+    await open(user); await user.click(screen.getByRole("menuitem", { name: "Edit Feature" }));
     await user.click(screen.getByRole("button", { name: "Close" }));
     expect(mocks.close).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Actions" })).toBeTruthy();
@@ -81,12 +81,12 @@ describe("Tracker panel action integration", { timeout: 20_000 }, () => {
 
   it("Delete confirmation survives menu closure, cancels without mutation, and restores focus", async () => {
     const user = userEvent.setup(); render(<Panel />); await open(user);
-    await user.click(screen.getByRole("menuitem", { name: "Delete Idea" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete Feature" }));
     expect(screen.queryByRole("menu")).toBeNull(); expect(screen.getByRole("alertdialog")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(mocks.delete).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Actions" }));
-    await open(user); await user.click(screen.getByRole("menuitem", { name: "Delete Idea" }));
+    await open(user); await user.click(screen.getByRole("menuitem", { name: "Delete Feature" }));
     await user.click(screen.getByRole("button", { name: "Delete" }));
     expect(mocks.delete).toHaveBeenCalledWith("idea-1", "project-1"); expect(mocks.close).toHaveBeenCalledOnce();
   });
@@ -139,7 +139,7 @@ describe("Tracker panel action integration", { timeout: 20_000 }, () => {
     mocks.getIdea.mockResolvedValue({ success: true, data: { ...idea, status: "elaborated" } });
     mocks.update.mockImplementation(() => new Promise((r) => { resolve = r; }));
     const user = userEvent.setup(); render(<Panel />); await open(user);
-    expect(screen.getByRole("menuitem", { name: "Edit Idea" }).textContent).toContain(en.ideaTracker.panel.actions.editUnavailable);
+    expect(screen.getByRole("menuitem", { name: "Edit Feature" }).textContent).toContain(en.ideaTracker.panel.actions.editUnavailable);
     await user.keyboard("{Escape}");
     await user.click(screen.getByRole("switch"));
     await open(user);
@@ -207,11 +207,11 @@ describe("Tracker panel action integration", { timeout: 20_000 }, () => {
 
   it("resets modal/edit state when the URL selects another idea, ignoring late old data", async () => {
     const user = userEvent.setup(); const view = render(<Panel />); await open(user);
-    await user.click(screen.getByRole("menuitem", { name: "Delete Idea" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete Feature" }));
     view.rerender(<Panel uuid="idea-2" />);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     await open(user);
-    await user.click(screen.getByRole("menuitem", { name: "Delete Idea" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete Feature" }));
     await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
     expect(mocks.delete).toHaveBeenCalledWith("idea-2", "project-1");
   });

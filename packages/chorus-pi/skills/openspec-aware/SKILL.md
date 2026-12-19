@@ -109,7 +109,7 @@ Every wrapper call must check three signals: wrapper exit code, `"error":` in bo
 `openspec/changes/<slug>/` is the local change folder. The slug must be:
 
 - kebab-case (`add-export-csv`, not `addExportCsv` or `add_export_csv`),
-- derived from the source Idea title,
+- derived from the source Feature title,
 - unique within `openspec/changes/`.
 
 Record it for later steps:

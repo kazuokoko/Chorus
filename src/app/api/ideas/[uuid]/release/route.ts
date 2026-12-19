@@ -1,5 +1,5 @@
 // src/app/api/ideas/[uuid]/release/route.ts
-// Ideas API - Release Idea (PRD §4.1 F5)
+// Features API - Release Feature (PRD §4.1 F5)
 // UUID-Based Architecture: All operations use UUIDs
 
 import { NextRequest } from "next/server";
@@ -12,7 +12,7 @@ import { requireEntityAccess } from "@/services/project-access.service";
 
 type RouteContext = { params: Promise<{ uuid: string }> };
 
-// POST /api/ideas/[uuid]/release - Release Idea
+// POST /api/ideas/[uuid]/release - Release Feature
 export const POST = withErrorHandler<{ uuid: string }>(
   async (request: NextRequest, context: RouteContext) => {
     const auth = await getAuthContext(request);
@@ -27,10 +27,10 @@ export const POST = withErrorHandler<{ uuid: string }>(
 
     const idea = await getIdeaByUuid(auth.companyUuid, uuid);
     if (!idea) {
-      return errors.notFound("Idea");
+      return errors.notFound("Feature");
     }
 
-    // Check permissions: users can release any Idea, Agents can only release their own
+    // Check permissions: users can release any Feature, Agents can only release their own
     if (!isUser(auth)) {
       if (!(await isAssignee(auth, idea.assigneeType, idea.assigneeUuid))) {
         return errors.permissionDenied("Only assignee can release this idea");

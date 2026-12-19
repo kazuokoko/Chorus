@@ -218,7 +218,7 @@ hermes gateway run
 ```
 
 Once connected, the agent shows as online in Chorus (presence label **Hermes**).
-Assign it an Idea or task, or @mention it, to wake it.
+Assign it a Feature or task, or @mention it, to wake it.
 
 ## Using it
 

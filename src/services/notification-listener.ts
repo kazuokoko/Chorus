@@ -41,16 +41,16 @@ function resolveNotificationType(action: string, targetType: string): string | n
     // elaboration events (target type is always "idea")
     "idea:elaboration_started": "elaboration_requested",
     "idea:elaboration_answered": "elaboration_answered",
-    // Human verified the elaboration → wake the Idea's assigned daemon agent to
+    // Human verified the elaboration → wake the Feature's assigned daemon agent to
     // write the proposal. Recipient is the agent (resolved in resolveRecipients);
     // deliberately NOT in PREF_FIELD_MAP so the agent wake is never preference-gated.
     "idea:elaboration_verified": "elaboration_verified",
-    // Human clicked Start Development → wake the Idea's assigned daemon agent to
+    // Human clicked Start Development → wake the Feature's assigned daemon agent to
     // claim and execute ALL remaining tasks. Same agent-only wake shape as
     // elaboration_verified; deliberately NOT in PREF_FIELD_MAP so the agent wake
     // is never preference-gated.
     "idea:start_development": "start_development",
-    // Human clicked Yolo → wake the Idea's assigned daemon agent to drive the
+    // Human clicked Yolo → wake the Feature's assigned daemon agent to drive the
     // WHOLE idea to done via the yolo skill. Same agent-only wake shape as
     // start_development; deliberately NOT in PREF_FIELD_MAP so the agent wake is
     // never preference-gated.
@@ -120,7 +120,7 @@ async function resolveEntityTitle(
         where: { uuid: targetUuid },
         select: { title: true },
       });
-      return idea?.title ?? "Unknown Idea";
+      return idea?.title ?? "Unknown Feature";
     }
     case "proposal": {
       const proposal = await prisma.proposal.findUnique({
@@ -347,14 +347,14 @@ async function resolveRecipients(
     }
 
     case "elaboration_requested": {
-      // Notify Idea creator (user) + actor's owner (if actor is an agent)
+      // Notify Feature creator (user) + actor's owner (if actor is an agent)
       const reqIdea = await prisma.idea.findUnique({
         where: { uuid: targetUuid },
         select: { createdByUuid: true },
       });
       if (!reqIdea) return [];
       const reqRecipients: Recipient[] = [];
-      // Idea creator is always a user
+      // Feature creator is always a user
       reqRecipients.push({ type: "user", uuid: reqIdea.createdByUuid });
       // Actor's owner (if actor is an agent, notify the human owner)
       const ownerRecipient = await resolveAgentOwner(actorType, actorUuid);
@@ -376,7 +376,7 @@ async function resolveRecipients(
       if (!reportIdea) return [];
       const reportRecipients: Recipient[] = [];
 
-      // Creator: resolve type — Idea.createdByUuid can refer to either a user or an agent.
+      // Creator: resolve type — Feature.createdByUuid can refer to either a user or an agent.
       const creatorType = await resolveActorType(reportIdea.createdByUuid);
       if (creatorType) {
         reportRecipients.push({ type: creatorType, uuid: reportIdea.createdByUuid });
@@ -408,7 +408,7 @@ async function resolveRecipients(
     }
 
     case "elaboration_answered": {
-      // Notify Idea assignee (the PM agent)
+      // Notify Feature assignee (the PM agent)
       const ansIdea = await prisma.idea.findUnique({
         where: { uuid: targetUuid },
         select: {
@@ -438,10 +438,10 @@ async function resolveRecipients(
     case "yolo_requested": {
       // Human stage-advance wakes (Verify Elaborate → write the proposal;
       // Start Development → claim and execute the remaining tasks; Yolo → drive
-      // the whole idea to done via the yolo skill): wake ONLY the Idea's
+      // the whole idea to done via the yolo skill): wake ONLY the Feature's
       // assigned daemon agent. These are agent-only wakes: the
       // recipient list deliberately excludes the human creator (and any human),
-      // so they never surface in a human's notification bell. If the Idea has
+      // so they never surface in a human's notification bell. If the Feature has
       // no assigned agent (or the assignee is a human), return [] — there is no
       // daemon to wake — which the chokepoint already treats as a no-op (no
       // silent error: the activity is still recorded, there is simply no wake
@@ -698,13 +698,13 @@ function buildMessage(
   }
 }
 
-// ===== Idea Team lifecycle handoff =====
+// ===== Feature Team lifecycle handoff =====
 
 const TEAM_HANDOFF_LABELS: Record<string, string> = {
   "proposal:submitted": "a proposal was submitted for review",
   "proposal:approved": "a proposal was approved; assign development",
   "task:submitted": "a task was submitted for verification",
-  "last_task_submitted": "also start the whole-Idea code review via chorus_recommend_team_agent({ideaUuid, role:'review'}) without a taskUuid or proposalUuid target",
+  "last_task_submitted": "also start the whole-Feature code review via chorus_recommend_team_agent({ideaUuid, role:'review'}) without a taskUuid or proposalUuid target",
 };
 
 async function ideaSourceProposalUuids(companyUuid: string, ideaUuid: string): Promise<string[]> {
@@ -714,7 +714,7 @@ async function ideaSourceProposalUuids(companyUuid: string, ideaUuid: string): P
   });
   const uuids = new Set(proposals.map((proposal) => proposal.uuid));
   let pending = [...uuids];
-  // Document-input proposals inherit their source Ideas, including review fix tasks.
+  // Document-input proposals inherit their source Features, including review fix tasks.
   while (pending.length) {
     const documents = await prisma.document.findMany({
       where: { companyUuid, proposalUuid: { in: pending } }, select: { uuid: true },
@@ -731,7 +731,7 @@ async function ideaSourceProposalUuids(companyUuid: string, ideaUuid: string): P
 }
 
 /**
- * Wake the orchestrator (current assignee) of every Team-managed Idea behind this
+ * Wake the orchestrator (current assignee) of every Team-managed Feature behind this
  * event. Delivered as a `mentioned` notification so every daemon client (CLI,
  * OpenClaw, Hermes) wakes with its existing mention handling — no new client action.
  * Stale recipients are harmless: every gated action re-checks the current assignee.
@@ -772,7 +772,7 @@ export async function notifyIdeaTeamHandoff(event: ActivityEvent): Promise<void>
     let reviewGuidance = "";
     if (key === "proposal:submitted") {
       reviewGuidance = ` Route the proposal review via chorus_recommend_team_agent({ideaUuid, role:'review', proposalUuid:'${event.targetUuid}'}). ` +
-        `A human approves; only under human-requested YOLO for this Idea may you approve after a current-round PASS or PASS WITH NOTES VERDICT.`;
+        `A human approves; only under human-requested YOLO for this Feature may you approve after a current-round PASS or PASS WITH NOTES VERDICT.`;
     } else if (event.targetType === "task") {
       reviewGuidance = ` Route the task review via chorus_recommend_team_agent({ideaUuid, role:'review', taskUuid:'${event.targetUuid}'}); ` +
         `verify only after a current-round PASS or PASS WITH NOTES VERDICT.`;
@@ -780,7 +780,7 @@ export async function notifyIdeaTeamHandoff(event: ActivityEvent): Promise<void>
     const lastTaskIdeas = event.targetType === "task" ? (await Promise.all(orchestrators.map(async (entry) => {
       const proposalUuids = await ideaSourceProposalUuids(event.companyUuid, entry.ideaUuid);
       const remaining = await prisma.task.count({
-        // Proposal tasks ∪ Quick Tasks linked directly to the Idea (task.ideaUuid).
+        // Proposal tasks ∪ Quick Tasks linked directly to the Feature (task.ideaUuid).
         where: {
           companyUuid: event.companyUuid, uuid: { not: event.targetUuid }, status: { notIn: ["to_verify", "done", "closed"] },
           OR: [{ proposalUuid: { in: proposalUuids } }, { ideaUuid: entry.ideaUuid }],
@@ -797,14 +797,14 @@ export async function notifyIdeaTeamHandoff(event: ActivityEvent): Promise<void>
         entityType: event.targetType, entityUuid: event.targetUuid, entityTitle, projectName,
         action: "mentioned",
         sessionAnchorHint: "idea",
-        message: `Idea Team handoff — ${label} by ${actorName}. You are the assignee of Team-managed Idea(s) ${ideas.join(", ")}: ` +
+        message: `Feature Team handoff — ${label} by ${actorName}. You are the assignee of Team-managed Feature(s) ${ideas.join(", ")}: ` +
           `call chorus_get_idea_team_context and route the next step to the Team (product delegation, or development via chorus_recommend_team_agent + task assignment). Approval follows the normal workflow (a human, unless a human requested YOLO).` +
-          reviewGuidance + (lastIdeas.length ? ` For Idea(s) ${lastIdeas.join(", ")}, ${TEAM_HANDOFF_LABELS.last_task_submitted}; run it in parallel with task reviews. Its PASS gates the completion report and PR, not individual task verification.` : ""),
+          reviewGuidance + (lastIdeas.length ? ` For Feature(s) ${lastIdeas.join(", ")}, ${TEAM_HANDOFF_LABELS.last_task_submitted}; run it in parallel with task reviews. Its PASS gates the completion report and PR, not individual task verification.` : ""),
         actorType: event.actorType, actorUuid: event.actorUuid, actorName,
       };
     }));
   } catch (error) {
-    nlLogger.error({ err: error }, "Failed to process Idea Team handoff");
+    nlLogger.error({ err: error }, "Failed to process Feature Team handoff");
   }
 }
 

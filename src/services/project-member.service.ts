@@ -34,7 +34,6 @@ import {
 import type { AuthContext } from "@/types/auth";
 import { lockProjectAccess, getProjectVisibilityPreview, assertAccessConfirmation } from "@/services/project-access-preview.service";
 import { implicitGroupAdmin, implicitProjectAdmin } from "@/services/project-group-implicit-admin.service";
-import { resolveWorkflowSettingsUpdate } from "@/lib/workflow-settings";
 
 export class LastAdminError extends ApiError {
   constructor() {
@@ -356,13 +355,34 @@ export async function removeMember(auth: AuthContext, projectUuid: string, userU
   });
 }
 
-// public ↔ private. Membership rows are kept on private → public (dormant).
+/**
+ * Change project visibility (public ↔ private); membership rows are kept on
+ * private → public (dormant). Optional name/description settings may be
+ * applied in the same locked transaction.
+ *
+ * Legacy workflow fields (`documentFirstEnabled`, `defaultWorkflowType`) are
+ * accepted in the settings payload for backward compatibility but ignored:
+ * document_first is always available by permissions.
+ *
+ * @param auth - Caller context; must be allowed to change visibility.
+ * @param projectUuid - Project UUID.
+ * @param visibility - Target visibility.
+ * @param confirmationToken - Optional preview token when required.
+ * @param settings - Optional name/description update; deprecated workflow fields ignored.
+ * @returns `{ result: { uuid, visibility } }`.
+ *
+ * ---
+ * Đổi visibility project (public ↔ private). Hai field workflow cũ được chấp
+ * nhận để tương thích ngược nhưng bỏ qua hoàn toàn, không persist.
+ */
 export async function setVisibility(
   auth: AuthContext, projectUuid: string, visibility: ProjectVisibility, confirmationToken?: string,
   settings: {
     name?: string;
     description?: string | null;
+    /** @deprecated Accepted and ignored; document_first is always available by permission. */
     documentFirstEnabled?: boolean;
+    /** @deprecated Accepted and ignored; workflow preselect is remembered per user in UI. */
     defaultWorkflowType?: string;
   } = {},
 ) {
@@ -371,33 +391,18 @@ export async function setVisibility(
   if (visibility === "private" && !principal) {
     throw badRequest("An agent without an owner cannot make a project private");
   }
+  // Allowlist persisted settings: deprecated workflow fields are ignored.
+  const resolvedSettings: { name?: string; description?: string | null } = {};
+  if (settings.name !== undefined) resolvedSettings.name = settings.name;
+  if (settings.description !== undefined) resolvedSettings.description = settings.description;
 
   return mutateUnderLock(auth, projectUuid, "change_visibility", async (tx, project) => {
     // A concurrent transition can make the requested visibility a no-op.
     // Validate the supplied preview before that branch can apply settings.
-    if (confirmationToken !== undefined || project.visibility !== visibility || Object.keys(settings).length) {
+    if (confirmationToken !== undefined || project.visibility !== visibility || Object.keys(resolvedSettings).length) {
       const preview = await getProjectVisibilityPreview(auth, projectUuid, visibility, tx);
       assertAccessConfirmation(preview.confirmationToken, confirmationToken);
     }
-    // Apply the workflow-settings invariant under the same project-row lock as
-    // every other project-settings write path (tech design §D2), so a
-    // visibility+settings PATCH cannot persist an inconsistent pair.
-    const { documentFirstEnabled, defaultWorkflowType, ...restSettings } = settings;
-    let workflowSettings: { documentFirstEnabled?: boolean; defaultWorkflowType?: string } = {};
-    if (documentFirstEnabled !== undefined || defaultWorkflowType !== undefined) {
-      const current = await tx.project.findFirst({
-        where: { uuid: projectUuid, companyUuid: auth.companyUuid },
-        select: { documentFirstEnabled: true, defaultWorkflowType: true },
-      });
-      workflowSettings = resolveWorkflowSettingsUpdate(
-        {
-          documentFirstEnabled: current?.documentFirstEnabled ?? false,
-          defaultWorkflowType: current?.defaultWorkflowType ?? "idea_first",
-        },
-        { documentFirstEnabled, defaultWorkflowType },
-      );
-    }
-    const resolvedSettings = { ...restSettings, ...workflowSettings };
     if (project.visibility === visibility) {
       if (Object.keys(resolvedSettings).length) {
         await tx.project.update({ where: { uuid: projectUuid }, data: resolvedSettings });

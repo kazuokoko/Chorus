@@ -94,24 +94,24 @@ export async function startElaboration({
     return round as unknown as ElaborationRoundResponse;
   }
   ideaUuid = ideaUuid ?? (targetType === "idea" ? targetUuid : undefined);
-  if (!ideaUuid) throw new Error("Idea not found");
+  if (!ideaUuid) throw new Error("Feature not found");
 
   // Load idea and verify ownership + status
   const idea = await prisma.idea.findFirst({
     where: { uuid: ideaUuid, companyUuid },
   });
-  if (!idea) throw new Error("Idea not found");
+  if (!idea) throw new Error("Feature not found");
   if (!(await isIdeaAssignedToActor(companyUuid, idea, actorUuid)) && !(actorType === "agent" && await isIdeaTeamProductDelegate(companyUuid, ideaUuid, actorUuid))) {
     throw new Error("Only the assigned agent can start elaboration");
   }
   if (idea.status !== "elaborating" && idea.status !== "elaborated") {
     throw new Error(
-      `Cannot start elaboration from status '${idea.status}'. Idea must be in 'elaborating' or 'elaborated' status (claim it first).`
+      `Cannot start elaboration from status '${idea.status}'. Feature must be in 'elaborating' or 'elaborated' status (claim it first).`
     );
   }
 
-  // Appended round: the Idea's elaboration was already resolved at call time.
-  // Appended rounds are a pure supplement — they must NOT regress the Idea
+  // Appended round: the Feature's elaboration was already resolved at call time.
+  // Appended rounds are a pure supplement — they must NOT regress the Feature
   // lifecycle (R2 decision): keep status `elaborated` and elaborationStatus
   // `resolved` so an in-flight proposal is never re-blocked.
   const isAppended = idea.status === "elaborated";
@@ -123,7 +123,7 @@ export async function startElaboration({
   const roundNumber = existingRounds + 1;
 
   if (roundNumber > 10) {
-    throw new Error("Maximum 10 elaboration rounds per Idea");
+    throw new Error("Maximum 10 elaboration rounds per Feature");
   }
 
   // Create round + questions. The idea-first path still writes `ideaUuid` AND
@@ -236,9 +236,9 @@ export async function answerElaboration({
     return round as unknown as ElaborationRoundResponse;
   }
   ideaUuid = ideaUuid ?? (targetType === "idea" ? targetUuid : undefined);
-  if (!ideaUuid) throw new Error("Idea not found");
+  if (!ideaUuid) throw new Error("Feature not found");
   // Resolve the target round. When roundUuid is omitted, auto-locate the
-  // Idea's single active (pending_answers) round.
+  // Feature's single active (pending_answers) round.
   let resolvedRoundUuid = roundUuid;
   if (!resolvedRoundUuid) {
     const activeRounds = await prisma.elaborationRound.findMany({
@@ -323,8 +323,8 @@ export async function answerElaboration({
       where: { uuid: resolvedRoundUuid },
       data: { status: "answered" },
     });
-    // R2 guard: never flip a resolved Idea back to `validating`. Appended
-    // rounds keep the Idea at `resolved` so an in-flight proposal is not
+    // R2 guard: never flip a resolved Feature back to `validating`. Appended
+    // rounds keep the Feature at `resolved` so an in-flight proposal is not
     // re-blocked — the round still moves to `answered` above.
     if (idea?.elaborationStatus !== "resolved") {
       await prisma.idea.update({
@@ -373,18 +373,18 @@ export async function resolveElaboration({
   actorUuid: string;
   actorType: string;
   // True when the caller holds `idea:admin`. Lets a non-assignee gateway
-  // resolve an Idea assigned to another agent (MCP parity with the human UI
+  // resolve a Feature assigned to another agent (MCP parity with the human UI
   // Verify-Elaborate handoff). `chorus_pm_validate_elaboration` is already
   // `idea:admin`-gated, so this is effectively always true there; the in-service
   // check keeps the branch self-protecting and testable.
   actorIsIdeaAdmin?: boolean;
 }): Promise<ElaborationResponse> {
-  // Verify the Idea exists and the actor may resolve it: either the assignee, or
+  // Verify the Feature exists and the actor may resolve it: either the assignee, or
   // a non-assignee acting as an `idea:admin` gateway.
   const idea = await prisma.idea.findFirst({
     where: { uuid: ideaUuid, companyUuid },
   });
-  if (!idea) throw new Error("Idea not found");
+  if (!idea) throw new Error("Feature not found");
   const isAssignee = await isIdeaAssignedToActor(companyUuid, idea, actorUuid);
   if (!isAssignee && !actorIsIdeaAdmin) {
     throw new Error(
@@ -392,7 +392,7 @@ export async function resolveElaboration({
     );
   }
 
-  // Resolve operates on the whole Idea (not a single round). Precondition:
+  // Resolve operates on the whole Feature (not a single round). Precondition:
   // there is at least one round and every round has been answered. A round
   // counts as answered once it leaves `pending_answers` (legacy `validated`
   // rounds are treated the same as `answered`).
@@ -400,7 +400,7 @@ export async function resolveElaboration({
     where: { ideaUuid, companyUuid },
   });
   if (rounds.length === 0) {
-    throw new Error("Cannot resolve: the Idea has no elaboration rounds");
+    throw new Error("Cannot resolve: the Feature has no elaboration rounds");
   }
   const unanswered = rounds.filter((r) => r.status === "pending_answers");
   if (unanswered.length > 0) {
@@ -409,7 +409,7 @@ export async function resolveElaboration({
     );
   }
 
-  // Mark the whole elaboration resolved (Idea-level; round statuses untouched).
+  // Mark the whole elaboration resolved (Feature-level; round statuses untouched).
   await prisma.idea.update({
     where: { uuid: ideaUuid },
     data: { status: "elaborated", elaborationStatus: "resolved" },
@@ -419,7 +419,7 @@ export async function resolveElaboration({
   // - Assignee self-validates → `elaboration_resolved`, no cross-wake (the
   //   assignee is already live in-session).
   // - Non-assignee `idea:admin` gateway → `elaboration_verified`, reusing the
-  //   existing wake pipeline. Its recipient resolution targets the Idea's
+  //   existing wake pipeline. Its recipient resolution targets the Feature's
   //   assignee agent (excluding the acting gateway via actor-exclusion), so the
   //   assignee is woken to write the proposal — the MCP analogue of the human
   //   Verify-Elaborate handoff. Offline is a queue: no liveness check here, so
@@ -449,12 +449,12 @@ export async function resolveElaboration({
  * replace — the agent-only `resolveElaboration` (surfaced as the
  * `chorus_pm_validate_elaboration` MCP tool).
  *
- * Enforces the SAME structural precondition as `resolveElaboration` (the Idea
+ * Enforces the SAME structural precondition as `resolveElaboration` (the Feature
  * has at least one round and no round is in `pending_answers`) and performs the
  * SAME state transition (`status → elaborated`, `elaborationStatus →
  * resolved`). CRITICAL DIFFERENCE: it does NOT require the actor to be the
- * Idea's assignee — the human verifier is never the assignee (the daemon agent
- * is). The Idea lookup is scoped by `companyUuid`. Logs activity with action
+ * Feature's assignee — the human verifier is never the assignee (the daemon agent
+ * is). The Feature lookup is scoped by `companyUuid`. Logs activity with action
  * `elaboration_verified` (distinct from the agent path's `elaboration_resolved`)
  * so the downstream wake can tell "human verified → write proposal" apart from
  * "agent self-validated."
@@ -471,7 +471,7 @@ const ELABORATION_VERIFIED_STAGE: StageAdvanceDefinition = {
     if (rounds.length === 0) {
       throw new StageAdvanceError(
         "PRECONDITION_FAILED",
-        "Cannot resolve: the Idea has no elaboration rounds",
+        "Cannot resolve: the Feature has no elaboration rounds",
         "no_rounds"
       );
     }
@@ -485,7 +485,7 @@ const ELABORATION_VERIFIED_STAGE: StageAdvanceDefinition = {
     }
     return { totalRounds: rounds.length };
   },
-  // Same state transition as resolveElaboration (Idea-level; round statuses
+  // Same state transition as resolveElaboration (Feature-level; round statuses
   // untouched).
   transition: async ({ ideaUuid }) => {
     await prisma.idea.update({
@@ -535,15 +535,15 @@ export async function skipElaboration({
   actorType: string;
   reason: string;
   // True when the caller holds `idea:admin`. `chorus_pm_skip_elaboration` stays
-  // `idea:write`-gated so an assignee can skip its own Idea with write; this
-  // flag is the load-bearing check that lets a non-assignee gateway skip an Idea
+  // `idea:write`-gated so an assignee can skip its own Feature with write; this
+  // flag is the load-bearing check that lets a non-assignee gateway skip a Feature
   // assigned to another agent (parity with the gateway resolve path).
   actorIsIdeaAdmin?: boolean;
 }): Promise<void> {
   const idea = await prisma.idea.findFirst({
     where: { uuid: ideaUuid, companyUuid },
   });
-  if (!idea) throw new Error("Idea not found");
+  if (!idea) throw new Error("Feature not found");
   const isAssignee = await isIdeaAssignedToActor(companyUuid, idea, actorUuid);
   if (!isAssignee && !actorIsIdeaAdmin) {
     throw new Error(
@@ -608,11 +608,11 @@ export async function getElaboration({
     return result as unknown as ElaborationResponse;
   }
   ideaUuid = ideaUuid ?? (targetType === "idea" ? targetUuid : undefined);
-  if (!ideaUuid) throw new Error("Idea not found");
+  if (!ideaUuid) throw new Error("Feature not found");
   const idea = await prisma.idea.findFirst({
     where: { uuid: ideaUuid, companyUuid },
   });
-  if (!idea) throw new Error("Idea not found");
+  if (!idea) throw new Error("Feature not found");
 
   const rounds = await prisma.elaborationRound.findMany({
     where: { ideaUuid, companyUuid },

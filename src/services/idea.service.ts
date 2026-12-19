@@ -1,5 +1,5 @@
 // src/services/idea.service.ts
-// Idea Service Layer (ARCHITECTURE.md §3.1 Service Layer)
+// Feature Service Layer (ARCHITECTURE.md §3.1 Service Layer)
 // UUID-Based Architecture: All operations use UUIDs
 
 import { prisma } from "@/lib/prisma";
@@ -53,7 +53,7 @@ export interface IdeaCreateParams {
   content?: string | null;
   attachments?: unknown;
   createdByUuid: string;
-  // Optional lineage parent (single-parent forest). Must be a same-project Idea.
+  // Optional lineage parent (single-parent forest). Must be a same-project Feature.
   parentUuid?: string | null;
   // Container idea flag (default false). A container may elaborate + derive
   // children but MUST NOT create a proposal. Orthogonal to parentUuid.
@@ -158,7 +158,7 @@ export interface IdeaResponse {
 // Numbers come straight from each Prisma updateMany().count (or .count() for
 // the preview path). See openspec change idea-cross-project-cascade-move §D4.
 export interface MoveIdeaCounts {
-  // Idea rows moved = the moved root + its full lineage descendant subtree.
+  // Feature rows moved = the moved root + its full lineage descendant subtree.
   // Always >= 1. Added with the lineage cascade (see add-idea-lineage follow-up).
   ideas: number;
   proposals: number;
@@ -200,7 +200,7 @@ export interface MoveAssigneeRow {
   assigneeUuid?: string | null;
 }
 
-// Idea status transition rules — simplified 3-state model
+// Feature status transition rules — simplified 3-state model
 // open → elaborating → elaborated
 // Post-elaboration status is derived from Proposal + Task states (see computeDerivedStatus)
 export const IDEA_STATUS_TRANSITIONS: Record<string, string[]> = {
@@ -282,7 +282,7 @@ function normalizeAssignmentProvenance(
   return { assignedByType, assignedByUuid };
 }
 
-// Format a single Idea into API response format
+// Format a single Feature into API response format
 async function formatIdeaResponse(
   idea: {
     companyUuid: string;
@@ -457,14 +457,14 @@ export async function listIdeas({
   return { ideas, total };
 }
 
-// Proposals carrying a completion report — i.e. those an Idea's reports
+// Proposals carrying a completion report — i.e. those a Feature's reports
 // can live under. Approved is the live state; closed is post-cleanup. We
 // treat them symmetrically because reports are durable artifacts: closing
 // the proposal is housekeeping, not retraction. See proposal.service.ts
 // closeProposal — the report Document remains.
 const REPORT_BEARING_PROPOSAL_STATUSES = ["approved", "closed"] as const;
 
-// Batch-resolve completion-report Document counts grouped by Idea, used by
+// Batch-resolve completion-report Document counts grouped by Feature, used by
 // listIdeas. Fully short-circuited at every step so we don't pay the cost
 // when there are no idea-rooted report-bearing proposals or no reports
 // anywhere in the project. Returns a Map for caller-side fold-back.
@@ -526,7 +526,7 @@ async function getReportCountsForIdeas(
   return out;
 }
 
-// Get Idea details, including full content of any completion-report
+// Get Feature details, including full content of any completion-report
 // Documents (type="report") attached to this idea's approved proposals.
 // Reports are sorted by createdAt descending. Each step short-circuits when
 // there's nothing to do, so the worst case for an idea with no proposals or
@@ -599,14 +599,14 @@ export async function getIdea(
   return response;
 }
 
-// Get raw Idea data by UUID (internal use, for permission checks etc.)
+// Get raw Feature data by UUID (internal use, for permission checks etc.)
 export async function getIdeaByUuid(companyUuid: string, uuid: string) {
   return prisma.idea.findFirst({
     where: { uuid, companyUuid },
   });
 }
 
-// Create Idea
+// Create Feature
 export async function createIdea(params: IdeaCreateParams): Promise<IdeaResponse> {
   // Validate optional lineage parent: must exist, same company, same project.
   if (params.parentUuid) {
@@ -663,7 +663,7 @@ export async function createIdea(params: IdeaCreateParams): Promise<IdeaResponse
   return response;
 }
 
-// Update Idea
+// Update Feature
 export async function updateIdea(
   uuid: string,
   companyUuid: string,
@@ -792,7 +792,7 @@ export async function setIdeaParent(
     where: { uuid, companyUuid },
     select: { uuid: true, projectUuid: true, parentUuid: true },
   });
-  if (!idea) throw new Error("Idea not found");
+  if (!idea) throw new Error("Feature not found");
   const previousParentUuid = idea.parentUuid ?? null;
 
   if (parentUuid) {
@@ -860,7 +860,7 @@ export async function setIdeaParent(
   return response;
 }
 
-// Claim Idea (self-claim: only works when no assignee)
+// Claim Feature (self-claim: only works when no assignee)
 export async function claimIdea({
   ideaUuid,
   companyUuid,
@@ -876,13 +876,13 @@ export async function claimIdea({
   const existing = await prisma.idea.findFirst({
     where: { uuid: ideaUuid, companyUuid },
   });
-  if (!existing) throw new AlreadyClaimedError("Idea");
+  if (!existing) throw new AlreadyClaimedError("Feature");
   if (existing.assigneeUuid) {
-    throw new AlreadyClaimedError("Idea");
+    throw new AlreadyClaimedError("Feature");
   }
   const normalizedStatus = normalizeIdeaStatus(existing.status);
   if (normalizedStatus === "elaborated") {
-    throw new Error("Cannot claim an elaborated Idea");
+    throw new Error("Cannot claim an elaborated Feature");
   }
 
   // Resolve the polymorphic assignee, applying an optional durable instance pin
@@ -918,7 +918,7 @@ export async function claimIdea({
   return formatIdeaResponse(idea);
 }
 
-// Assign Idea (reassign: works regardless of current assignee or lifecycle)
+// Assign Feature (reassign: works regardless of current assignee or lifecycle)
 export async function assignIdea({
   ideaUuid,
   companyUuid,
@@ -934,7 +934,7 @@ export async function assignIdea({
   const existing = await prisma.idea.findFirst({
     where: { uuid: ideaUuid, companyUuid },
   });
-  if (!existing) throw new Error("Idea not found");
+  if (!existing) throw new Error("Feature not found");
   // If currently open, move to elaborating; otherwise keep current status
   const newStatus = existing.status === "open" ? "elaborating" : existing.status;
 
@@ -973,10 +973,10 @@ export async function assignIdea({
   return formatIdeaResponse(idea);
 }
 
-// Release Idea. Terminal lifecycle and elaboration state are preserved.
+// Release Feature. Terminal lifecycle and elaboration state are preserved.
 export async function releaseIdea(uuid: string): Promise<IdeaResponse> {
   const existing = await prisma.idea.findUnique({ where: { uuid } });
-  if (!existing) throw new Error("Idea not found");
+  if (!existing) throw new Error("Feature not found");
   const normalizedReleaseStatus = normalizeIdeaStatus(existing.status);
   const isElaborated = normalizedReleaseStatus === "elaborated";
 
@@ -1058,7 +1058,7 @@ async function processNewIdeaMentions(
   }
 }
 
-// Delete Idea
+// Delete Feature
 export async function deleteIdea(uuid: string) {
   // Resolve companyUuid up front so the orphan updateMany is tenant-scoped
   // (defensive — parentUuid is a unique idea UUID, but we keep every write
@@ -1067,7 +1067,7 @@ export async function deleteIdea(uuid: string) {
     where: { uuid },
     select: { companyUuid: true },
   });
-  // One transaction: orphan children + unlink Quick Tasks + delete the Idea.
+  // One transaction: orphan children + unlink Quick Tasks + delete the Feature.
   const idea = await prisma.$transaction(async (tx) => {
     // Orphan direct children to top-level BEFORE deleting the parent (weak
     // lineage: a parent does not own its children). Doing this first also means
@@ -1091,7 +1091,7 @@ export async function deleteIdea(uuid: string) {
   return idea;
 }
 
-// Detach lineage ahead of a project-level delete. Project → Idea cascades, but
+// Detach lineage ahead of a project-level delete. Project → Feature cascades, but
 // the IdeaLineage self-relation is Restrict (emulated by Prisma under
 // relationMode = "prisma"), so cascading into a parent idea that still has
 // children fails with P2014. Orphan every child whose parent lives in one of
@@ -1112,10 +1112,10 @@ export async function detachIdeaLineageForProjects(
   return count;
 }
 
-// Move Idea to a different project — performs the full AI-DLC cascade migration.
+// Move Feature to a different project — performs the full AI-DLC cascade migration.
 //
 // One Prisma $transaction updates the entire pipeline tail in lock-step:
-//   - Idea row.
+//   - Feature row.
 //   - All Proposals where inputType="idea" AND inputUuids contains ideaUuid
 //     (no status filter — sweeps draft/pending/approved/rejected/revised, see D1).
 //   - All Documents where proposalUuid in {migrated proposals}.
@@ -1212,8 +1212,8 @@ function taskAssigneeRows(
   }));
 }
 
-// Tasks that follow a moved Idea subtree: tasks of the moved proposals plus
-// Quick Tasks linked directly to a moved Idea (task.ideaUuid). Linked tasks are
+// Tasks that follow a moved Feature subtree: tasks of the moved proposals plus
+// Quick Tasks linked directly to a moved Feature (task.ideaUuid). Linked tasks are
 // scoped to the source project (the link invariant keeps them there anyway).
 function movedTaskWhere(
   companyUuid: string,
@@ -1239,7 +1239,7 @@ export async function moveIdea(
     where: { uuid: ideaUuid, companyUuid },
     include: { project: { select: { uuid: true, name: true } } },
   });
-  if (!idea) throw new ApiError("NOT_FOUND", "Idea not found", 404);
+  if (!idea) throw new ApiError("NOT_FOUND", "Feature not found", 404);
 
   // Validate target project exists and belongs to same company
   const targetProject = await prisma.project.findFirst({
@@ -1249,7 +1249,7 @@ export async function moveIdea(
   if (!targetProject) throw new ApiError("NOT_FOUND", "Target project not found", 404);
 
   if (idea.projectUuid === targetProjectUuid) {
-    throw new ApiError("BAD_REQUEST", "Idea is already in the target project", 400);
+    throw new ApiError("BAD_REQUEST", "Feature is already in the target project", 400);
   }
 
   const fromProjectUuid = idea.projectUuid;
@@ -1273,7 +1273,7 @@ export async function moveIdea(
   // access-checked together with the cascaded tasks inside the transaction.
   const ideaRows = ideaAssigneeRows(idea, descendants);
 
-  // Transaction: cascade-update the moved Idea subtree + their linked Proposals
+  // Transaction: cascade-update the moved Feature subtree + their linked Proposals
   // + those Proposals' Documents/Tasks + the Activity stream that targets any of
   // those rows. Counts are returned so REST/MCP/UI can render a summary.
   const moved = await prisma.$transaction(async (tx) => {
@@ -1299,8 +1299,8 @@ export async function moveIdea(
     const proposalUuids = proposals.map((p) => p.uuid);
 
     // Resolve Document UUIDs via proposalUuid (D2) — skipped when no proposals
-    // are linked. Tasks = proposal tasks ∪ Quick Tasks linked to a moved Idea,
-    // so the task lookup always runs (a proposal-less Idea can own tasks).
+    // are linked. Tasks = proposal tasks ∪ Quick Tasks linked to a moved Feature,
+    // so the task lookup always runs (a proposal-less Feature can own tasks).
     const [documentRows, taskRows] = await Promise.all([
       proposalUuids.length > 0
         ? tx.document.findMany({
@@ -1326,7 +1326,7 @@ export async function moveIdea(
       throw new AssigneeAccessError(formatBlockedAssigneesMessage(blockedAssignees), { blockedAssignees });
     }
 
-    // Idea rows — move the whole subtree. Then detach the moved ROOT from a
+    // Feature rows — move the whole subtree. Then detach the moved ROOT from a
     // parent that is NOT moving (a parent is always an ancestor, never in the
     // moved set), so no cross-project lineage edge survives. Descendants keep
     // their parentUuid because their parents ARE in the moved set.
@@ -1454,7 +1454,7 @@ export async function moveIdeaPreview(
     where: { uuid: ideaUuid, companyUuid },
     select: { uuid: true, projectUuid: true, title: true, assigneeType: true, assigneeUuid: true },
   });
-  if (!idea) throw new ApiError("NOT_FOUND", "Idea not found", 404);
+  if (!idea) throw new ApiError("NOT_FOUND", "Feature not found", 404);
 
   // Validate target project exists and belongs to same company
   const targetProject = await prisma.project.findFirst({
@@ -1464,7 +1464,7 @@ export async function moveIdeaPreview(
   if (!targetProject) throw new ApiError("NOT_FOUND", "Target project not found", 404);
 
   if (idea.projectUuid === targetProjectUuid) {
-    throw new ApiError("BAD_REQUEST", "Idea is already in the target project", 400);
+    throw new ApiError("BAD_REQUEST", "Feature is already in the target project", 400);
   }
 
   // Mirror moveIdea's lineage cascade: the preview counts the whole moved
@@ -1488,7 +1488,7 @@ export async function moveIdeaPreview(
   });
   const proposalUuids = proposals.map((p) => p.uuid);
 
-  // Tasks include Quick Tasks linked to a moved Idea (same rule as moveIdea).
+  // Tasks include Quick Tasks linked to a moved Feature (same rule as moveIdea).
   const [documentRows, taskRows] = await Promise.all([
     proposalUuids.length > 0
       ? prisma.document.findMany({
@@ -1759,7 +1759,7 @@ export async function getIdeasWithDerivedStatus(
   }
 
   // Query 1c: ReferenceArtifact counts per idea — one batched groupBy over the
-  // visible idea set (no N+1, mirrors the reportCount/childCount batching). Idea-
+  // visible idea set (no N+1, mirrors the reportCount/childCount batching). Feature-
   // scoped only: no descendant rollup (V2 q5). Short-circuited when the project
   // has no ideas so we never issue an `in: []` groupBy.
   const referenceCountByIdea = new Map<string, number>();
@@ -1823,7 +1823,7 @@ export async function getIdeasWithDerivedStatus(
     childUuidsByParent.set(item.parentUuid, arr);
   }
 
-  // Each Idea has at most one parent, so iterative parent-chain walks identify
+  // Each Feature has at most one parent, so iterative parent-chain walks identify
   // every strongly connected component without recursion. Marking the complete
   // component (rather than whichever DFS back-edge is encountered first) makes
   // the fallback independent of database result order.

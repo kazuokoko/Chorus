@@ -83,7 +83,7 @@ describe("chorus_move_idea handler caller access", () => {
     mocks.requireProjectAccess.mockRejectedValue(new ProjectAccessDeniedError());
     const result = await moveHandler()(params);
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toBe("Failed to move Idea: Insufficient project access");
+    expect(result.content[0].text).toBe("Failed to move Feature: Insufficient project access");
     expect(mocks.moveIdea).not.toHaveBeenCalled();
   });
 
@@ -91,7 +91,7 @@ describe("chorus_move_idea handler caller access", () => {
     mocks.requireEntityAccess.mockRejectedValue(new ProjectAccessDeniedError());
     const result = await moveHandler()(params);
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toBe("Failed to move Idea: Insufficient project access");
+    expect(result.content[0].text).toBe("Failed to move Feature: Insufficient project access");
     expect(mocks.requireProjectAccess).not.toHaveBeenCalled();
     expect(mocks.moveIdea).not.toHaveBeenCalled();
   });
@@ -99,7 +99,7 @@ describe("chorus_move_idea handler caller access", () => {
   it("rejects a hidden idea as not found without moving", async () => {
     mocks.requireEntityAccess.mockRejectedValue(new ProjectNotFoundError("idea"));
     const result = await moveHandler()(params);
-    expect(result.content[0].text).toBe("Failed to move Idea: Idea not found");
+    expect(result.content[0].text).toBe("Failed to move Feature: Feature not found");
     expect(mocks.moveIdea).not.toHaveBeenCalled();
   });
 });
@@ -120,7 +120,7 @@ describe("chorus_move_idea blocked-assignee error", () => {
     const result = await moveHandler()(params);
     expect(result.isError).toBe(true);
     const text = result.content[0].text;
-    expect(text).toBe(`Failed to move Idea: ${formatBlockedAssigneesMessage(blockedAssignees)}`);
+    expect(text).toBe(`Failed to move Feature: ${formatBlockedAssigneesMessage(blockedAssignees)}`);
     expect(text).toContain("Builder Bot (2 tasks)");
     expect(text).toContain("Ada Lovelace (1 idea)");
     // Unnamed assignees fall back to their uuid.
@@ -130,6 +130,6 @@ describe("chorus_move_idea blocked-assignee error", () => {
   it("falls back to the error message when no details are attached", async () => {
     mocks.moveIdea.mockRejectedValue(new AssigneeAccessError());
     const result = await moveHandler()(params);
-    expect(result.content[0].text).toBe("Failed to move Idea: Assignee does not have access to this project");
+    expect(result.content[0].text).toBe("Failed to move Feature: Assignee does not have access to this project");
   });
 });

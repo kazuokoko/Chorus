@@ -7,7 +7,7 @@
 
 ## 1. Overview
 
-Chorus Global Search provides unified search across 6 entity types: Task, Idea, Proposal, Document, Project, and Project Group. Users and AI agents can quickly locate any entity via the REST API, MCP tool, or the Cmd+K command palette UI.
+Chorus Global Search provides unified search across 6 entity types: Task, Feature, Proposal, Document, Project, and Project Group. Users and AI agents can quickly locate any entity via the REST API, MCP tool, or the Cmd+K command palette UI.
 
 ## 2. Architecture
 
@@ -34,7 +34,7 @@ Chorus Global Search provides unified search across 6 entity types: Task, Idea, 
     ┌──────────────┼──────────────┐
     ▼              ▼              ▼
 ┌────────┐  ┌──────────┐  ┌───────────┐
-│  Task  │  │   Idea   │  │ Proposal  │  ...
+│  Task  │  │   Feature   │  │ Proposal  │  ...
 │  table │  │   table  │  │   table   │
 └────────┘  └──────────┘  └───────────┘
 
@@ -55,7 +55,7 @@ Chorus Global Search provides unified search across 6 entity types: Task, Idea, 
 | Entity | Search Fields | Status Field | Scope Filtering |
 |--------|--------------|--------------|-----------------|
 | Task | title, description | status | projectUuid |
-| Idea | title, content | status | projectUuid |
+| Feature | title, content | status | projectUuid |
 | Proposal | title, description | status | projectUuid |
 | Document | title, content | type (as status) | projectUuid |
 | Project | name, description | "active" (fixed) | uuid directly |
@@ -215,7 +215,7 @@ The search UI is a Dialog-based command palette, inspired by Linear and Notion:
 
 - **Trigger**: Sidebar button (desktop) / Header icon (mobile) / `Cmd+K` keyboard shortcut
 - **Search Header**: Input field + Scope selector dropdown
-- **Filter Tabs**: All / Tasks / Ideas / Proposals / Documents / Projects (server-side filtering)
+- **Filter Tabs**: All / Tasks / Features / Proposals / Documents / Projects (server-side filtering)
 - **Results List**: Scrollable list with keyboard navigation
 - **Footer**: Keyboard hints (desktop only)
 
@@ -251,7 +251,7 @@ Clicking a result navigates to the entity's detail page:
 | Entity Type | Route |
 |-------------|-------|
 | Task | `/projects/{projectUuid}/tasks/{taskUuid}` |
-| Idea | `/projects/{projectUuid}/ideas/{ideaUuid}` |
+| Feature | `/projects/{projectUuid}/ideas/{ideaUuid}` |
 | Proposal | `/projects/{projectUuid}/proposals/{proposalUuid}` |
 | Document | `/projects/{projectUuid}/documents/{documentUuid}` |
 | Project | `/projects/{projectUuid}/dashboard` |

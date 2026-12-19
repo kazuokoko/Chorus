@@ -92,7 +92,7 @@ afterEach(() => cleanup());
 beforeEach(() => vi.clearAllMocks());
 
 describe("ConversationList body state", () => {
-  it("preserves interrupted amber and Idea purple colours with their dark variants", () => {
+  it("preserves interrupted amber and Feature purple colours with their dark variants", () => {
     const row = makeRow("idea-1", "Warning conversation");
     row.ideaAnchored = true;
     row.status = "interrupted";
@@ -101,7 +101,7 @@ describe("ConversationList body state", () => {
     const indicator = button.querySelector("svg");
     expect(indicator?.classList.contains("text-[#B45309]")).toBe(true);
     expect(indicator?.classList.contains("dark:text-[#E0A34E]")).toBe(true);
-    const badge = screen.getByText("Idea");
+    const badge = screen.getByText("Feature");
     for (const className of ["bg-[#F3ECFB]", "dark:bg-[#221a30]", "text-[#7C5BC0]", "dark:text-[#B79AF0]"]) {
       expect(badge.classList.contains(className)).toBe(true);
     }

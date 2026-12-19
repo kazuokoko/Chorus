@@ -44,7 +44,7 @@ export function isProjectMemberRole(value: unknown): value is ProjectMemberRole 
 
 const ENTITY_LABEL: Record<AccessEntityType, string> = {
   project: "Project",
-  idea: "Idea",
+  idea: "Feature",
   proposal: "Proposal",
   task: "Task",
   document: "Document",
@@ -380,7 +380,7 @@ export async function filterRowsByProjectAccess<T>(
 
 // A root-idea lineage (lineage.service) starts at a visible entity but may climb
 // into ideas of OTHER projects (a proposal can cite another project's idea).
-// Idea nodes in projects hidden from the caller are removed, and the root /
+// Feature nodes in projects hidden from the caller are removed, and the root /
 // direct anchors and ambiguity candidates are re-derived from what is left, so
 // no hidden idea's uuid or title is returned. All ideas hidden → the same shape
 // as "no idea ancestor".
