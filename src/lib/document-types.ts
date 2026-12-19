@@ -464,24 +464,29 @@ export const DOCUMENT_TYPE_CHOICES_BY_SURFACE = {
 } as const satisfies Record<string, readonly BuiltInDocumentTypeKey[]>;
 
 /**
- * Build the complete filter catalog for project document listings. Registered
- * types are shown even when their current count is zero so users can discover
- * the full taxonomy; unknown legacy keys are appended only when at least one
- * document still uses them.
- * Tạo catalog filter đầy đủ cho danh sách tài liệu project. Type đã đăng ký
- * luôn hiển thị kể cả khi count = 0 để người dùng thấy toàn bộ taxonomy; khóa
- * legacy chưa đăng ký chỉ thêm khi vẫn có tài liệu đang dùng.
+ * Build occurrence-driven filter entries for project document listings. A
+ * registered built-in or custom type appears only while at least one project
+ * document uses it; creation/import/proposal selectors remain the place where
+ * users discover the complete enabled taxonomy. Disabled custom types stay
+ * visible when they still have documents, and unknown legacy keys are appended
+ * only when at least one document still uses them.
+ * Tạo entry filter theo tài liệu thực có cho danh sách tài liệu project.
+ * Built-in/custom type đã đăng ký chỉ hiện khi có ít nhất một tài liệu đang
+ * dùng; selector tạo/import/proposal vẫn là nơi hiện đầy đủ taxonomy đang bật.
+ * Custom type đã disable vẫn hiện nếu còn tài liệu, còn khóa legacy chưa đăng
+ * ký chỉ thêm khi vẫn có tài liệu đang dùng.
  *
  * @param customTypes Project custom type rows, including disabled rows. / Custom type của project, gồm cả row đã disable.
  * @param typeCounts Current document counts keyed by raw type. / Số lượng tài liệu hiện tại theo type thô.
- * @returns Filter entries in catalog order followed by legacy keys. / Entry filter theo thứ tự catalog rồi đến khóa legacy.
+ * @returns Non-empty filter entries in catalog order followed by legacy keys. / Entry filter có tài liệu theo thứ tự catalog rồi đến khóa legacy.
  */
 export function getDocumentTypeFilterEntries(
   customTypes: readonly ProjectDocumentType[] = [],
   typeCounts: Readonly<Record<string, number>> = {},
 ): DocumentTypePresentation[] {
-  const catalog = buildDocumentTypeCatalog(customTypes);
-  const known = new Set(catalog.map((entry) => entry.key));
+  const fullCatalog = buildDocumentTypeCatalog(customTypes);
+  const known = new Set(fullCatalog.map((entry) => entry.key));
+  const catalog = fullCatalog.filter((entry) => (typeCounts[entry.key] || 0) > 0);
   const legacyKeys = Object.entries(typeCounts)
     .filter(([key, count]) => count > 0 && !known.has(key))
     .map(([key]) => key)
