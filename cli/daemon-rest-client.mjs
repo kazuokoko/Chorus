@@ -98,7 +98,7 @@ function isRetryableFailure(status) {
  * }} opts
  * @returns {{
  *   turnAdvance: (p: { sessionId: string, turnUuid?: string|null, backendSessionId?: string|null, status: string, entityType?: string|null, entityUuid?: string|null, coalescedCount?: number, wakeError?: ReturnType<typeof import("./wake-error.mjs").createWakeError>|null }) => Promise<DaemonRestResult>,
- *   transcript: (p: { sessionId: string, messages: Array<{ role: string, text: string }> }) => Promise<DaemonRestResult>,
+ *   transcript: (p: { sessionId: string, turnUuid?: string|null, messages?: Array<{ role: string, text: string }>, toolEvents?: Array<{ callId: string, name?: string, input?: string|null, output?: string|null, status?: string }> }) => Promise<DaemonRestResult>,
  *   executionState: (p: { executions: Array<Record<string, unknown>> }) => Promise<DaemonRestResult>,
  *   reportInterrupt: (p: { entityType: string, entityUuid: string, reason: string, sessionId?: string }) => Promise<DaemonRestResult>,
  *   heartbeat: (p: { connectionUuid: string, connectedAt: string }) => Promise<DaemonRestResult>,
@@ -306,17 +306,25 @@ export function createDaemonRestClient(opts) {
     },
 
     /**
-     * POST /api/daemon/transcript — append finalized user/assistant text to the current
-     * turn, targeted by the session BUSINESS KEY (`sessionId`). The caller is responsible
-     * for the content filter (only `{ role, text }` for user/assistant) and any batching.
-     * No connectionUuid needed (the agent key + sessionId resolve the turn server-side).
+     * POST /api/daemon/transcript — append finalized user/assistant text (and upsert
+     * captured tool events) onto the current turn, targeted by the session BUSINESS KEY
+     * (`sessionId`). The caller is responsible for the content filter (only
+     * `{ role, text }` for user/assistant) and any batching; tool events carry
+     * `{ callId, name, input?, output?, status? }`. No connectionUuid needed (the agent
+     * key + sessionId resolve the turn server-side).
      */
-    async transcript({ sessionId, turnUuid, messages }) {
+    async transcript({ sessionId, turnUuid, messages, toolEvents }) {
+      const events = Array.isArray(toolEvents) ? toolEvents : [];
       return post(
         "transcript upload",
         "/api/daemon/transcript",
-        { ...(turnUuid ? { turnUuid } : { sessionId }), messages },
-        `transcript uploaded (${messages.length} msg) for session ${sessionId}`,
+        {
+          ...(turnUuid ? { turnUuid } : { sessionId }),
+          messages: messages ?? [],
+          ...(events.length > 0 ? { toolEvents: events } : {}),
+        },
+        `transcript uploaded (${messages?.length ?? 0} msg, ${events.length} tool)` +
+          ` for session ${sessionId}`,
       );
     },
 

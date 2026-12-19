@@ -83,6 +83,7 @@ const NON_PROJECT_ROUTES: Record<string, string> = {
   "src/app/api/daemon-sessions/[sessionUuid]/instruction/route.ts": "daemon session (owner-scoped; wake paths filtered by realtime/notification task)",
   "src/app/api/daemon-sessions/[sessionUuid]/repoint/route.ts": "daemon session (owner-scoped)",
   "src/app/api/daemon-sessions/[sessionUuid]/route.ts": "daemon session (owner-scoped)",
+  "src/app/api/daemon-sessions/[sessionUuid]/timeline/route.ts": "daemon session timeline (owner-scoped)",
   "src/app/api/daemon-sessions/ad-hoc/route.ts": "daemon session (owner-scoped)",
   "src/app/api/daemon-sessions/cli/route.ts": "daemon CLI session (agent self-scoped)",
   "src/app/api/daemon-sessions/cli/[sessionUuid]/heartbeat/route.ts": "daemon CLI session (agent self-scoped)",

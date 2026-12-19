@@ -33,6 +33,11 @@ import { useNowTick, useRelativeTime } from "../hooks";
 import type { SessionTarget } from "../send-instruction-box";
 import type { SessionExecStatus } from "./session-execution";
 import { conversationKey, groupConversationRows } from "./conversation-groups";
+import {
+  ConversationFiltersBar,
+  activeConversationFilterCount,
+  type ConversationFilters,
+} from "./conversation-filters";
 
 // One selectable agent for the Select: its uuid + a display name resolved from the
 // connection list (the session list carries no agentName).
@@ -120,7 +125,7 @@ function Row({
       aria-current={selected ? "true" : undefined}
       data-conversation-key={conversationKey(row.session)}
       data-session-status={row.inTerminal ? "terminal" : row.status ?? "idle"}
-      className={`relative h-auto w-full justify-start gap-0 rounded-none px-0 py-0 text-left transition-colors ${
+      className={`relative h-auto w-full justify-start gap-0 rounded-none px-0 py-0 text-left transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_56px] ${
         selected
           ? "bg-accent hover:bg-accent"
           : "bg-card hover:bg-background"
@@ -210,6 +215,8 @@ export function ConversationList({
   loadingMore = false,
   onLoadMore,
   loading = false,
+  filters = {},
+  onFiltersChange,
 }: {
   agents: AgentOption[];
   selectedAgentUuid: string | null;
@@ -236,9 +243,14 @@ export function ConversationList({
   // unaffected. The container gates this on its list-fetch status alone, so the periodic
   // background refresh does not re-trigger it once a first load has succeeded.
   loading?: boolean;
+  // Server-side conversation filters (project/idea/task/proposal/time/actor).
+  // Optional so presentational tests can keep rendering the bare list.
+  filters?: ConversationFilters;
+  onFiltersChange?: (filters: ConversationFilters) => void;
 }) {
   const t = useTranslations("daemonChat");
   const nowMs = useNowTick();
+  const activeFilterCount = activeConversationFilterCount(filters);
 
   // The "New conversation" affordance is active only when an agent is selected and
   // nothing is selected yet (so the right pane is already the composer) — but it
@@ -277,6 +289,14 @@ export function ConversationList({
           </SelectContent>
         </Select>
       </div>
+
+      {/* Conversation filters — chips + popover, server-side through /api/daemon-sessions. */}
+      {onFiltersChange && (
+        <ConversationFiltersBar
+          filters={filters}
+          onChange={onFiltersChange}
+        />
+      )}
 
       {/* New conversation — the primary action, always present. */}
       <div className="px-1">
@@ -334,10 +354,14 @@ export function ConversationList({
         ) : rows.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-1.5 p-8 text-center">
             <p className="text-[13px] font-medium text-muted-foreground">
-              {t("noSessions.title")}
+              {activeFilterCount > 0
+                ? t("filters.noMatchesTitle")
+                : t("noSessions.title")}
             </p>
             <p className="max-w-[220px] text-[12px] leading-relaxed text-muted-foreground">
-              {t("noSessions.body")}
+              {activeFilterCount > 0
+                ? t("filters.noMatchesBody")
+                : t("noSessions.body")}
             </p>
           </div>
         ) : (

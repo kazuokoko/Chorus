@@ -18,6 +18,73 @@ const nonempty = (v) => typeof v === "string" && v.trim().length > 0;
 const fail = (code) => new CodexAppServerError(code, `Codex App Server: ${code}`);
 const ZERO = Object.fromEntries(Object.values(COUNTERS).map((k) => [k, 0]));
 
+/**
+ * Normalize an App Server tool item into the exec-style frame consumed by
+ * upload-hooks `extractToolEvents`.
+ * / Chuẩn hóa item tool của App Server thành frame kiểu exec để `extractToolEvents` xử lý.
+ *
+ * @param {any} item App Server item (`commandExecution` / `fileChange` / `mcpToolCall`). / Item tool của App Server.
+ * @param {"item.started"|"item.completed"} frameType Output frame type. / Loại frame đầu ra.
+ * @returns {any|null} Normalized frame, or null for non-tool/unknown items. / Frame đã chuẩn hóa hoặc null.
+ */
+function normalizeToolItem(item, frameType) {
+  if (!item || typeof item !== "object" || !nonempty(item.id)) return null;
+  const completed = frameType === "item.completed";
+  const rawOutput = item.aggregatedOutput ?? item.aggregated_output;
+  const outputField = completed && typeof rawOutput === "string" ? { aggregated_output: rawOutput } : {};
+  if (item.type === "commandExecution") {
+    return {
+      type: frameType,
+      item: {
+        id: item.id,
+        type: "command_execution",
+        command: item.command ?? "",
+        ...outputField,
+        ...(completed ? { exit_code: item.exitCode ?? item.exit_code ?? null } : {}),
+        status: item.status ?? null,
+      },
+    };
+  }
+  if (item.type === "fileChange") {
+    return {
+      type: frameType,
+      item: {
+        id: item.id,
+        type: "file_change",
+        changes: Array.isArray(item.changes) ? item.changes : [],
+        ...outputField,
+        status: item.status ?? null,
+      },
+    };
+  }
+  if (item.type === "mcpToolCall") {
+    return {
+      type: frameType,
+      item: {
+        id: item.id,
+        type: "mcp_tool_call",
+        server: item.server ?? null,
+        tool: item.tool ?? null,
+        arguments: item.arguments ?? null,
+        ...(completed ? { result: item.result ?? null, error: item.error ?? null } : {}),
+        status: item.status ?? null,
+      },
+    };
+  }
+  return null;
+}
+
+/**
+ * Clone a tool item out of a terminal `turn.items` snapshot for fallback emit.
+ * / Chuyển item tool trong snapshot `turn.items` cuối turn thành frame completed dự phòng.
+ *
+ * @param {any} item App Server tool item. / Item tool của App Server.
+ * @returns {any|null} Normalized completed frame, or null when not a tool item. / Frame completed hoặc null.
+ */
+function normalizeCompletedToolItem(item) {
+  return normalizeToolItem(item, "item.completed");
+}
+
 export class CodexAppServerEvents {
   #threadId;
   #turnId = null;
@@ -31,6 +98,7 @@ export class CodexAppServerEvents {
   #maxBufferedBytes;
   #maxItems;
   #seen = new Set();
+  #startedToolSeen = new Set();
   #snapshot = null;
   #lastObserved = {};
   #tainted = new Set();
@@ -85,9 +153,10 @@ export class CodexAppServerEvents {
       || method === "turn/completed" || method === "thread/tokenUsage/updated")) return false;
     if (!this.#turnId) {
       if (method === "turn/started") this.#observedTurnId = turnId;
-      // Only completed snapshots and totals are needed after confirmation.
+      // Only completed/started item snapshots and usage totals are needed after confirmation.
       if (method !== "turn/started" && method !== "turn/completed"
-        && method !== "item/completed" && method !== "thread/tokenUsage/updated") return true;
+        && method !== "item/started" && method !== "item/completed"
+        && method !== "thread/tokenUsage/updated") return true;
       const bytes = Buffer.byteLength(JSON.stringify(message));
       if (this.#bufferBytes + bytes > this.#maxBufferedBytes || this.#buffer.length >= this.#maxItems) {
         throw fail("EVENT_BUFFER_LIMIT");
@@ -97,6 +166,7 @@ export class CodexAppServerEvents {
       return true;
     }
     if (turnId !== this.#turnId) return false;
+    if (method === "item/started") this.#toolStarted(params.item);
     if (method === "item/completed") this.#item(params.item);
     if (method === "thread/tokenUsage/updated") this.#usage(params.tokenUsage?.total);
     if (method === "turn/completed") {
@@ -114,13 +184,31 @@ export class CodexAppServerEvents {
   }
 
   #item(item) {
-    if (item?.type !== "agentMessage" || !nonempty(item.id) || !nonempty(item.text) || this.#seen.has(item.id)) return;
+    if (!item || typeof item !== "object" || !nonempty(item.id) || this.#seen.has(item.id)) return;
+    if (item.type === "agentMessage") {
+      if (!nonempty(item.text)) return;
+      if (this.#seen.size >= this.#maxItems) throw fail("ITEM_LIMIT");
+      this.#seen.add(item.id);
+      this.#onMessage({
+        type: "item.completed",
+        item: { id: item.id, type: "agent_message", text: item.text, phase: item.phase ?? null },
+      });
+      return;
+    }
+    const frame = normalizeCompletedToolItem(item);
+    if (!frame) return;
     if (this.#seen.size >= this.#maxItems) throw fail("ITEM_LIMIT");
     this.#seen.add(item.id);
-    this.#onMessage({
-      type: "item.completed",
-      item: { id: item.id, type: "agent_message", text: item.text, phase: item.phase ?? null },
-    });
+    this.#onMessage(frame);
+  }
+
+  #toolStarted(item) {
+    if (!item || typeof item !== "object" || !nonempty(item.id)) return;
+    const frame = normalizeToolItem(item, "item.started");
+    if (!frame || this.#startedToolSeen.has(item.id)) return;
+    if (this.#startedToolSeen.size >= this.#maxItems) throw fail("ITEM_LIMIT");
+    this.#startedToolSeen.add(item.id);
+    this.#onMessage(frame);
   }
 
   #usage(total) {
@@ -178,6 +266,7 @@ export class CodexAppServerEvents {
     }
     this.#onMessage({ type: "turn.completed", usage });
     this.#seen.clear();
+    this.#startedToolSeen.clear();
     return this.usageSnapshot;
   }
 }

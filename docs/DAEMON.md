@@ -607,6 +607,76 @@ prompts interactively, or takes `--agent` / `CHORUS_AGENT` non-interactively), s
 an installed boot service picks it up from `daemon.json` — the unit itself carries
 no `--agent`.
 
+### Conversation tool events (backend availability)
+
+Daemon wakes upload tool activity alongside the user/assistant transcript on
+`POST /api/daemon/transcript` (`toolEvents[]`). Each event is stored in
+`DaemonToolEvent` keyed by `(turnUuid, callId)`: the call frame creates the row
+with the tool name/input and `running` status, and the matching result frame
+upserts the same row with output and terminal status. `seq` is shared with
+`DaemonTranscriptMessage` so text and tool activity form one per-turn timeline.
+
+The server is the authoritative safety boundary: it redacts recognized secrets
+(`AKIA…`, `ghp_…`/GitHub tokens, `sk-…`, PEM private keys, `cho_…`, bearer tokens)
+and caps every input/output field at 64 KiB with a `[truncated]` marker before
+writing. The daemon also caps each field at 64 KiB before sending. Retained rows
+are bounded to **500 tool events per session** by application-code trim of the
+oldest events (no data-mutating migration). Older daemons that send only
+`messages` remain compatible.
+
+| Backend | Tool events | Source / limitation |
+|---|---|---|
+| `claude-code` | Yes | Stream-json `tool_use` (input + `running`) and `tool_result` (output + `completed`/`error`), paired by `tool_use_id` → `callId`. |
+| `codex` | Yes | App Server `item/started` + `item/completed` items `commandExecution`, `fileChange`, and `mcpToolCall`, normalized to `command_execution`, `file_change`, and `mcp_tool_call`. The legacy `codex exec --json` `command_execution` / `file_change` frames are accepted by the same extractor. |
+| `trae` | Yes (Codex-family path) | Uses the same Codex App Server event bridge; availability depends on the TRAE CLI emitting equivalent item notifications. |
+| `acp` (`opencode`, `devin`, `agy`, `myagent`) | Yes | `session/update` `tool_call` + `tool_call_update` frames forwarded by `acp-spawner.mjs` and paired on `toolCallId` → `callId` into the same `DaemonToolEvent` schema; input from `rawInput`, output from `rawOutput` (or serialized `content`), statuses `pending`/`in_progress` → `running`, `completed`, `failed` → `error`; uses the same server redact/cap and 500-event session trim. See limitations below. |
+| `dsh` | No | Committed session-event frames are text-only; no tool-event normalization yet. |
+| `pi` | No | Only `message_end` assistant text is uploaded; `tool_execution_end` / tool-result events are not captured. |
+| `kiro` | No | Transcript ingestion keeps assistant text blocks only. |
+
+**ACP tool-call limitations.** The ACP protocol makes several tool-call fields optional and
+this daemon advertises `terminal: false` in `clientCapabilities`:
+
+- **Input** is persisted only when the agent sends `rawInput`. ACP marks `rawInput` optional
+  and also uses `null`/omitted on `tool_call_update` to mean "unchanged", so a call or
+  update without it leaves the stored input `null` rather than inventing arguments from
+  the title or locations.
+- **Output** prefers `rawOutput`; otherwise the tool-call `content` array is flattened
+  (text content blocks become text, `diff`/`terminal`/`session` items are stored as compact
+  JSON). ACP `terminal` content carries only a `terminalId` — because the daemon does not
+  expose terminal client capabilities there is no live stdout stream, so terminal output is
+  captured only if the agent also includes it in `rawOutput` or a text content block.
+- **Name** uses the ACP programmatic `name` when present, falling back to `title` then
+  `kind` on the initial `tool_call` only; updates change the name only when they carry
+  `name`, so a title tweak cannot overwrite it. `locations`, `kind`, and plan/thought/
+  usage updates are not stored as tool events.
+- **Status** maps `pending`/`in_progress` → `running`, `completed` → `completed`, and
+  `failed` → `error`. An update without `status` leaves the stored status unchanged.
+- Frames missing `toolCallId` are ignored (no row can be upserted without a stable key).
+
+### Conversation list filters and timeline search
+
+`GET /api/daemon-sessions` accepts optional filters on both the legacy full list and
+the per-agent paginated mode (`agentUuid` + `limit` + `before`):
+`projectUuid`, `ideaUuid`, `taskUuid`, `proposalUuid`, `actorUuid`, `from`, `to`.
+Project/idea/task/proposal filters resolve the session's anchor
+(`idea`, `task:<uuid>`, `review:<entity>:<uuid>`, `document:<uuid>`), including
+proposal tasks; `actorUuid` matches the session agent or a turn triggered by that
+actor; `from`/`to` filter `lastTurnAt` as a half-open `[from, to)` range. The
+existing owner/company fence is always applied (never widened by a filter).
+
+`GET /api/daemon-sessions/[sessionUuid]/timeline` returns a unified paginated
+timeline of `DaemonTranscriptMessage` (user/assistant), `DaemonToolEvent` (tool,
+sharing `seq` with messages), and `DaemonSessionTurn` status/error events:
+- `type`: comma-separated or repeated `user|assistant|tool|status|error`.
+- `q`: case-insensitive full-text search (Prisma `contains` + `mode: insensitive`
+  scoped to the session) returning `matches[]` with `eventId`, `field`, `offset`,
+  `length` for highlight/prev-next navigation.
+- `from`/`to`: event `createdAt` half-open range.
+- `limit` (1..200, default 50), `before` (older page via `nextCursor`), `after`
+  (newer page via `prevCursor`); events are returned in ascending timeline order.
+The same owner-scoped non-disclosure 404 applies to invisible sessions.
+
 ---
 
 ## Multiple agents in one daemon (`agents[]`)

@@ -11,6 +11,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   extractTranscriptText,
+  extractToolEvents,
   extractTurnUsage,
   extractCodexTurnUsage,
   extractDshTurnUsage,
@@ -312,6 +313,161 @@ describe("extractTranscriptText — codex exec --json shape", () => {
   });
 });
 
+describe("extractToolEvents — Claude Code and Codex tool activity", () => {
+  it("extracts a Claude tool_use as a running call with JSON input", () => {
+    expect(extractToolEvents(ASSISTANT_TOOL_USE)).toEqual([
+      {
+        callId: "toolu_1",
+        name: "Read",
+        input: JSON.stringify({ file_path: "/etc/hostname" }),
+        status: "running",
+      },
+    ]);
+  });
+
+  it("extracts a Claude tool_result as output + status, with is_error mapped to error", () => {
+    expect(extractToolEvents(USER_TOOL_RESULT)).toEqual([
+      { callId: "toolu_1", output: "1\tip-172\n", status: "completed" },
+    ]);
+    expect(
+      extractToolEvents({
+        type: "user",
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_1",
+              content: [{ type: "text", text: "blocked" }],
+              is_error: true,
+            },
+          ],
+        },
+      }),
+    ).toEqual([{ callId: "toolu_1", output: "blocked", status: "error" }]);
+  });
+
+  it("extracts mixed text + tool_use blocks without touching the text extractor", () => {
+    const mixed = {
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content: [
+          { type: "text", text: "Looking." },
+          { type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } },
+        ],
+      },
+    };
+    expect(extractTranscriptText(mixed)).toEqual({ role: "assistant", text: "Looking." });
+    expect(extractToolEvents(mixed)).toEqual([
+      { callId: "t1", name: "Bash", input: JSON.stringify({ command: "ls" }), status: "running" },
+    ]);
+  });
+
+  it("drops synthetic Claude user frames (skill bodies) from tool extraction too", () => {
+    expect(extractToolEvents(USER_SKILL_BODY_SYNTHETIC)).toEqual([]);
+  });
+
+  it("extracts Codex command_execution completed frame with input/output/status", () => {
+    expect(extractToolEvents(CODEX_COMMAND_EXEC)).toEqual([
+      {
+        callId: "item_2",
+        name: "command_execution",
+        input: "ls",
+        output: "a\nb\n",
+        status: "completed",
+      },
+    ]);
+  });
+
+  it("extracts Codex command_execution start + failure status/exit code", () => {
+    expect(
+      extractToolEvents({
+        type: "item.started",
+        item: { id: "item_2", type: "command_execution", command: "rm -rf /nope", status: "in_progress" },
+      }),
+    ).toEqual([
+      {
+        callId: "item_2",
+        name: "command_execution",
+        input: "rm -rf /nope",
+        status: "running",
+      },
+    ]);
+    expect(
+      extractToolEvents({
+        type: "item.completed",
+        item: {
+          id: "item_2",
+          type: "command_execution",
+          command: "false",
+          aggregated_output: "failed",
+          exit_code: 1,
+        },
+      }),
+    ).toEqual([
+      {
+        callId: "item_2",
+        name: "command_execution",
+        input: "false",
+        output: "failed",
+        status: "error",
+      },
+    ]);
+  });
+
+  it("extracts Codex file_change frame with changes JSON input", () => {
+    const changes = [{ path: "src/a.ts", kind: "update" }];
+    expect(
+      extractToolEvents({
+        type: "item.completed",
+        item: { id: "item_3", type: "file_change", changes, status: "completed" },
+      }),
+    ).toEqual([
+      {
+        callId: "item_3",
+        name: "file_change",
+        input: JSON.stringify(changes),
+        status: "completed",
+      },
+    ]);
+  });
+
+  it("extracts Codex App Server camelCase mcpToolCall frames", () => {
+    expect(
+      extractToolEvents({
+        type: "item.completed",
+        item: {
+          id: "item_4",
+          type: "mcp_tool_call",
+          server: "chorus",
+          tool: "chorus_checkin",
+          arguments: { a: 1 },
+          result: { ok: true },
+          error: null,
+          status: "completed",
+        },
+      }),
+    ).toEqual([
+      {
+        callId: "item_4",
+        name: "chorus.chorus_checkin",
+        input: JSON.stringify({ a: 1 }),
+        output: JSON.stringify({ ok: true }),
+        status: "completed",
+      },
+    ]);
+  });
+
+  it("ignores codex agent_message / reasoning / lifecycle / malformed objects", () => {
+    expect(extractToolEvents(CODEX_AGENT_MESSAGE)).toEqual([]);
+    expect(extractToolEvents(CODEX_REASONING)).toEqual([]);
+    expect(extractToolEvents(CODEX_TURN_COMPLETED)).toEqual([]);
+    expect(extractToolEvents(null)).toEqual([]);
+    expect(extractToolEvents({ type: "item.completed", item: { type: "command_execution" } })).toEqual([]);
+  });
+});
+
 // ── pi `pi --mode json` AgentSessionEvent shapes ──
 // Verified against pi (earendil-works/pi): docs/json.md + packages/agent/src/agent-loop.ts
 // + packages/ai/src/types.ts. pi emits a `message_end` carrying a full AgentMessage after
@@ -459,7 +615,7 @@ describe("createTranscriptUploadHooks — batching + POST", () => {
     await vi.runAllTimersAsync();
   }
 
-  it("batches a burst of messages into ONE POST with only user/assistant text", async () => {
+  it("batches a burst of text messages into ONE POST with only user/assistant text", async () => {
     const { posts, fetchImpl } = fakeServer();
     const hooks = createTranscriptUploadHooks({
       url: "https://chorus.example/",
@@ -470,10 +626,9 @@ describe("createTranscriptUploadHooks — batching + POST", () => {
     });
 
     await hooks.onSessionStart({ rootIdeaKey: `idea:${SID}`, sessionId: SID, isNew: true });
-    // A realistic burst: thinking, tool_use, tool_result are dropped; two texts kept.
+    // A realistic text burst: thinking/system envelopes are dropped; two texts kept.
     await hooks.onTranscriptMessage({ sessionId: SID, message: ASSISTANT_THINKING });
-    await hooks.onTranscriptMessage({ sessionId: SID, message: ASSISTANT_TOOL_USE });
-    await hooks.onTranscriptMessage({ sessionId: SID, message: USER_TOOL_RESULT });
+    await hooks.onTranscriptMessage({ sessionId: SID, message: SYSTEM_INIT });
     await hooks.onTranscriptMessage({ sessionId: SID, message: USER_TEXT_STRING });
     await hooks.onTranscriptMessage({ sessionId: SID, message: ASSISTANT_TEXT });
 
@@ -497,16 +652,70 @@ describe("createTranscriptUploadHooks — batching + POST", () => {
     });
   });
 
-  it("does NOT post when a turn produced no user/assistant text (all dropped)", async () => {
+  it("does NOT post when a turn produced no text or tool events (all dropped)", async () => {
     const { fetchImpl } = fakeServer();
     const hooks = createTranscriptUploadHooks({ url: "https://c", apiKey: "k", logger: silent, fetchImpl });
     await hooks.onSessionStart({ sessionId: SID, isNew: true });
     await hooks.onTranscriptMessage({ sessionId: SID, message: ASSISTANT_THINKING });
-    await hooks.onTranscriptMessage({ sessionId: SID, message: ASSISTANT_TOOL_USE });
-    await hooks.onTranscriptMessage({ sessionId: SID, message: USER_TOOL_RESULT });
     await hooks.onTranscriptMessage({ sessionId: SID, message: SYSTEM_INIT });
     await flush();
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("uploads Claude tool_use + tool_result in the SAME batch as text (one POST, same callId)", async () => {
+    const { posts, fetchImpl } = fakeServer();
+    const hooks = createTranscriptUploadHooks({ url: "https://c", apiKey: "k", logger: silent, fetchImpl });
+    await hooks.onSessionStart({ sessionId: SID, isNew: true });
+    await hooks.onTranscriptMessage({ sessionId: SID, message: USER_TEXT_STRING });
+    await hooks.onTranscriptMessage({ sessionId: SID, message: ASSISTANT_TOOL_USE });
+    await hooks.onTranscriptMessage({ sessionId: SID, message: USER_TOOL_RESULT });
+    await hooks.onTranscriptMessage({ sessionId: SID, message: ASSISTANT_TEXT });
+    await flush();
+
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body.messages).toEqual([
+      { role: "user", text: "Please read /etc/hostname." },
+      { role: "assistant", text: "The hostname is `ip-172`." },
+    ]);
+    expect(posts[0].body.toolEvents).toEqual([
+      {
+        callId: "toolu_1",
+        name: "Read",
+        input: JSON.stringify({ file_path: "/etc/hostname" }),
+        status: "running",
+      },
+      {
+        callId: "toolu_1",
+        output: "1\tip-172\n",
+        status: "completed",
+      },
+    ]);
+  });
+
+  it("posts a tool-only batch (messages []) with capped input/output", async () => {
+    const { posts, fetchImpl } = fakeServer();
+    const hooks = createTranscriptUploadHooks({ url: "https://c", apiKey: "k", logger: silent, fetchImpl });
+    await hooks.onSessionStart({ sessionId: SID, isNew: true });
+    const huge = "x".repeat(70 * 1024);
+    await hooks.onTranscriptMessage({
+      sessionId: SID,
+      message: {
+        type: "user",
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "toolu_big", content: huge, is_error: true }],
+        },
+      },
+    });
+    await flush();
+
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body.messages).toEqual([]);
+    const [event] = posts[0].body.toolEvents;
+    expect(event.callId).toBe("toolu_big");
+    expect(event.status).toBe("error");
+    expect(Buffer.byteLength(event.output, "utf8")).toBeLessThanOrEqual(64 * 1024);
+    expect(event.output.endsWith("\n[truncated]")).toBe(true);
   });
 
   it("attributes messages to the session id observed ON THE STREAM (no onSessionStart)", async () => {

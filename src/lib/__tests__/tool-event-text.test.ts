@@ -1,0 +1,146 @@
+// src/lib/__tests__/tool-event-text.test.ts
+// Unit tests for the server-side tool-event text boundary: secret redaction and the
+// 64 KiB cap with a `[truncated]` marker. These run before any row is written, so the
+// cases are the exact credentials a shell/Read tool could surface.
+import { describe, expect, it } from "vitest";
+import {
+  TOOL_EVENT_TEXT_LIMIT_BYTES,
+  TOOL_EVENT_TRUNCATED_MARKER,
+  capToolEventText,
+  normalizeToolEventText,
+  redactToolEventText,
+} from "../tool-event-text";
+
+describe("redactToolEventText", () => {
+  it("redacts AWS access key ids", () => {
+    expect(redactToolEventText("key=AKIAIOSFODNN7EXAMPLE done")).toBe("key=[redacted] done");
+  });
+
+  it("redacts GitHub tokens", () => {
+    expect(redactToolEventText(`token ${"ghp_"}${"a".repeat(36)}`)).toBe("token [redacted]");
+  });
+
+  it("redacts provider sk- keys", () => {
+    expect(redactToolEventText(`OPENAI_API_KEY=sk-proj-${"A".repeat(24)}`)).toBe(
+      "OPENAI_API_KEY=[redacted]",
+    );
+  });
+
+  it("redacts a complete PEM private-key block", () => {
+    const text = [
+      "before",
+      "-----BEGIN RSA PRIVATE KEY-----",
+      "MIIEowIBAAKCAQEA...",
+      "-----END RSA PRIVATE KEY-----",
+      "after",
+    ].join("\n");
+    expect(redactToolEventText(text)).toBe("before\n[redacted private key]\nafter");
+  });
+
+  it("redacts an unterminated PEM private-key block (truncated output)", () => {
+    const text = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA";
+    expect(redactToolEventText(text)).toBe("[redacted private key]");
+  });
+
+  it("reuses the wake-error baseline: cho_ keys, Bearer tokens and ANSI escapes", () => {
+    const text = "\u001b[31mAuthorization: Bearer provider.token\u001b[0m cho_fixture-key";
+    expect(redactToolEventText(text)).toBe("Authorization: Bearer [redacted] [redacted]");
+  });
+
+  it("leaves ordinary tool text untouched", () => {
+    const text = 'ls -la\nfile.txt\n{"path":"/tmp/a"}';
+    expect(redactToolEventText(text)).toBe(text);
+  });
+
+  it("redacts secrets at start of line after an escaped newline in JSON-serialized input", () => {
+    const serialized = JSON.stringify({
+      command: [
+        "printf 'X'",
+        "AKIAIOSFODNN7EXAMPLE",
+        `gho_${"a".repeat(36)}`,
+        `github_pat_${"b".repeat(24)}`,
+        `sk-ant-api03-${"c".repeat(24)}`,
+      ].join("\n"),
+    });
+    expect(serialized).toContain("\\nAKIA");
+
+    const redacted = redactToolEventText(serialized);
+    expect(redacted).not.toMatch(/AKIA|gho_|github_pat_|sk-ant-/);
+    expect(redacted.match(/\[redacted\]/g)?.length).toBe(4);
+  });
+
+  it.each([
+    "AKIAIOSFODNN7EXAMPLE",
+    `gho_${"a".repeat(36)}`,
+    `github_pat_${"b".repeat(24)}`,
+    `sk-ant-api03-${"c".repeat(24)}`,
+  ])("redacts %s after start, newline, escaped newline, space, quote and equals", (secret) => {
+    const boundaries = [
+      "",
+      "line1\n",
+      "line1\\n",
+      "x ",
+      '"',
+      "=",
+    ];
+    for (const prefix of boundaries) {
+      const redacted = redactToolEventText(prefix + secret);
+      expect(redacted).toBe(`${prefix}[redacted]`);
+    }
+  });
+
+  it("does not mangle ordinary words containing sk- or a token prefix", () => {
+    const text = "task-manager disk-usage risk-assessment monetization-sku bash-export";
+    expect(redactToolEventText(text)).toBe(text);
+  });
+});
+
+describe("capToolEventText", () => {
+  it("returns text at exactly the limit unchanged", () => {
+    const text = "a".repeat(TOOL_EVENT_TEXT_LIMIT_BYTES);
+    expect(capToolEventText(text)).toBe(text);
+  });
+
+  it("caps oversized text and appends the [truncated] marker within the byte budget", () => {
+    const text = "a".repeat(TOOL_EVENT_TEXT_LIMIT_BYTES + 100);
+    const capped = capToolEventText(text);
+    expect(capped.endsWith(TOOL_EVENT_TRUNCATED_MARKER)).toBe(true);
+    expect(Buffer.byteLength(capped, "utf8")).toBeLessThanOrEqual(TOOL_EVENT_TEXT_LIMIT_BYTES);
+  });
+
+  it("never exceeds the byte budget for multi-byte text", () => {
+    const text = "é".repeat(TOOL_EVENT_TEXT_LIMIT_BYTES);
+    const capped = capToolEventText(text);
+    expect(Buffer.byteLength(capped, "utf8")).toBeLessThanOrEqual(TOOL_EVENT_TEXT_LIMIT_BYTES);
+    expect(capped.endsWith(TOOL_EVENT_TRUNCATED_MARKER)).toBe(true);
+  });
+
+  it("does not split a surrogate pair at the cut point", () => {
+    // 4-byte emoji fills one byte more than half of the cap ×2; the binary search lands
+    // on an odd code-unit index without the guard.
+    const text = "😀".repeat(TOOL_EVENT_TEXT_LIMIT_BYTES / 4 + 10);
+    const capped = capToolEventText(text);
+    // No lone (unpaired) high surrogate at the end of the retained prefix.
+    const prefix = capped.slice(0, -TOOL_EVENT_TRUNCATED_MARKER.length);
+    const last = prefix.charCodeAt(prefix.length - 1);
+    expect(last >= 0xd800 && last <= 0xdbff).toBe(false);
+  });
+});
+
+describe("normalizeToolEventText", () => {
+  it("redacts then caps", () => {
+    const text = `AKIAIOSFODNN7EXAMPLE ${"x".repeat(TOOL_EVENT_TEXT_LIMIT_BYTES)}`;
+    const normalized = normalizeToolEventText(text);
+    expect(normalized?.startsWith("[redacted] ")).toBe(true);
+    expect(normalized?.endsWith(TOOL_EVENT_TRUNCATED_MARKER)).toBe(true);
+    expect(Buffer.byteLength(normalized ?? "", "utf8")).toBeLessThanOrEqual(
+      TOOL_EVENT_TEXT_LIMIT_BYTES,
+    );
+  });
+
+  it("keeps an absent field null (never an empty string)", () => {
+    expect(normalizeToolEventText(undefined)).toBeNull();
+    expect(normalizeToolEventText(null)).toBeNull();
+    expect(normalizeToolEventText("")).toBe("");
+  });
+});

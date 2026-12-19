@@ -29,6 +29,10 @@
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { normalizeWakeError, type WakeError } from "@/lib/daemon-wake-error";
+import {
+  TOOL_EVENT_TEXT_LIMIT_BYTES,
+  normalizeToolEventText,
+} from "@/lib/tool-event-text";
 import { parseWakeContext, type WakeContext } from "@/services/daemon-wake-context";
 import { recheckResearchTurn, getResearchEligibility, lockResearchProject } from "@/services/research-eligibility.service";
 import { canActorAccessProject, resolveEntityProjectUuid } from "@/services/project-access.service";
@@ -202,6 +206,23 @@ export interface TokenUsage {
 // constant so the bound is single-sourced and adjustable without touching call sites.
 export const MAX_TRANSCRIPT_MESSAGES_PER_SESSION = 200;
 
+// Tool-event status lifecycle. A tool call is created `running` by its call frame and
+// upserted to `completed`/`error` by the matching result frame (Claude tool_result,
+// Codex item.completed). Values outside this set are normalized to `completed` at the
+// service boundary so a drifted CLI cannot persist an arbitrary status.
+export const TOOL_EVENT_STATUSES = ["running", "completed", "error"] as const;
+export type ToolEventStatus = (typeof TOOL_EVENT_STATUSES)[number];
+
+// Rolling-window cap for tool events, mirroring the transcript's 200-message bound:
+// the maximum number of tool events RETAINED per session across all turns. The oldest
+// overflow is trimmed in application code (no data-mutating migration). 500 covers many
+// turns of ordinary tool use while keeping one conversation's activity bounded.
+export const MAX_TOOL_EVENTS_PER_SESSION = 500;
+
+// Re-export the server-side 64 KiB per-field cap so callers/tests can assert the exact
+// boundary without importing the leaf module directly.
+export { TOOL_EVENT_TEXT_LIMIT_BYTES };
+
 // Conversation-naming helpers live in the dependency-light `daemon-session-naming`
 // leaf module (so the execution service can reuse them without dragging in the
 // notification/mention import graph). Re-exported here for callers that already import
@@ -310,6 +331,10 @@ export interface TranscriptEvent {
   // For `turn_created` / `turn_status_changed` (no messages changed) it is an empty
   // array, so the field is always present and a consumer never branches on undefined.
   messages: TranscriptMessageView[];
+  // The appended/updated tool-event tail, carried on `transcript_appended` when the
+  // ingest wrote tool activity. Optional so every existing producer/consumer keeps
+  // compiling; absent and empty mean the same thing (no tool change on this event).
+  toolEvents?: ToolEventView[];
 }
 
 // Subset of the DaemonSession row the mapper reads. Kept structural (not the Prisma
@@ -1219,6 +1244,154 @@ async function reconcileOrphanTurnsForSessions(
 // surfaces a 500. An empty list MUST mean genuinely zero rows, not a hidden error.
 
 /**
+ * Bộ lọc danh sách hội thoại dùng chung cho endpoint `/api/daemon-sessions` và
+ * các lớp đọc theo owner. Mọi trường đều tùy chọn và AND với nhau.
+ * Shared conversation-list filters for `/api/daemon-sessions` and owner-scoped
+ * readers. Every field is optional and filters are AND-composed.
+ */
+export interface SessionListFilters {
+  /** Project chứa hội thoại (suy ra từ idea/task/proposal/document của anchor). */
+  projectUuid?: string;
+  /** Idea neo trực tiếp của hội thoại (`directIdeaUuid` hoặc anchor idea). */
+  ideaUuid?: string;
+  /** Task được neo bởi hội thoại (`task:<uuid>`, `review:task:<uuid>` hoặc UUID trần). */
+  taskUuid?: string;
+  /** Proposal được neo, hoặc task thuộc proposal đó. */
+  proposalUuid?: string;
+  /** Người thực hiện: agent chạy phiên hoặc actor đã tạo một turn (ví dụ người gửi instruction). */
+  actorUuid?: string;
+  /** Cận dưới (bao gồm) của `lastTurnAt`. */
+  fromDate?: Date;
+  /** Cận trên (loại trừ) của `lastTurnAt`. */
+  toDateExclusive?: Date;
+}
+
+/**
+ * Chuẩn hóa UUID lọc: bỏ khoảng trắng và coi chuỗi rỗng là không lọc.
+ * Normalize a filter UUID: trim and treat blank strings as absent.
+ */
+function cleanFilterUuid(value: string | undefined | null): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/**
+ * Tạo các điều kiện Prisma cho bộ lọc danh sách hội thoại, vẫn giữ nguyên
+ * owner/company fence do caller ghép sau. Các truy vấn entity đều scope company.
+ * Build Prisma conditions for conversation-list filters while leaving the caller's
+ * owner/company fence in place. Every entity lookup is company-scoped.
+ */
+async function buildSessionFilterConditions(
+  auth: { type: string; companyUuid: string; actorUuid: string },
+  filters?: SessionListFilters,
+): Promise<Prisma.DaemonSessionWhereInput[]> {
+  if (!filters) return [];
+  const conditions: Prisma.DaemonSessionWhereInput[] = [];
+  const companyUuid = auth.companyUuid;
+
+  const ideaUuid = cleanFilterUuid(filters.ideaUuid);
+  if (ideaUuid) {
+    conditions.push({
+      OR: [
+        { directIdeaUuid: ideaUuid },
+        { sessionId: { in: [ideaUuid, `review:idea:${ideaUuid}`] } },
+      ],
+    });
+  }
+
+  const taskUuid = cleanFilterUuid(filters.taskUuid);
+  if (taskUuid) {
+    conditions.push({
+      sessionId: { in: [taskUuid, `task:${taskUuid}`, `review:task:${taskUuid}`] },
+    });
+  }
+
+  const proposalUuid = cleanFilterUuid(filters.proposalUuid);
+  if (proposalUuid) {
+    const tasks = await prisma.task.findMany({
+      where: { companyUuid, proposalUuid },
+      select: { uuid: true },
+    });
+    const sessionIds = new Set<string>([
+      proposalUuid,
+      `review:proposal:${proposalUuid}`,
+    ]);
+    for (const task of tasks) {
+      sessionIds.add(task.uuid);
+      sessionIds.add(`task:${task.uuid}`);
+      sessionIds.add(`review:task:${task.uuid}`);
+    }
+    conditions.push({ sessionId: { in: [...sessionIds] } });
+  }
+
+  const projectUuid = cleanFilterUuid(filters.projectUuid);
+  if (projectUuid) {
+    const [ideas, tasks, proposals, documents] = await Promise.all([
+      prisma.idea.findMany({ where: { companyUuid, projectUuid }, select: { uuid: true } }),
+      prisma.task.findMany({ where: { companyUuid, projectUuid }, select: { uuid: true } }),
+      prisma.proposal.findMany({ where: { companyUuid, projectUuid }, select: { uuid: true } }),
+      prisma.document.findMany({ where: { companyUuid, projectUuid }, select: { uuid: true } }),
+    ]);
+    const ideaUuids = ideas.map((row) => row.uuid);
+    const sessionIds = new Set<string>();
+    for (const idea of ideas) {
+      sessionIds.add(idea.uuid);
+      sessionIds.add(`review:idea:${idea.uuid}`);
+    }
+    for (const task of tasks) {
+      sessionIds.add(task.uuid);
+      sessionIds.add(`task:${task.uuid}`);
+      sessionIds.add(`review:task:${task.uuid}`);
+    }
+    for (const proposal of proposals) {
+      sessionIds.add(proposal.uuid);
+      sessionIds.add(`review:proposal:${proposal.uuid}`);
+    }
+    for (const document of documents) {
+      sessionIds.add(document.uuid);
+      sessionIds.add(`document:${document.uuid}`);
+    }
+    const projectOr: Prisma.DaemonSessionWhereInput[] = [];
+    if (ideaUuids.length > 0) {
+      projectOr.push({ directIdeaUuid: { in: ideaUuids } });
+    }
+    if (sessionIds.size > 0) {
+      projectOr.push({ sessionId: { in: [...sessionIds] } });
+    }
+    conditions.push(projectOr.length > 0 ? { OR: projectOr } : { uuid: { in: [] } });
+  }
+
+  const actorUuid = cleanFilterUuid(filters.actorUuid);
+  if (actorUuid) {
+    conditions.push({
+      OR: [
+        { agentUuid: actorUuid },
+        { turns: { some: { wakeNotification: { actorUuid } } } },
+        {
+          turns: {
+            some: {
+              wakeContext: { path: ["notification", "actorUuid"], equals: actorUuid },
+            },
+          },
+        },
+      ],
+    });
+  }
+
+  if (filters.fromDate || filters.toDateExclusive) {
+    conditions.push({
+      lastTurnAt: {
+        ...(filters.fromDate ? { gte: filters.fromDate } : {}),
+        ...(filters.toDateExclusive ? { lt: filters.toDateExclusive } : {}),
+      },
+    });
+  }
+
+  return conditions;
+}
+
+/**
  * List the daemon sessions visible to a caller, scoped EXACTLY like
  * `daemon-execution.service.getVisibleExecutions`:
  *  - a USER / super_admin caller sees only sessions of agents it owns
@@ -1228,15 +1401,24 @@ async function reconcileOrphanTurnsForSessions(
  * in a different company — are never returned. No new permission bit.
  *
  * Ordered most-recent-conversation first (`lastTurnAt` desc). A READ that does NOT
- * swallow — a query failure propagates.
+ * swallow — a query failure propagates. Optional `filters` narrow the caller's own
+ * sessions (project/idea/task/proposal/time/actor) without widening the owner fence.
  */
-export async function getVisibleSessions(auth: {
-  type: string;
-  companyUuid: string;
-  actorUuid: string;
-}): Promise<SessionView[]> {
+export async function getVisibleSessions(
+  auth: {
+    type: string;
+    companyUuid: string;
+    actorUuid: string;
+  },
+  filters?: SessionListFilters,
+): Promise<SessionView[]> {
+  const conditions = await buildSessionFilterConditions(auth, filters);
   const rows = await prisma.daemonSession.findMany({
-    where: { companyUuid: auth.companyUuid, ...ownerScope(auth) },
+    where: {
+      companyUuid: auth.companyUuid,
+      ...ownerScope(auth),
+      ...(conditions.length > 0 ? { AND: conditions } : {}),
+    },
     orderBy: { lastTurnAt: "desc" },
     include: CURRENT_BACKEND_INCLUDE,
   });
@@ -1333,15 +1515,21 @@ export async function getVisibleAgentIndex(auth: {
 export async function getSessionsPageForAgent(
   auth: { type: string; companyUuid: string; actorUuid: string },
   agentUuid: string,
-  opts?: { limit?: number; before?: string | null },
+  opts?: ({ limit?: number; before?: string | null } & SessionListFilters),
 ): Promise<SessionPage> {
   if (auth.type === "agent" && agentUuid !== auth.actorUuid) {
     return { sessions: [], nextCursor: null, hasMore: false };
   }
   const limit = clampSessionLimit(opts?.limit);
   const before = opts?.before ?? null;
+  const conditions = await buildSessionFilterConditions(auth, opts);
   const rows = await prisma.daemonSession.findMany({
-    where: { companyUuid: auth.companyUuid, ...ownerScope(auth), agentUuid },
+    where: {
+      companyUuid: auth.companyUuid,
+      ...ownerScope(auth),
+      agentUuid,
+      ...(conditions.length > 0 ? { AND: conditions } : {}),
+    },
     orderBy: [{ lastTurnAt: "desc" }, { uuid: "desc" }],
     ...(before ? { cursor: { uuid: before }, skip: 1 } : {}),
     take: limit + 1,
@@ -1715,6 +1903,561 @@ export async function getSessionDetail(
     hasMore,
     oldestTurnSeq: oldest ? oldest.turnSeq : null,
     oldestMsgSeq: oldest ? oldest.msgSeq : null,
+  };
+}
+
+// ===== Timeline đọc hội thoại (unified paginated timeline + full-text search) =====
+//
+// Timeline hợp nhất mọi sự kiện của một session theo thứ tự thời gian: tin nhắn
+// user/assistant (`DaemonTranscriptMessage`), tool event (`DaemonToolEvent` dùng chung
+// bộ đếm `seq`), trạng thái turn và lỗi turn (`DaemonSessionTurn`). Nguồn dữ liệu vẫn
+// ở đúng các bảng hiện có — không thêm bảng hay cột mới.
+
+/** Các loại sự kiện của timeline hội thoại. / Event kinds exposed by the conversation timeline. */
+export const TIMELINE_TYPES = ["user", "assistant", "tool", "status", "error"] as const;
+export type TimelineType = (typeof TIMELINE_TYPES)[number];
+
+/** Kích thước trang mặc định của timeline (số event). / Default timeline page size in events. */
+export const DEFAULT_TIMELINE_PAGE = 50;
+/** Giới hạn cứng kích thước trang timeline. / Hard upper bound for a timeline page size. */
+export const MAX_TIMELINE_PAGE = 200;
+
+/**
+ * Một vị trí khớp từ khoá trong một trường văn bản của event. Offset tính theo đơn vị
+ * UTF-16 của JavaScript để UI cắt chuỗi highlight trực tiếp.
+ * One search match inside an event's text field. Offset is UTF-16 (JS string index)
+ * so the UI can slice highlights directly.
+ */
+export interface TimelineEventMatch {
+  field: string;
+  offset: number;
+  length: number;
+}
+
+/** Vị trí khớp kèm id event để UI highlight và điều hướng prev/next. */
+export interface TimelineMatch extends TimelineEventMatch {
+  eventId: string;
+}
+
+/**
+ * Một event trong timeline hội thoại. `message`/`toolEvent` tái sử dụng đúng shape
+ * đọc hiện có; status/error dùng các trường phẳng `phase`/`turnStatus`/`text`.
+ */
+export interface TimelineEvent {
+  id: string;
+  type: TimelineType;
+  sessionUuid: string;
+  turnUuid: string;
+  turnSeq: number;
+  seq: number;
+  createdAt: string;
+  message?: TranscriptMessageView;
+  toolEvent?: ToolEventView;
+  phase?: "queued" | "started" | "terminal";
+  turnStatus?: string;
+  turnTrigger?: string;
+  interruptedReason?: string | null;
+  text?: string;
+  errorKind?: "wake_error" | "relay_error" | "interrupted";
+  matches?: TimelineEventMatch[];
+}
+
+/** Tùy chọn đọc timeline: lọc loại/thời gian, tìm kiếm và phân trang hai chiều. */
+export interface SessionTimelineOptions {
+  types?: TimelineType[];
+  q?: string | null;
+  fromDate?: Date;
+  toDateExclusive?: Date;
+  limit?: number;
+  before?: string | null;
+  after?: string | null;
+}
+
+/** Kết quả một trang timeline; `nextCursor` tải trang cũ hơn, `prevCursor` trang mới hơn. */
+export interface SessionTimelinePage {
+  sessionUuid: string;
+  events: TimelineEvent[];
+  hasMore: boolean;
+  nextCursor: string | null;
+  hasNewer: boolean;
+  prevCursor: string | null;
+  totalEvents: number;
+  matches: TimelineMatch[];
+  totalMatches: number;
+  query: string | null;
+  types: TimelineType[];
+}
+
+interface TimelineCursorKey {
+  turnSeq: number;
+  seq: number;
+  createdAt: string;
+  id: string;
+}
+
+interface TimelineTurnRow {
+  uuid: string;
+  sessionUuid: string;
+  seq: number;
+  trigger: string;
+  promptText: string | null;
+  status: string;
+  interruptedReason: string | null;
+  relayError: string | null;
+  wakeError: unknown;
+  startedAt: Date | null;
+  endedAt: Date | null;
+  createdAt: Date;
+}
+
+/**
+ * Mã hoá con trỏ keyset của timeline thành base64url.
+ * Encode a timeline keyset cursor as base64url.
+ */
+function encodeTimelineCursor(event: Pick<TimelineEvent, "turnSeq" | "seq" | "createdAt" | "id">): string {
+  return Buffer.from(
+    JSON.stringify({
+      v: 1,
+      turnSeq: event.turnSeq,
+      seq: event.seq,
+      createdAt: event.createdAt,
+      id: event.id,
+    }),
+  ).toString("base64url");
+}
+
+/**
+ * Giải mã con trỏ timeline; trả `null` nếu thiếu hoặc không hợp lệ.
+ * Decode a timeline cursor; returns null when absent or malformed.
+ */
+function decodeTimelineCursor(raw?: string | null): TimelineCursorKey | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as Record<string, unknown>;
+    if (
+      parsed.v !== 1 ||
+      typeof parsed.turnSeq !== "number" ||
+      !Number.isFinite(parsed.turnSeq) ||
+      typeof parsed.seq !== "number" ||
+      !Number.isFinite(parsed.seq) ||
+      typeof parsed.createdAt !== "string" ||
+      Number.isNaN(Date.parse(parsed.createdAt)) ||
+      typeof parsed.id !== "string"
+    ) {
+      return null;
+    }
+    return {
+      turnSeq: parsed.turnSeq,
+      seq: parsed.seq,
+      createdAt: parsed.createdAt,
+      id: parsed.id,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * So sánh hai khoá timeline theo thứ tự dựng hình: turnSeq, seq, createdAt, id.
+ * Compare two timeline keys in rendering order: turnSeq, seq, createdAt, id.
+ */
+function compareTimelineKeys(
+  a: Pick<TimelineEvent, "turnSeq" | "seq" | "createdAt" | "id">,
+  b: Pick<TimelineEvent, "turnSeq" | "seq" | "createdAt" | "id">,
+): number {
+  if (a.turnSeq !== b.turnSeq) return a.turnSeq - b.turnSeq;
+  if (a.seq !== b.seq) return a.seq - b.seq;
+  const timeA = Date.parse(a.createdAt);
+  const timeB = Date.parse(b.createdAt);
+  if (timeA !== timeB) return timeA - timeB;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/**
+ * Tìm mọi vị trí khớp không chồng lấn của `query` trong `value` (không phân biệt hoa thường).
+ * Find every non-overlapping case-insensitive occurrence of `query` inside `value`.
+ */
+function findTextMatchRanges(value: string, query: string): Array<{ offset: number; length: number }> {
+  if (!query) return [];
+  const haystack = value.toLowerCase();
+  const needle = query.toLowerCase();
+  if (!needle) return [];
+  const ranges: Array<{ offset: number; length: number }> = [];
+  let from = 0;
+  while (from <= haystack.length - needle.length) {
+    const index = haystack.indexOf(needle, from);
+    if (index === -1) break;
+    ranges.push({ offset: index, length: needle.length });
+    from = index + Math.max(1, needle.length);
+  }
+  return ranges;
+}
+
+/**
+ * Tính vị trí khớp của `q` trên các trường tìm kiếm được của một event.
+ * Compute `q` match positions across an event's searchable text fields.
+ */
+function buildTimelineEventMatches(event: TimelineEvent, query: string): TimelineEventMatch[] {
+  const matches: TimelineEventMatch[] = [];
+  if (event.message) {
+    for (const range of findTextMatchRanges(event.message.text, query)) {
+      matches.push({ field: "message.text", ...range });
+    }
+  }
+  if (event.toolEvent) {
+    if (event.toolEvent.name) {
+      for (const range of findTextMatchRanges(event.toolEvent.name, query)) {
+        matches.push({ field: "toolEvent.name", ...range });
+      }
+    }
+    for (const field of ["input", "output"] as const) {
+      const value = event.toolEvent[field];
+      if (typeof value === "string" && value.length > 0) {
+        for (const range of findTextMatchRanges(value, query)) {
+          matches.push({ field: `toolEvent.${field}`, ...range });
+        }
+      }
+    }
+  }
+  if (typeof event.text === "string" && event.text.length > 0) {
+    for (const range of findTextMatchRanges(event.text, query)) {
+      matches.push({ field: "text", ...range });
+    }
+  }
+  return matches;
+}
+
+/**
+ * Đọc timeline phân trang của một session theo owner scope như endpoint session.
+ * Trả `null` khi session không tồn tại/không thuộc company/không thuộc owner để route
+ * ánh xạ 404 không tiết lộ. Tìm kiếm `q` dùng Prisma `contains` + `mode: insensitive`
+ * trên các bảng message/tool (scope theo session), rồi tính offset khớp để highlight.
+ *
+ * Read a session's paginated timeline under the same owner/company fence as the
+ * existing session endpoint. Returns null when not visible (route maps 404). `q`
+ * search uses Prisma contains + mode insensitive on messages/tool events scoped to
+ * the session, then computes match offsets for highlighting and prev/next navigation.
+ */
+export async function getSessionTimeline(
+  auth: { type: string; companyUuid: string; actorUuid: string },
+  sessionUuid: string,
+  opts: SessionTimelineOptions = {},
+): Promise<SessionTimelinePage | null> {
+  const sessionRow = await prisma.daemonSession.findFirst({
+    where: { uuid: sessionUuid, companyUuid: auth.companyUuid, ...ownerScope(auth) },
+    select: {
+      uuid: true,
+      originConnectionUuid: true,
+      cliLeaseHolder: true,
+      cliLeaseExpiresAt: true,
+    },
+  });
+  if (!sessionRow) return null;
+
+  // Đồng bộ trạng thái lease/orphan turn trước khi dựng event status/error.
+  await drainExpiredCliLeases(auth.companyUuid, [sessionRow]);
+  await reconcileOrphanTurnsForSessions(auth.companyUuid, [
+    { uuid: sessionRow.uuid, originConnectionUuid: sessionRow.originConnectionUuid ?? null },
+  ]);
+
+  const selectedTypes =
+    opts.types && opts.types.length > 0 ? [...new Set(opts.types)] : null;
+  const includesType = (type: TimelineType) => !selectedTypes || selectedTypes.includes(type);
+  const query = typeof opts.q === "string" && opts.q.trim().length > 0 ? opts.q.trim() : null;
+
+  const allowedMessageRoles: TranscriptRole[] = [];
+  if (includesType("user")) allowedMessageRoles.push("user");
+  if (includesType("assistant")) allowedMessageRoles.push("assistant");
+  const includeTools = includesType("tool");
+
+  const messageWhere: Prisma.DaemonTranscriptMessageWhereInput = {
+    turn: { sessionUuid },
+  };
+  if (allowedMessageRoles.length === 1) messageWhere.role = allowedMessageRoles[0];
+  if (query) messageWhere.text = { contains: query, mode: "insensitive" };
+
+  const toolWhere: Prisma.DaemonToolEventWhereInput = {
+    turn: { sessionUuid },
+  };
+  if (query) {
+    toolWhere.OR = [
+      { name: { contains: query, mode: "insensitive" } },
+      { input: { contains: query, mode: "insensitive" } },
+      { output: { contains: query, mode: "insensitive" } },
+    ];
+  }
+
+  const [turns, messages, toolEvents] = await Promise.all([
+    prisma.daemonSessionTurn.findMany({
+      where: { sessionUuid },
+      orderBy: { seq: "asc" },
+      select: {
+        uuid: true,
+        sessionUuid: true,
+        seq: true,
+        trigger: true,
+        promptText: true,
+        status: true,
+        interruptedReason: true,
+        relayError: true,
+        wakeError: true,
+        startedAt: true,
+        endedAt: true,
+        createdAt: true,
+      },
+    }) as Promise<TimelineTurnRow[]>,
+    allowedMessageRoles.length > 0
+      ? prisma.daemonTranscriptMessage.findMany({
+          where: messageWhere,
+          orderBy: [{ turnUuid: "asc" }, { seq: "asc" }],
+        })
+      : Promise.resolve([]),
+    includeTools
+      ? prisma.daemonToolEvent.findMany({
+          where: toolWhere,
+          orderBy: [{ turnUuid: "asc" }, { seq: "asc" }],
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const turnByUuid = new Map<string, TimelineTurnRow>();
+  for (const turn of turns) turnByUuid.set(turn.uuid, turn);
+
+  const events: TimelineEvent[] = [];
+  for (const row of messages) {
+    const message = toTranscriptMessageView(row);
+    const turn = turnByUuid.get(message.turnUuid);
+    events.push({
+      id: message.uuid,
+      type: message.role === "assistant" ? "assistant" : "user",
+      sessionUuid,
+      turnUuid: message.turnUuid,
+      turnSeq: turn?.seq ?? 0,
+      seq: message.seq,
+      createdAt: message.createdAt,
+      message,
+    });
+  }
+  for (const row of toolEvents) {
+    const toolEvent = toToolEventView(row);
+    const turn = turnByUuid.get(toolEvent.turnUuid);
+    events.push({
+      id: toolEvent.uuid,
+      type: "tool",
+      sessionUuid,
+      turnUuid: toolEvent.turnUuid,
+      turnSeq: turn?.seq ?? 0,
+      seq: toolEvent.seq,
+      createdAt: toolEvent.createdAt,
+      toolEvent,
+    });
+  }
+
+  // Sự kiện tổng hợp theo turn: promptText (user), các pha trạng thái và lỗi turn.
+  const terminalStatusSeq = Number.MAX_SAFE_INTEGER - 1;
+  const errorEventSeq = Number.MAX_SAFE_INTEGER;
+  for (const turn of turns) {
+    const turnTrigger = turn.trigger;
+    const interruptedReason = turn.interruptedReason ?? null;
+
+    if (
+      includesType("user") &&
+      !isOperationTrigger(turnTrigger) &&
+      typeof turn.promptText === "string" &&
+      turn.promptText.length > 0
+    ) {
+      const createdAt = turn.createdAt.toISOString();
+      events.push({
+        id: `synthetic:${turn.uuid}`,
+        type: "user",
+        sessionUuid,
+        turnUuid: turn.uuid,
+        turnSeq: turn.seq,
+        seq: 0,
+        createdAt,
+        message: {
+          uuid: `synthetic:${turn.uuid}`,
+          turnUuid: turn.uuid,
+          role: "user",
+          text: turn.promptText,
+          seq: 0,
+          createdAt,
+        },
+      });
+    }
+
+    if (includesType("status")) {
+      events.push({
+        id: `status:${turn.uuid}:queued`,
+        type: "status",
+        sessionUuid,
+        turnUuid: turn.uuid,
+        turnSeq: turn.seq,
+        seq: 0,
+        createdAt: turn.createdAt.toISOString(),
+        phase: "queued",
+        turnStatus: "pending",
+        turnTrigger,
+        interruptedReason,
+        text: "Turn status: pending",
+      });
+      if (turn.startedAt) {
+        events.push({
+          id: `status:${turn.uuid}:started`,
+          type: "status",
+          sessionUuid,
+          turnUuid: turn.uuid,
+          turnSeq: turn.seq,
+          seq: 0,
+          createdAt: turn.startedAt.toISOString(),
+          phase: "started",
+          turnStatus: "running",
+          turnTrigger,
+          interruptedReason,
+          text: "Turn status: running",
+        });
+      }
+      if (turn.status === "ended" || turn.status === "interrupted" || turn.endedAt) {
+        const createdAt = (turn.endedAt ?? turn.createdAt).toISOString();
+        const reasonSuffix = interruptedReason ? ` (${interruptedReason})` : "";
+        events.push({
+          id: `status:${turn.uuid}:terminal`,
+          type: "status",
+          sessionUuid,
+          turnUuid: turn.uuid,
+          turnSeq: turn.seq,
+          seq: terminalStatusSeq,
+          createdAt,
+          phase: "terminal",
+          turnStatus: turn.status,
+          turnTrigger,
+          interruptedReason,
+          text: `Turn status: ${turn.status}${reasonSuffix}`,
+        });
+      }
+    }
+
+    if (includesType("error")) {
+      const wakeError = normalizeWakeError(turn.wakeError);
+      const errorTime = (turn.endedAt ?? turn.createdAt).toISOString();
+      if (wakeError) {
+        events.push({
+          id: `error:${turn.uuid}:wake`,
+          type: "error",
+          sessionUuid,
+          turnUuid: turn.uuid,
+          turnSeq: turn.seq,
+          seq: errorEventSeq,
+          createdAt: errorTime,
+          turnTrigger,
+          interruptedReason,
+          errorKind: "wake_error",
+          text: [wakeError.message, wakeError.details].filter(Boolean).join(" — "),
+        });
+      }
+      if (typeof turn.relayError === "string" && turn.relayError.length > 0) {
+        events.push({
+          id: `error:${turn.uuid}:relay`,
+          type: "error",
+          sessionUuid,
+          turnUuid: turn.uuid,
+          turnSeq: turn.seq,
+          seq: errorEventSeq,
+          createdAt: errorTime,
+          turnTrigger,
+          interruptedReason,
+          errorKind: "relay_error",
+          text: turn.relayError,
+        });
+      }
+      if (interruptedReason === "crash") {
+        events.push({
+          id: `error:${turn.uuid}:interrupted`,
+          type: "error",
+          sessionUuid,
+          turnUuid: turn.uuid,
+          turnSeq: turn.seq,
+          seq: errorEventSeq,
+          createdAt: errorTime,
+          turnTrigger,
+          interruptedReason,
+          errorKind: "interrupted",
+          text: "Turn interrupted: crash",
+        });
+      }
+    }
+  }
+
+  const fromMs = opts.fromDate ? opts.fromDate.getTime() : null;
+  const toMs = opts.toDateExclusive ? opts.toDateExclusive.getTime() : null;
+  const filtered: TimelineEvent[] = [];
+  let totalMatches = 0;
+  for (const event of events) {
+    if (selectedTypes && !selectedTypes.includes(event.type)) continue;
+    const eventMs = Date.parse(event.createdAt);
+    if (fromMs !== null && eventMs < fromMs) continue;
+    if (toMs !== null && eventMs >= toMs) continue;
+    if (query) {
+      const matches = buildTimelineEventMatches(event, query);
+      if (matches.length === 0) continue;
+      event.matches = matches;
+      totalMatches += matches.length;
+    } else {
+      delete event.matches;
+    }
+    filtered.push(event);
+  }
+  filtered.sort(compareTimelineKeys);
+
+  const limit =
+    opts.limit !== undefined && Number.isFinite(opts.limit)
+      ? Math.min(MAX_TIMELINE_PAGE, Math.max(1, Math.floor(opts.limit)))
+      : DEFAULT_TIMELINE_PAGE;
+
+  const beforeKey = decodeTimelineCursor(opts.before);
+  const afterKey = decodeTimelineCursor(opts.after);
+  let start = 0;
+  let end = filtered.length;
+  if (beforeKey) {
+    const boundary = filtered.findIndex((event) => compareTimelineKeys(event, beforeKey) >= 0);
+    end = boundary === -1 ? filtered.length : boundary;
+    start = Math.max(0, end - limit);
+  } else if (afterKey) {
+    const boundary = filtered.findIndex((event) => compareTimelineKeys(event, afterKey) > 0);
+    start = boundary === -1 ? filtered.length : boundary;
+    end = Math.min(filtered.length, start + limit);
+  } else {
+    start = Math.max(0, filtered.length - limit);
+    end = filtered.length;
+  }
+
+  const pageEvents = filtered.slice(start, end);
+  const hasOlder = start > 0;
+  const hasNewer = end < filtered.length;
+  const olderCursor = pageEvents.length > 0 ? encodeTimelineCursor(pageEvents[0]) : null;
+  const newerCursor =
+    pageEvents.length > 0 ? encodeTimelineCursor(pageEvents[pageEvents.length - 1]) : null;
+  const matches: TimelineMatch[] = pageEvents.flatMap((event) =>
+    (event.matches ?? []).map((match) => ({
+      eventId: event.id,
+      field: match.field,
+      offset: match.offset,
+      length: match.length,
+    })),
+  );
+
+  return {
+    sessionUuid,
+    events: pageEvents,
+    hasMore: hasOlder,
+    nextCursor: hasOlder ? olderCursor : null,
+    hasNewer,
+    prevCursor: hasNewer ? newerCursor : null,
+    totalEvents: filtered.length,
+    matches,
+    totalMatches: query ? totalMatches : 0,
+    query,
+    types: selectedTypes ?? [...TIMELINE_TYPES],
   };
 }
 
@@ -2151,6 +2894,44 @@ export type AppendTranscriptResult =
   | { ok: true; appended: number; stored: number; messages: TranscriptMessageView[] }
   | { ok: false; reason: "not_found" };
 
+/**
+ * One inbound tool event from the daemon, keyed by the provider's `callId`.
+ * `input`/`output`/`status` are all OPTIONAL: a tool CALL frame carries input + status
+ * `running`; the matching RESULT frame carries output + a terminal status and is merged
+ * into the SAME row by `(turnUuid, callId)` upsert. `name` is optional on an update so
+ * a result frame that cannot name the tool does not overwrite the call frame's name.
+ */
+export interface InboundToolEvent {
+  callId: string;
+  name?: string | null;
+  input?: string | null;
+  output?: string | null;
+  status?: string | null;
+}
+
+/**
+ * Read projection of a persisted `DaemonToolEvent`, ordered within a turn by the shared
+ * `seq`. Echoed back from ingest so the daemon can confirm what landed and usable by the
+ * timeline split-view without a second shape.
+ */
+export interface ToolEventView {
+  uuid: string;
+  turnUuid: string;
+  callId: string;
+  name: string;
+  input: string | null;
+  output: string | null;
+  status: string; // running | completed | error
+  seq: number;
+  createdAt: string; // ISO-8601
+  updatedAt: string; // ISO-8601
+}
+
+/** Outcome of an attempted tool-event append (mirrors `AppendTranscriptResult`). */
+export type AppendToolEventsResult =
+  | { ok: true; stored: number; events: ToolEventView[] }
+  | { ok: false; reason: "not_found" };
+
 // Keep only persistable messages: a recognized `user`/`assistant` role AND non-blank
 // text. Tool-call / tool-result / thinking entries (any other role) are dropped, as is
 // an empty/whitespace-only body — text-only, no empty rows. The route's zod schema
@@ -2254,6 +3035,119 @@ async function resolveLegacyIdeaTurn(params: {
 }
 
 /**
+ * Resolve the turn a transcript/tool-event upload targets, under the caller's ownership
+ * scope. / Xác định turn đích cho upload transcript/tool event trong phạm vi sở hữu của
+ * bên gọi. Shared by `appendTranscriptMessages` and `appendTranscriptToolEvents` so both
+ * ingest surfaces apply the exact same rules:
+ *  - `turnUuid` targets that specific turn (daemon's normal path: it knows the turn it
+ *    is executing) after verifying the turn's session belongs to the agent in its
+ *    company via a single relation-fenced query; or
+ *  - `sessionId` (the conversation business key — `directIdeaUuid` or the ad-hoc uuid,
+ *    NOT the session's `uuid`) resolves the agent's `(agentUuid, sessionId)` session and
+ *    targets its `running` turn, falling back to its most-recent turn for a late flush.
+ *    Bare Idea keys with scoped conversations use `resolveLegacyIdeaTurn` first.
+ * Every negative case (unknown turn/session, foreign agent, cross-company, a session with
+ * no turn yet) yields the SAME `null` so callers return one non-disclosing 404.
+ */
+async function resolveOwnedTranscriptTurn(params: {
+  companyUuid: string;
+  agentUuid: string;
+  turnUuid?: string | null;
+  sessionId?: string | null;
+  connectionUuid?: string;
+  status?: TurnStatus;
+  entityType?: string | null;
+  entityUuid?: string | null;
+}): Promise<{ uuid: string; sessionUuid: string } | null> {
+  if (!params.turnUuid && params.sessionId) {
+    const resolved = await resolveLegacyIdeaTurn({ ...params, sessionId: params.sessionId });
+    if (resolved.handled) {
+      if (!resolved.turnUuid) return null;
+      return resolveOwnedTranscriptTurn({
+        ...params,
+        turnUuid: resolved.turnUuid,
+        sessionId: null,
+      });
+    }
+  }
+
+  if (params.turnUuid) {
+    // turnUuid path: the turn must exist AND its session must belong to this agent in
+    // this company. A single owner-scoped query over the relation enforces both.
+    return prisma.daemonSessionTurn.findFirst({
+      where: {
+        uuid: params.turnUuid,
+        session: { agentUuid: params.agentUuid, companyUuid: params.companyUuid },
+      },
+      select: { uuid: true, sessionUuid: true },
+    });
+  }
+
+  if (!params.sessionId) return null;
+
+  // sessionId path: resolve the agent's own session by the (agentUuid, sessionId)
+  // business key, then target its most-recent turn.
+  const session = await prisma.daemonSession.findFirst({
+    where: {
+      agentUuid: params.agentUuid,
+      companyUuid: params.companyUuid,
+      sessionId: params.sessionId,
+    },
+    select: { uuid: true },
+  });
+  if (!session) return null;
+
+  // Attach transcript to the turn actively producing output — the `running` turn —
+  // rather than the highest-seq turn. Under the per-session WakeQueue at most one turn
+  // runs at a time, so this is unambiguous; targeting most-recent seq could mis-attach a
+  // running turn's output to a newer `pending` turn created mid-run (the transcript
+  // variant of the advanceTurnForWake fix). Fall back to the most-recent turn when none
+  // is `running` (e.g. a late flush just after the turn ended), so trailing lines still
+  // land on the turn they belong to.
+  // D8: business-key attribution is the daemon's path; a foreground CLI turn (which the
+  // CLI addresses by exact `turnUuid`) is excluded so daemon output never lands on it.
+  const running = await prisma.daemonSessionTurn.findFirst({
+    where: { sessionUuid: session.uuid, status: "running", ...DAEMON_OWNED_TURN },
+    orderBy: { seq: "asc" },
+    select: { uuid: true, sessionUuid: true },
+  });
+  if (running) return running;
+
+  return prisma.daemonSessionTurn.findFirst({
+    where: { sessionUuid: session.uuid, ...DAEMON_OWNED_TURN },
+    orderBy: { seq: "desc" },
+    select: { uuid: true, sessionUuid: true },
+  });
+}
+
+/**
+ * Next per-turn ordering slot, SHARED between `DaemonTranscriptMessage` and
+ * `DaemonToolEvent` so a turn's text and tool activity form one ordered timeline. Reads
+ * the current max `seq` from BOTH tables and returns max + 1. Per-turn `seq` restarts at
+ * 1 for each turn, so no cross-turn arithmetic is involved.
+ * / Số thứ tự kế tiếp dùng chung giữa tin nhắn và tool event trong một turn (max cả hai
+ * bảng + 1), giúp timeline văn bản và hoạt động tool có thứ tự thống nhất.
+ *
+ * @param turnUuid The turn to read the current maximum from. / Turn cần đọc seq lớn nhất.
+ * @returns The next free integer slot (1 for an empty turn). / Slot kế tiếp (1 nếu turn rỗng).
+ */
+async function nextTurnSeq(turnUuid: string): Promise<number> {
+  const [lastMessage, lastToolEvent] = await Promise.all([
+    prisma.daemonTranscriptMessage.findFirst({
+      where: { turnUuid },
+      orderBy: { seq: "desc" },
+      select: { seq: true },
+    }),
+    prisma.daemonToolEvent.findFirst({
+      where: { turnUuid },
+      orderBy: { seq: "desc" },
+      select: { seq: true },
+    }),
+  ]);
+  return Math.max(lastMessage?.seq ?? 0, lastToolEvent?.seq ?? 0) + 1;
+}
+
+/**
  * Append transcript messages to one turn of a session the authenticated agent owns.
  *
  * Resolution: EXACTLY one of `turnUuid` / `sessionId` identifies the target turn —
@@ -2289,65 +3183,7 @@ export async function appendTranscriptMessages(params: {
   sessionId?: string | null;
   messages: InboundTranscriptMessage[];
 }): Promise<AppendTranscriptResult> {
-  if (!params.turnUuid && params.sessionId) {
-    const resolved = await resolveLegacyIdeaTurn({ ...params, sessionId: params.sessionId });
-    if (resolved.handled) {
-      if (!resolved.turnUuid) return { ok: false, reason: "not_found" };
-      return appendTranscriptMessages({ ...params, turnUuid: resolved.turnUuid });
-    }
-  }
-  // Resolve the target turn under the caller's ownership scope. Both paths fence on
-  // the authenticated company + agent so a turn/session of another agent (or another
-  // company) is indistinguishable from a non-existent one.
-  let turn: { uuid: string; sessionUuid: string } | null = null;
-
-  if (params.turnUuid) {
-    // turnUuid path: the turn must exist AND its session must belong to this agent in
-    // this company. A single owner-scoped query over the relation enforces both.
-    const row = await prisma.daemonSessionTurn.findFirst({
-      where: {
-        uuid: params.turnUuid,
-        session: { agentUuid: params.agentUuid, companyUuid: params.companyUuid },
-      },
-      select: { uuid: true, sessionUuid: true },
-    });
-    turn = row;
-  } else if (params.sessionId) {
-    // sessionId path: resolve the agent's own session by the (agentUuid, sessionId)
-    // business key, then target its most-recent turn.
-    const session = await prisma.daemonSession.findFirst({
-      where: {
-        agentUuid: params.agentUuid,
-        companyUuid: params.companyUuid,
-        sessionId: params.sessionId,
-      },
-      select: { uuid: true },
-    });
-    if (session) {
-      // Attach transcript to the turn actively producing output — the `running` turn —
-      // rather than the highest-seq turn. Under the per-session WakeQueue at most one
-      // turn runs at a time, so this is unambiguous; targeting most-recent seq could
-      // mis-attach a running turn's output to a newer `pending` turn created mid-run
-      // (the transcript variant of the advanceTurnForWake fix). Fall back to the most-
-      // recent turn when none is `running` (e.g. a late flush just after the turn ended),
-      // so trailing lines still land on the turn they belong to.
-      // D8: business-key attribution is the daemon's path; a foreground CLI turn (which the
-      // CLI addresses by exact `turnUuid`) is excluded so daemon output never lands on it.
-      const running = await prisma.daemonSessionTurn.findFirst({
-        where: { sessionUuid: session.uuid, status: "running", ...DAEMON_OWNED_TURN },
-        orderBy: { seq: "asc" },
-        select: { uuid: true, sessionUuid: true },
-      });
-      turn =
-        running ??
-        (await prisma.daemonSessionTurn.findFirst({
-          where: { sessionUuid: session.uuid, ...DAEMON_OWNED_TURN },
-          orderBy: { seq: "desc" },
-          select: { uuid: true, sessionUuid: true },
-        }));
-    }
-  }
-
+  const turn = await resolveOwnedTranscriptTurn(params);
   if (!turn) return { ok: false, reason: "not_found" }; // non-disclosure 404
 
   const sessionUuid = turn.sessionUuid;
@@ -2358,14 +3194,10 @@ export async function appendTranscriptMessages(params: {
 
   let appendedViews: TranscriptMessageView[] = [];
   if (persistable.length > 0) {
-    // Monotonic per-turn seq = max(existing) + 1, then increment per message so a
-    // multi-message batch keeps insertion order within the turn.
-    const last = await prisma.daemonTranscriptMessage.findFirst({
-      where: { turnUuid: turn.uuid },
-      orderBy: { seq: "desc" },
-      select: { seq: true },
-    });
-    let nextSeq = (last?.seq ?? 0) + 1;
+    // Monotonic per-turn seq shared with tool events (max over BOTH tables) + 1, then
+    // increment per message so a multi-message batch keeps insertion order within the
+    // turn and interleaves correctly with tool events captured in the same turn.
+    let nextSeq = await nextTurnSeq(turn.uuid);
 
     const created: DaemonTranscriptMessageRow[] = [];
     for (const msg of persistable) {
@@ -2451,6 +3283,251 @@ async function trimSessionTranscript(sessionUuid: string): Promise<void> {
   if (oldest.length === 0) return;
   await prisma.daemonTranscriptMessage.deleteMany({
     where: { uuid: { in: oldest.map((m) => m.uuid) } },
+  });
+}
+
+// ===== Tool-event ingest (upsert by (turnUuid, callId), redacted + capped) =====
+//
+// The per-turn companion to transcript ingest: where that one stores only user/assistant
+// TEXT, this stores the tool ACTIVITY a turn produced — one row per `(turnUuid, callId)`
+// so the tool CALL frame (input, status `running`) and its RESULT frame (output, terminal
+// status) collapse into one event instead of two timeline entries. Each field is
+// REDACTED and capped at 64 KiB in the service BEFORE it is written (never trusted from
+// the daemon), and retained rows are bounded by a per-session rolling window trimmed in
+// application code. Backend availability (Claude Code, Codex; ACP follow-up, dsh/pi text
+// only) is documented in docs/DAEMON.md.
+//
+// Semantics: an upsert is IDEMPOTENT per callId (a retried batch cannot duplicate a
+// tool), and a frame that carries only SOME fields merges them into the existing row
+// (absent remains absent — never overwritten with null). `seq` is assigned on CREATE from
+// the shared per-turn counter and is STABLE across updates, so an event keeps its
+// position when its result lands later.
+
+// Tool ids/names are short provider identifiers; cap them so a malformed stream cannot
+// write an unbounded value into an indexed/timeline column.
+const MAX_TOOL_EVENT_ID_LENGTH = 200;
+const MAX_TOOL_EVENT_NAME_LENGTH = 200;
+
+interface DaemonToolEventRow {
+  uuid: string;
+  turnUuid: string;
+  callId: string;
+  name: string;
+  input: string | null;
+  output: string | null;
+  status: string;
+  seq: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/**
+ * Map a persisted tool-event row to the public API view.
+ * / Ánh xạ row tool event trong DB sang dạng view trả cho API.
+ */
+function toToolEventView(row: DaemonToolEventRow): ToolEventView {
+  return {
+    uuid: row.uuid,
+    turnUuid: row.turnUuid,
+    callId: row.callId,
+    name: row.name,
+    input: row.input,
+    output: row.output,
+    status: row.status,
+    seq: row.seq,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/**
+ * Normalize a status to the persisted enum; an absent/invalid value is `undefined`
+ * on an update (leave the row alone) and defaults to `running` on a create.
+ * / Chuẩn hóa trạng thái về enum đã lưu; giá trị thiếu/sai trả `undefined`.
+ */
+function normalizeToolEventStatus(status: string | null | undefined): ToolEventStatus | undefined {
+  return (TOOL_EVENT_STATUSES as readonly string[]).includes(status ?? "")
+    ? (status as ToolEventStatus)
+    : undefined;
+}
+
+interface NormalizedToolEvent {
+  callId: string;
+  name: string | null; // null → do not overwrite on update / default on create
+  input: string | null;
+  hasInput: boolean;
+  output: string | null;
+  hasOutput: boolean;
+  status: ToolEventStatus | undefined;
+}
+
+/**
+ * Apply the inbound filter + the redact/cap guard to a daemon tool-event batch.
+ * Drops entries without a usable `callId` (cannot upsert without a key). Every kept
+ * `input`/`output` is passed through `normalizeToolEventText` — redact secrets, then cap
+ * at 64 KiB with `[truncated]` — so the service, not the daemon, is the authoritative
+ * boundary.
+ * / Lọc và áp guard che secret + cắt 64 KiB cho lô tool event đầu vào; service là
+ * ranh giới tin cậy chứ không phải daemon.
+ */
+function normalizeInboundToolEvents(events: InboundToolEvent[]): NormalizedToolEvent[] {
+  const normalized: NormalizedToolEvent[] = [];
+  for (const event of events) {
+    const callId = typeof event?.callId === "string"
+      ? event.callId.trim().slice(0, MAX_TOOL_EVENT_ID_LENGTH)
+      : "";
+    if (!callId) continue;
+    const name = typeof event.name === "string"
+      ? event.name.trim().slice(0, MAX_TOOL_EVENT_NAME_LENGTH) || null
+      : null;
+    const hasInput = typeof event.input === "string";
+    const hasOutput = typeof event.output === "string";
+    normalized.push({
+      callId,
+      name,
+      input: hasInput ? normalizeToolEventText(event.input) : null,
+      hasInput,
+      output: hasOutput ? normalizeToolEventText(event.output) : null,
+      hasOutput,
+      status: normalizeToolEventStatus(event.status),
+    });
+  }
+  return normalized;
+}
+
+/**
+ * Upsert tool events onto one turn of a session the authenticated agent owns.
+ * / Upsert tool event vào một turn thuộc session của agent đã xác thực; ghép theo
+ * `(turnUuid, callId)`, che secret + cắt 64 KiB trước khi ghi DB và trim cửa sổ 500 event.
+ *
+ * Resolution reuses `resolveOwnedTranscriptTurn` (exactly one of `turnUuid`/`sessionId`;
+ * every negative case → the same non-disclosing `not_found`).
+ *
+ * For each event: look up `(turnUuid, callId)`. An existing row is UPDATED with only the
+ * fields this frame actually carries (name/input/output/status), keeping its `seq`; a new
+ * one is CREATED with the next shared per-turn `seq`, status `running` unless the frame
+ * already reports a terminal status, and the name defaulting to `"tool"`. Input/output
+ * are redacted + capped by `normalizeInboundToolEvents` before they reach the DB.
+ *
+ * After the batch, the session's oldest tool events beyond `MAX_TOOL_EVENTS_PER_SESSION`
+ * are trimmed in application code (no migration). A changed batch publishes the
+ * `transcript_appended` trigger on `transcript:{sessionUuid}` carrying the tool-event
+ * tail. Query/write failures propagate (no silent swallow).
+ */
+export async function appendTranscriptToolEvents(params: {
+  companyUuid: string;
+  agentUuid: string;
+  turnUuid?: string | null;
+  sessionId?: string | null;
+  toolEvents: InboundToolEvent[];
+}): Promise<AppendToolEventsResult> {
+  const turn = await resolveOwnedTranscriptTurn(params);
+  if (!turn) return { ok: false, reason: "not_found" }; // non-disclosure 404
+
+  const sessionUuid = turn.sessionUuid;
+  const persistable = normalizeInboundToolEvents(params.toolEvents);
+
+  const changed: ToolEventView[] = [];
+  if (persistable.length > 0) {
+    let nextSeq = await nextTurnSeq(turn.uuid);
+    for (const event of persistable) {
+      const existing = await prisma.daemonToolEvent.findUnique({
+        where: { turnUuid_callId: { turnUuid: turn.uuid, callId: event.callId } },
+        select: { uuid: true },
+      });
+
+      if (existing) {
+        // Merge ONLY the fields this frame carried; `seq`/status/name stay untouched
+        // when absent so a late result frame cannot erase the call frame's metadata.
+        const data: {
+          name?: string;
+          input?: string | null;
+          output?: string | null;
+          status?: ToolEventStatus;
+        } = {};
+        if (event.name) data.name = event.name;
+        if (event.hasInput) data.input = event.input;
+        if (event.hasOutput) data.output = event.output;
+        if (event.status) data.status = event.status;
+        if (Object.keys(data).length === 0) continue;
+        const row = await prisma.daemonToolEvent.update({
+          where: { uuid: existing.uuid },
+          data,
+        });
+        changed.push(toToolEventView(row));
+        continue;
+      }
+
+      const row = await prisma.daemonToolEvent.create({
+        data: {
+          turnUuid: turn.uuid,
+          callId: event.callId,
+          name: event.name ?? "tool",
+          input: event.input,
+          output: event.output,
+          status: event.status ?? "running",
+          seq: nextSeq,
+        },
+      });
+      nextSeq += 1;
+      changed.push(toToolEventView(row));
+    }
+
+    if (changed.length > 0) await trimSessionToolEvents(sessionUuid);
+  }
+
+  const stored = await prisma.daemonToolEvent.count({
+    where: { turn: { sessionUuid } },
+  });
+
+  if (changed.length > 0) {
+    const turnRow = await prisma.daemonSessionTurn.findUnique({
+      where: { uuid: turn.uuid },
+    });
+    const session = await prisma.daemonSession.findUnique({
+      where: { uuid: sessionUuid },
+      select: { companyUuid: true },
+    });
+    if (turnRow) {
+      publishTranscriptEvent({
+        companyUuid: session?.companyUuid ?? params.companyUuid,
+        sessionUuid,
+        trigger: "transcript_appended",
+        turn: toTurnView(turnRow),
+        messages: [],
+        toolEvents: changed,
+      });
+    }
+  }
+
+  return { ok: true, stored, events: changed };
+}
+
+/**
+ * Trim a session's retained tool events to `MAX_TOOL_EVENTS_PER_SESSION`, oldest first.
+ * Mirrors `trimSessionTranscript`: count across ALL of the session's turns, then delete
+ * exactly the overflow ordered by `createdAt` asc with the globally-monotonic `id` as a
+ * deterministic cross-turn tiebreak. Application-code trim — no data-mutating migration.
+ * A no-op within the cap; a query/write failure propagates.
+ * / Xóa các tool event cũ nhất vượt ngưỡng 500 event/session ở tầng ứng dụng (không
+ * migration sửa dữ liệu); lỗi truy vấn/ghi được ném ra ngoài.
+ */
+async function trimSessionToolEvents(sessionUuid: string): Promise<void> {
+  const total = await prisma.daemonToolEvent.count({
+    where: { turn: { sessionUuid } },
+  });
+  const overflow = total - MAX_TOOL_EVENTS_PER_SESSION;
+  if (overflow <= 0) return;
+
+  const oldest = await prisma.daemonToolEvent.findMany({
+    where: { turn: { sessionUuid } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: overflow,
+    select: { uuid: true },
+  });
+  if (oldest.length === 0) return;
+  await prisma.daemonToolEvent.deleteMany({
+    where: { uuid: { in: oldest.map((event) => event.uuid) } },
   });
 }
 

@@ -1099,6 +1099,7 @@ model DaemonSessionTurn {
   endedAt                  DateTime?
   createdAt                DateTime                  @default(now())
   messages                 DaemonTranscriptMessage[]
+  toolEvents               DaemonToolEvent[]
 
   @@unique([sessionUuid, seq])
   @@index([sessionUuid, status])
@@ -1106,9 +1107,10 @@ model DaemonSessionTurn {
 }
 
 // A single user/assistant transcript message on a turn. Tool-call, tool-result,
-// and thinking content are NOT stored. Its own table (not JSON on the turn) so
-// append + per-message rolling-window trim are clean row operations rather than
-// read-modify-write of a JSON blob under concurrent appends.
+// and thinking content are NOT stored here — tool activity has its own table
+// (`DaemonToolEvent`) so this one stays a plain text stream. Its own table (not JSON
+// on the turn) so append + per-message rolling-window trim are clean row operations
+// rather than read-modify-write of a JSON blob under concurrent appends.
 model DaemonTranscriptMessage {
   id        Int               @id @default(autoincrement())
   uuid      String            @unique @default(uuid())
@@ -1119,6 +1121,41 @@ model DaemonTranscriptMessage {
   seq       Int // order within turn; used for rolling-window trim
   createdAt DateTime          @default(now())
 
+  @@index([turnUuid, seq])
+}
+
+// One tool call / command execution on a turn (daemon tool-event log). Unlike
+// `DaemonTranscriptMessage` (conversation text only), this stores the tool ACTIVITY:
+// name, input, output and status, so the conversation UI can show what an agent
+// actually ran and what it returned.
+//
+// One row per `(turnUuid, callId)`: the tool-call frame creates it (input, status
+// running) and the matching tool-result/update frame UPSERTS the same row (output,
+// status completed/error). `seq` is a per-TURN counter SHARED with
+// DaemonTranscriptMessage (the service reads the max from both tables), so messages
+// and tool events form one ordered timeline; createdAt is the tiebreak.
+//
+// `input`/`output` are REDACTED and capped at 64 KiB server-side before write (never
+// trusted from the daemon). Retained rows are bounded by a per-session rolling window
+// (MAX_TOOL_EVENTS_PER_SESSION) trimmed in application code — no data-mutating
+// migration. Backend availability: Claude Code (tool_use/tool_result) and Codex
+// (command_execution/file_change/mcp_tool_call) today; ACP is a follow-up slice;
+// dsh/pi are text-only (see docs/DAEMON.md).
+model DaemonToolEvent {
+  id        Int               @id @default(autoincrement())
+  uuid      String            @unique @default(uuid())
+  turnUuid  String
+  turn      DaemonSessionTurn @relation(fields: [turnUuid], references: [uuid], onDelete: Cascade)
+  callId    String // provider id: Claude tool_use id / Codex item id / ACP callId
+  name      String // tool name, or the Codex item.type discriminator
+  input     String?           @db.Text
+  output    String?           @db.Text
+  status    String            @default("running") // running | completed | error
+  seq       Int // order within turn; SHARED counter with DaemonTranscriptMessage
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+
+  @@unique([turnUuid, callId])
   @@index([turnUuid, seq])
 }
 

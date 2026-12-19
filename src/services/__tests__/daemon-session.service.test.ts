@@ -29,6 +29,15 @@ const mockPrisma = vi.hoisted(() => {
     count: vi.fn(),
     deleteMany: vi.fn(),
     },
+    daemonToolEvent: {
+    findFirst: vi.fn(),
+    findUnique: vi.fn(),
+    findMany: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    count: vi.fn(),
+    deleteMany: vi.fn(),
+    },
     daemonConnection: {
     findFirst: vi.fn(),
     },
@@ -87,6 +96,8 @@ import {
   SESSION_STATUSES,
   TRANSCRIPT_ROLES,
   MAX_TRANSCRIPT_MESSAGES_PER_SESSION,
+  MAX_TOOL_EVENTS_PER_SESSION,
+  TOOL_EVENT_TEXT_LIMIT_BYTES,
   DEFAULT_TRANSCRIPT_MESSAGE_PAGE,
   STALE_THRESHOLD_MS,
   resolveOrCreateSession,
@@ -105,6 +116,7 @@ import {
   isSessionVisibleToCaller,
   assertContinuable,
   appendTranscriptMessages,
+  appendTranscriptToolEvents,
   advanceTurnForWake,
   resolveControlSessionId,
   getPendingTurnsForConnection,
@@ -214,6 +226,36 @@ beforeEach(() => {
   );
   mockPrisma.daemonTranscriptMessage.count.mockResolvedValue(0);
   mockPrisma.daemonTranscriptMessage.deleteMany.mockResolvedValue({ count: 0 });
+  mockPrisma.daemonToolEvent.findFirst.mockResolvedValue(null);
+  mockPrisma.daemonToolEvent.findUnique.mockResolvedValue(null);
+  mockPrisma.daemonToolEvent.findMany.mockResolvedValue([]);
+  mockPrisma.daemonToolEvent.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+    uuid: `tool-${data.callId}`,
+    turnUuid: data.turnUuid,
+    callId: data.callId,
+    name: data.name,
+    input: data.input ?? null,
+    output: data.output ?? null,
+    status: data.status,
+    seq: data.seq,
+    createdAt: new Date("2026-06-15T03:00:00.000Z"),
+    updatedAt: new Date("2026-06-15T03:00:00.000Z"),
+  }));
+  mockPrisma.daemonToolEvent.update.mockImplementation(async ({ where, data }: { where: { uuid: string }; data: Record<string, unknown> }) => ({
+    uuid: where.uuid,
+    turnUuid,
+    callId: "tool-call",
+    name: "Read",
+    input: null,
+    output: null,
+    status: "running",
+    seq: 1,
+    createdAt: new Date("2026-06-15T03:00:00.000Z"),
+    updatedAt: new Date("2026-06-15T03:00:00.000Z"),
+    ...data,
+  }));
+  mockPrisma.daemonToolEvent.count.mockResolvedValue(0);
+  mockPrisma.daemonToolEvent.deleteMany.mockResolvedValue({ count: 0 });
   mockPrisma.daemonConnection.findFirst.mockResolvedValue(null);
   transcriptSeqCounter = 0;
   mockResolveDirectIdeaUuid.mockResolvedValue(null);
@@ -2452,6 +2494,221 @@ describe("appendTranscriptMessages", () => {
         agentUuid,
         turnUuid,
         messages: [{ role: "user", text: "hi" }],
+      }),
+    ).rejects.toThrow(/db down/);
+  });
+});
+
+// ===== appendTranscriptToolEvents =====
+describe("appendTranscriptToolEvents", () => {
+  function ownedTurn() {
+    mockPrisma.daemonSessionTurn.findFirst.mockResolvedValue({ uuid: turnUuid, sessionUuid });
+    mockPrisma.daemonSessionTurn.findUnique.mockResolvedValue(turnRow({ status: "running" }));
+    mockPrisma.daemonSession.findUnique.mockResolvedValue({ uuid: sessionUuid, companyUuid });
+  }
+
+  it("creates a tool call with redacted + capped input, then updates the SAME callId on result", async () => {
+    ownedTurn();
+    // Existing session has a transcript message at seq 4; shared counter starts tool at seq 5.
+    mockPrisma.daemonTranscriptMessage.findFirst.mockResolvedValue({ seq: 4 });
+    mockPrisma.daemonToolEvent.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ uuid: "tool-1" });
+    const hugeInput = `AKIAIOSFODNN7EXAMPLE ${"x".repeat(TOOL_EVENT_TEXT_LIMIT_BYTES)}`;
+    mockPrisma.daemonToolEvent.update.mockResolvedValueOnce({
+      uuid: "tool-1",
+      turnUuid,
+      callId: "toolu_1",
+      name: "Read",
+      input: "[redacted] ...",
+      output: "done",
+      status: "completed",
+      seq: 5,
+      createdAt: new Date("2026-06-15T03:00:00.000Z"),
+      updatedAt: new Date("2026-06-15T03:00:01.000Z"),
+    });
+
+    const first = await appendTranscriptToolEvents({
+      companyUuid,
+      agentUuid,
+      turnUuid,
+      toolEvents: [
+        { callId: "toolu_1", name: "Read", input: hugeInput, status: "running" },
+        { callId: "toolu_1", output: "done", status: "completed" },
+      ],
+    });
+    expect(first.ok).toBe(true);
+    expect(mockPrisma.daemonToolEvent.create).toHaveBeenCalledTimes(1);
+    const createData = mockPrisma.daemonToolEvent.create.mock.calls[0][0].data;
+    expect(createData).toMatchObject({
+      turnUuid,
+      callId: "toolu_1",
+      name: "Read",
+      status: "running",
+      seq: 5,
+    });
+    expect(createData.input.startsWith("[redacted] ")).toBe(true);
+    expect(createData.input.endsWith("\n[truncated]")).toBe(true);
+    expect(Buffer.byteLength(createData.input, "utf8")).toBeLessThanOrEqual(
+      TOOL_EVENT_TEXT_LIMIT_BYTES,
+    );
+    expect(createData.output).toBeNull();
+    // Second frame updates only output + status (seq/name/input preserved).
+    const updateArg = mockPrisma.daemonToolEvent.update.mock.calls[0][0];
+    expect(updateArg.where).toEqual({ uuid: "tool-1" });
+    expect(updateArg.data).toEqual({ output: "done", status: "completed" });
+  });
+
+  it("supports redaction of GitHub tokens and private keys in output", async () => {
+    ownedTurn();
+    mockPrisma.daemonToolEvent.findUnique.mockResolvedValue(null);
+    const output = [
+      `token ghp_${"a".repeat(36)}`,
+      "-----BEGIN RSA PRIVATE KEY-----",
+      "secret",
+      "-----END RSA PRIVATE KEY-----",
+    ].join("\n");
+    await appendTranscriptToolEvents({
+      companyUuid,
+      agentUuid,
+      turnUuid,
+      toolEvents: [{ callId: "t1", output, status: "completed" }],
+    });
+    const stored = mockPrisma.daemonToolEvent.create.mock.calls[0][0].data;
+    expect(stored.output).toContain("token [redacted]");
+    expect(stored.output).toContain("[redacted private key]");
+    expect(stored.output).not.toContain("BEGIN RSA");
+    expect(stored.output).not.toContain("ghp_");
+  });
+
+  it("uses the shared turn seq (max over messages + tool events) and keeps existing seq on update", async () => {
+    ownedTurn();
+    mockPrisma.daemonTranscriptMessage.findFirst.mockResolvedValue({ seq: 2 });
+    mockPrisma.daemonToolEvent.findFirst.mockResolvedValue({ seq: 7 });
+    mockPrisma.daemonToolEvent.findUnique.mockResolvedValue(null);
+    await appendTranscriptToolEvents({
+      companyUuid,
+      agentUuid,
+      turnUuid,
+      toolEvents: [{ callId: "new", name: "Bash", input: "{}", status: "running" }],
+    });
+    expect(mockPrisma.daemonToolEvent.create.mock.calls[0][0].data.seq).toBe(8);
+  });
+
+  it("returns not_found for a non-owned / missing turn and writes nothing", async () => {
+    mockPrisma.daemonSessionTurn.findFirst.mockResolvedValue(null);
+    const result = await appendTranscriptToolEvents({
+      companyUuid,
+      agentUuid,
+      turnUuid,
+      toolEvents: [{ callId: "t1", name: "Read", input: "{}" }],
+    });
+    expect(result).toEqual({ ok: false, reason: "not_found" });
+    expect(mockPrisma.daemonToolEvent.create).not.toHaveBeenCalled();
+    expect(mockEventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it("trims the oldest overflow tool events per session in application code", async () => {
+    ownedTurn();
+    mockPrisma.daemonToolEvent.findUnique.mockResolvedValue(null);
+    mockPrisma.daemonToolEvent.count
+      .mockResolvedValueOnce(MAX_TOOL_EVENTS_PER_SESSION + 2)
+      .mockResolvedValueOnce(MAX_TOOL_EVENTS_PER_SESSION);
+    mockPrisma.daemonToolEvent.findMany.mockResolvedValue([
+      { uuid: "old-1" },
+      { uuid: "old-2" },
+    ]);
+    const result = await appendTranscriptToolEvents({
+      companyUuid,
+      agentUuid,
+      turnUuid,
+      toolEvents: [{ callId: "new", name: "Read", input: "{}" }],
+    });
+    expect(result.ok).toBe(true);
+    const findManyArg = mockPrisma.daemonToolEvent.findMany.mock.calls[0][0];
+    expect(findManyArg.where).toEqual({ turn: { sessionUuid } });
+    expect(findManyArg.orderBy).toEqual([{ createdAt: "asc" }, { id: "asc" }]);
+    expect(findManyArg.take).toBe(2);
+    expect(mockPrisma.daemonToolEvent.deleteMany).toHaveBeenCalledWith({
+      where: { uuid: { in: ["old-1", "old-2"] } },
+    });
+    expect(result.ok && result.stored).toBe(MAX_TOOL_EVENTS_PER_SESSION);
+  });
+
+  it("does not trim when within the cap and publishes the changed tool-event tail on SSE", async () => {
+    ownedTurn();
+    mockPrisma.daemonToolEvent.findUnique.mockResolvedValue(null);
+    mockPrisma.daemonToolEvent.count.mockResolvedValue(3);
+    await appendTranscriptToolEvents({
+      companyUuid,
+      agentUuid,
+      turnUuid,
+      toolEvents: [{ callId: "t1", name: "Read", input: "{}", status: "running" }],
+    });
+    expect(mockPrisma.daemonToolEvent.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.daemonToolEvent.deleteMany).not.toHaveBeenCalled();
+    expect(mockEventBus.emit).toHaveBeenCalledTimes(1);
+    const [channel, event] = mockEventBus.emit.mock.calls[0];
+    expect(channel).toBe(transcriptEventName(sessionUuid));
+    expect(event.trigger).toBe("transcript_appended");
+    expect(event.toolEvents).toHaveLength(1);
+    expect(event.toolEvents[0]).toMatchObject({ callId: "t1", name: "Read", status: "running" });
+  });
+
+  it("merges name/input/output/status on update while leaving unset fields alone", async () => {
+    ownedTurn();
+    mockPrisma.daemonToolEvent.findUnique.mockResolvedValue({ uuid: "tool-1" });
+    await appendTranscriptToolEvents({
+      companyUuid,
+      agentUuid,
+      turnUuid,
+      toolEvents: [
+        { callId: "tool-1", name: "Bash", input: "ls", output: "ok", status: "error" },
+      ],
+    });
+    const updateArg = mockPrisma.daemonToolEvent.update.mock.calls[0][0];
+    expect(updateArg.data).toEqual({
+      name: "Bash",
+      input: "ls",
+      output: "ok",
+      status: "error",
+    });
+  });
+
+  it("omits invalid status and does not overwrite unset fields on update", async () => {
+    ownedTurn();
+    mockPrisma.daemonToolEvent.findUnique.mockResolvedValue({ uuid: "tool-1" });
+    const result = await appendTranscriptToolEvents({
+      companyUuid,
+      agentUuid,
+      turnUuid,
+      toolEvents: [{ callId: "tool-1", status: "bogus" }],
+    });
+    expect(result.ok).toBe(true);
+    expect(mockPrisma.daemonToolEvent.update).not.toHaveBeenCalled();
+    expect(mockEventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it("defaults an unknown-invalid status to running on create and propagates DB failures", async () => {
+    ownedTurn();
+    mockPrisma.daemonToolEvent.findUnique.mockResolvedValue(null);
+    await appendTranscriptToolEvents({
+      companyUuid,
+      agentUuid,
+      turnUuid,
+      toolEvents: [{ callId: "t1", status: "bogus" }],
+    });
+    expect(mockPrisma.daemonToolEvent.create.mock.calls[0][0].data.status).toBe("running");
+    expect(mockPrisma.daemonToolEvent.create.mock.calls[0][0].data.name).toBe("tool");
+
+    mockPrisma.daemonToolEvent.findUnique.mockResolvedValue(null);
+    mockPrisma.daemonToolEvent.create.mockRejectedValueOnce(new Error("db down"));
+    await expect(
+      appendTranscriptToolEvents({
+        companyUuid,
+        agentUuid,
+        turnUuid,
+        toolEvents: [{ callId: "t2", name: "Read" }],
       }),
     ).rejects.toThrow(/db down/);
   });
