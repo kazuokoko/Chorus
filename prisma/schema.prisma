@@ -324,7 +324,6 @@ model Project {
   members              ProjectMember[]
   documentVersions     DocumentVersion[]
   documentWorkflowRuns DocumentWorkflowRun[]
-  projectDocumentTypes ProjectDocumentType[]
 
   // DEPRECATED (kept for backwards compatibility — do not drop in this phase;
   // no new migration). Document-first is always available according to the
@@ -414,19 +413,17 @@ model Idea {
   @@index([parentUuid])
 }
 
-// Project-scoped custom document type registry. Built-in document types live in
+// Company-scoped custom document type registry. Built-in document types live in
 // code (fixed system types) and are never stored here; custom rows carry a
 // normalized stable key, display metadata, ordering, enabled state and audit
-// fields. Document.type / DocumentVersion.documentType stay plain strings so no
-// data migration is required. `relationMode = "prisma"` — relations are
-// application-level; project deletion cascades via Prisma.
+// fields. Rows are intentionally global across every project in the company so
+// one Settings-managed catalog is available everywhere. Document.type /
+// DocumentVersion.documentType stay plain strings, preserving historical keys.
 model ProjectDocumentType {
   id            Int      @id @default(autoincrement())
   uuid          String   @unique @default(uuid())
   companyUuid   String
   company       Company  @relation(fields: [companyUuid], references: [uuid])
-  projectUuid   String
-  project       Project  @relation(fields: [projectUuid], references: [uuid], onDelete: Cascade)
   key           String // normalized lowercase canonical key
   label         String // display label
   purpose       String // short purpose description shown to humans/agents
@@ -439,9 +436,8 @@ model ProjectDocumentType {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  @@unique([companyUuid, projectUuid, key])
-  @@index([companyUuid, projectUuid, enabled, sortOrder], map: "ProjectDocumentType_catalog_idx")
-  @@index([projectUuid], map: "ProjectDocumentType_projectUuid_idx")
+  @@unique([companyUuid, key])
+  @@index([companyUuid, enabled, sortOrder], map: "ProjectDocumentType_catalog_idx")
 }
 
 // Document (PRD, tech design, etc. — Proposal output)

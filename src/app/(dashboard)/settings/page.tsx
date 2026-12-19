@@ -34,6 +34,7 @@ import { formatDateTime } from "@/lib/format-date";
 import { ROLE_PRESETS, type PresetKey } from "@/lib/authz/presets";
 import { computeEffectivePermissions } from "@/lib/authz/permissions";
 import type { Permission } from "@/lib/authz/types";
+import { DocumentTypesSettings } from "./document-types-settings";
 
 interface ApiKey {
   uuid: string;
@@ -288,6 +289,13 @@ export default function SettingsPage() {
           <Button variant="outline" asChild>
             <Link href="/settings/teams">{t("settings.teams.manage")}</Link>
           </Button>
+        </CardContent>
+      </Card>
+
+
+      <Card className="mb-8">
+        <CardContent className="pt-6">
+          <DocumentTypesSettings canManage />
         </CardContent>
       </Card>
 

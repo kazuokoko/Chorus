@@ -59,15 +59,14 @@ import {
   type ProjectDocumentType,
 } from "@/lib/document-types";
 import {
-  createProjectDocumentType,
-  deleteProjectDocumentType,
-  fetchProjectDocumentTypes,
-  updateProjectDocumentType,
+  createDocumentType,
+  deleteDocumentType,
+  fetchDocumentTypes,
+  updateDocumentType,
   type DocumentTypeApiError,
 } from "@/lib/document-types-client";
 
-interface DocumentTypesTabProps {
-  projectUuid: string;
+interface DocumentTypesSettingsProps {
   canManage: boolean;
 }
 
@@ -117,10 +116,10 @@ function iconKeyToTranslationKey(icon: string): string {
 }
 
 /**
- * Project settings → Document types tab. Lists fixed built-ins and manages
- * project-scoped custom types (create/edit/reorder/disable/delete).
+ * Workspace Settings → Document types. Lists fixed built-ins and manages the
+ * company-wide custom type catalog shared by every project.
  */
-export function DocumentTypesTab({ projectUuid, canManage }: DocumentTypesTabProps) {
+export function DocumentTypesSettings({ canManage }: DocumentTypesSettingsProps) {
   const t = useTranslations();
   const router = useRouter();
   const { customTypes: initialCustomTypes } = useDocumentTypes();
@@ -169,7 +168,7 @@ export function DocumentTypesTab({ projectUuid, canManage }: DocumentTypesTabPro
   const loadTypes = async () => {
     setIsLoading(true);
     setLoadError(false);
-    const result = await fetchProjectDocumentTypes(projectUuid);
+    const result = await fetchDocumentTypes();
     if (result.ok) {
       setTypes(sortCustomDocumentTypes(result.data));
     } else {
@@ -181,7 +180,7 @@ export function DocumentTypesTab({ projectUuid, canManage }: DocumentTypesTabPro
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const result = await fetchProjectDocumentTypes(projectUuid);
+      const result = await fetchDocumentTypes();
       if (cancelled) return;
       if (result.ok) {
         setTypes(sortCustomDocumentTypes(result.data));
@@ -194,7 +193,7 @@ export function DocumentTypesTab({ projectUuid, canManage }: DocumentTypesTabPro
     return () => {
       cancelled = true;
     };
-  }, [projectUuid]);
+  }, []);
 
   const sortedTypes = useMemo(() => sortCustomDocumentTypes(types), [types]);
 
@@ -307,14 +306,14 @@ export function DocumentTypesTab({ projectUuid, canManage }: DocumentTypesTabPro
     const color = DOCUMENT_TYPE_COLOR_PRESETS[form.colorKey].hex;
     setFormSaving(true);
     const result = editing
-      ? await updateProjectDocumentType(projectUuid, editing.uuid!, {
+      ? await updateDocumentType(editing.uuid!, {
           label,
           purpose,
           color,
           icon: form.icon,
           enabled: form.enabled,
         })
-      : await createProjectDocumentType(projectUuid, {
+      : await createDocumentType({
           key: normalizedKey,
           label,
           purpose,
@@ -348,7 +347,7 @@ export function DocumentTypesTab({ projectUuid, canManage }: DocumentTypesTabPro
     if (!type.uuid) return;
     setActionError(null);
     setRowBusyKey(type.key);
-    const result = await updateProjectDocumentType(projectUuid, type.uuid, { enabled });
+    const result = await updateDocumentType(type.uuid, { enabled });
     setRowBusyKey(null);
     if (!result.ok) {
       setActionError(
@@ -385,7 +384,7 @@ export function DocumentTypesTab({ projectUuid, canManage }: DocumentTypesTabPro
     setTypes(withOrder);
     for (const type of changed) {
       if (!type.uuid) continue;
-      const result = await updateProjectDocumentType(projectUuid, type.uuid, {
+      const result = await updateDocumentType(type.uuid, {
         sortOrder: type.sortOrder,
       });
       if (!result.ok) {
@@ -409,7 +408,7 @@ export function DocumentTypesTab({ projectUuid, canManage }: DocumentTypesTabPro
     if (!target || !target.uuid) return;
     setActionError(null);
     setRowBusyKey(target.key);
-    const result = await deleteProjectDocumentType(projectUuid, target.uuid);
+    const result = await deleteDocumentType(target.uuid);
     setRowBusyKey(null);
     setDeleteTarget(null);
     if (result.ok) {

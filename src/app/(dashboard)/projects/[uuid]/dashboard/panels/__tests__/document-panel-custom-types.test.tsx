@@ -28,7 +28,7 @@ const customDisabled: ProjectDocumentType = {
 describe("DocumentPanel document type display", () => {
   afterEach(() => cleanup());
 
-  it("renders a disabled custom type label and purpose from the project catalog", () => {
+  it("renders a disabled custom type label and purpose from the workspace catalog", () => {
     render(
       <DocumentTypesProvider customTypes={[customDisabled]}>
         <DocumentPanel

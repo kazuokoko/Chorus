@@ -1,6 +1,8 @@
-// Client helpers for /api/projects/[uuid]/document-types.
+// Client helpers for /api/document-types.
 // Maps the REST error contract (including 409 usageCount + disable hint) into
-// a small typed shape consumed by project settings.
+// a small typed shape consumed by workspace Settings. Legacy project-aware
+// aliases remain exported so older callers compile while the shared catalog is
+// managed company-wide.
 
 import {
   normalizeDocumentTypePayload,
@@ -89,15 +91,12 @@ function extractType(body: unknown): ProjectDocumentType | null {
   return normalized[0] ?? null;
 }
 
-/** Fetch all custom document types for management (includes disabled rows). */
-export async function fetchProjectDocumentTypes(
-  projectUuid: string,
-): Promise<DocumentTypeApiResult<ProjectDocumentType[]>> {
+/** Fetch all shared custom document types for management (includes disabled rows). */
+export async function fetchDocumentTypes(): Promise<DocumentTypeApiResult<ProjectDocumentType[]>> {
   try {
-    const response = await fetch(
-      `/api/projects/${projectUuid}/document-types?includeDisabled=true`,
-      { cache: "no-store" },
-    );
+    const response = await fetch("/api/document-types?includeDisabled=true", {
+      cache: "no-store",
+    });
     if (!response.ok) return { ok: false, error: await parseError(response) };
     const body = await response.json();
     const data =
@@ -116,12 +115,11 @@ export async function fetchProjectDocumentTypes(
   }
 }
 
-export async function createProjectDocumentType(
-  projectUuid: string,
+export async function createDocumentType(
   input: CreateDocumentTypeInput,
 ): Promise<DocumentTypeApiResult<ProjectDocumentType>> {
   try {
-    const response = await fetch(`/api/projects/${projectUuid}/document-types`, {
+    const response = await fetch("/api/document-types", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
@@ -144,20 +142,16 @@ export async function createProjectDocumentType(
   }
 }
 
-export async function updateProjectDocumentType(
-  projectUuid: string,
+export async function updateDocumentType(
   typeUuid: string,
   input: UpdateDocumentTypeInput,
 ): Promise<DocumentTypeApiResult<ProjectDocumentType>> {
   try {
-    const response = await fetch(
-      `/api/projects/${projectUuid}/document-types/${typeUuid}`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      },
-    );
+    const response = await fetch(`/api/document-types/${typeUuid}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
     if (!response.ok) return { ok: false, error: await parseError(response) };
     const body = await response.json();
     const type = extractType(body);
@@ -176,15 +170,13 @@ export async function updateProjectDocumentType(
   }
 }
 
-export async function deleteProjectDocumentType(
-  projectUuid: string,
+export async function deleteDocumentType(
   typeUuid: string,
 ): Promise<DocumentTypeApiResult<{ deleted: true; uuid: string; key: string }>> {
   try {
-    const response = await fetch(
-      `/api/projects/${projectUuid}/document-types/${typeUuid}`,
-      { method: "DELETE" },
-    );
+    const response = await fetch(`/api/document-types/${typeUuid}`, {
+      method: "DELETE",
+    });
     if (!response.ok) return { ok: false, error: await parseError(response) };
     const body = await response.json();
     const data =
@@ -211,4 +203,40 @@ export async function deleteProjectDocumentType(
       },
     };
   }
+}
+
+/** @deprecated Use fetchDocumentTypes; the project argument is ignored. */
+export async function fetchProjectDocumentTypes(
+  _projectUuid: string,
+): Promise<DocumentTypeApiResult<ProjectDocumentType[]>> {
+  void _projectUuid;
+  return fetchDocumentTypes();
+}
+
+/** @deprecated Use createDocumentType; the project argument is ignored. */
+export async function createProjectDocumentType(
+  _projectUuid: string,
+  input: CreateDocumentTypeInput,
+): Promise<DocumentTypeApiResult<ProjectDocumentType>> {
+  void _projectUuid;
+  return createDocumentType(input);
+}
+
+/** @deprecated Use updateDocumentType; the project argument is ignored. */
+export async function updateProjectDocumentType(
+  _projectUuid: string,
+  typeUuid: string,
+  input: UpdateDocumentTypeInput,
+): Promise<DocumentTypeApiResult<ProjectDocumentType>> {
+  void _projectUuid;
+  return updateDocumentType(typeUuid, input);
+}
+
+/** @deprecated Use deleteDocumentType; the project argument is ignored. */
+export async function deleteProjectDocumentType(
+  _projectUuid: string,
+  typeUuid: string,
+): Promise<DocumentTypeApiResult<{ deleted: true; uuid: string; key: string }>> {
+  void _projectUuid;
+  return deleteDocumentType(typeUuid);
 }

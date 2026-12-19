@@ -175,7 +175,7 @@ describe("filter/type params — strict enum domains", () => {
 
 // Document type params accept built-in or custom keys at the schema layer;
 // enabled/disabled/reserved/report enforcement lives in the service contract
-// (document-type.service + document/proposal services) so custom project keys
+// (document-type.service + document/proposal services) so custom workspace keys
 // need no MCP schema change.
 describe("document type params — open string schema for custom types", () => {
   const cases: Array<{ tool: string; param: string; base: Record<string, unknown>; optional: boolean }> = [

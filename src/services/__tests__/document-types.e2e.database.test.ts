@@ -1,4 +1,4 @@
-// End-to-end verification for project-scoped custom document types.
+// End-to-end verification for workspace-scoped custom document types.
 //
 // Drives the REAL REST routes, UI client helpers, MCP tool handlers and
 // services over an isolated in-memory PostgreSQL (PGlite) database. Only
@@ -66,6 +66,11 @@ import {
   PATCH as updateTypeRoute,
   DELETE as deleteTypeRoute,
 } from "@/app/api/projects/[uuid]/document-types/[typeUuid]/route";
+import { GET as listGlobalTypesRoute, POST as createGlobalTypeRoute } from "@/app/api/document-types/route";
+import {
+  PATCH as updateGlobalTypeRoute,
+  DELETE as deleteGlobalTypeRoute,
+} from "@/app/api/document-types/[typeUuid]/route";
 import { GET as listDocumentsRoute, POST as createDocumentRoute } from "@/app/api/projects/[uuid]/documents/route";
 import { GET as getDocumentRoute, PATCH as updateDocumentRoute } from "@/app/api/documents/[uuid]/route";
 import { POST as approveProposalRoute } from "@/app/api/proposals/[uuid]/approve/route";
@@ -190,6 +195,16 @@ function installUiFetch() {
         : {}),
     });
     const parts = url.pathname.split("/").filter(Boolean);
+    if (parts[0] === "api" && parts[1] === "document-types") {
+      if (!parts[2]) {
+        if (method === "GET") return listGlobalTypesRoute(request, { params: Promise.resolve({}) });
+        if (method === "POST") return createGlobalTypeRoute(request, { params: Promise.resolve({}) });
+      } else {
+        const context = { params: Promise.resolve({ typeUuid: parts[2] }) };
+        if (method === "PATCH") return updateGlobalTypeRoute(request, context);
+        if (method === "DELETE") return deleteGlobalTypeRoute(request, context);
+      }
+    }
     if (parts[0] === "api" && parts[1] === "projects" && parts[3] === "document-types") {
       if (!parts[4]) {
         if (method === "GET") return listTypesRoute(request, projectContext(parts[2]));
@@ -699,14 +714,14 @@ describe("custom document types end-to-end", () => {
     );
     expect(restChangeToDisabled.status).toBe(400);
     const restChangeBody = await json(restChangeToDisabled);
-    expect(String((restChangeBody.error as { message: string }).message)).toContain("disabled for this project");
+    expect(String((restChangeBody.error as { message: string }).message)).toContain("disabled; enable it in workspace Settings");
 
     const mcpChangeToDisabled = await writerTools.chorus_pm_update_document.handler({
       documentUuid: builtInDoc.uuid,
       type: "lifecycle_type",
     });
     expect(mcpChangeToDisabled.isError).toBe(true);
-    expect(mcpChangeToDisabled.content[0].text).toContain("disabled for this project");
+    expect(mcpChangeToDisabled.content[0].text).toContain("disabled; enable it in workspace Settings");
 
     // Proposal drafts: one custom type disabled, another deleted after drafting.
     const disabledDraftType = await createType("draft_disabled", "Draft Disabled");
@@ -845,14 +860,14 @@ describe("custom document types end-to-end", () => {
       entityContext(builtInDoc.uuid as string),
     );
     expect(changeToDeleted.status).toBe(400);
-    expect(String(((await json(changeToDeleted)).error as { message: string }).message)).toContain("not registered for this project");
+    expect(String(((await json(changeToDeleted)).error as { message: string }).message)).toContain("not registered in workspace Settings");
 
     const mcpChangeToDeleted = await writerTools.chorus_pm_update_document.handler({
       documentUuid: builtInDoc.uuid,
       type: "to_delete_doc_type",
     });
     expect(mcpChangeToDeleted.isError).toBe(true);
-    expect(mcpChangeToDeleted.content[0].text).toContain("not registered for this project");
+    expect(mcpChangeToDeleted.content[0].text).toContain("not registered in workspace Settings");
 
     // Admin MCP approval path also surfaces the revalidation error (no materialization).
     await db.proposal.update({ where: { uuid: adminProposalUuid }, data: { status: "pending" } });
@@ -867,7 +882,7 @@ describe("custom document types end-to-end", () => {
     expect(String((adminApproveError as Error).message)).toContain("Admin draft with disabled type");
   });
 
-  it("denies cross-project and cross-company access through REST and MCP, and enforces viewer read-only (403 / permission gate)", async () => {
+  it("shares types across projects, keeps cross-company isolation, and enforces viewer read-only (403 / permission gate)", async () => {
     installUiFetch();
     const writerTools = registerMcp(writerMcpAuth);
     const viewerWriterTools = registerMcp(viewerWriterMcpAuth);
@@ -891,37 +906,49 @@ describe("custom document types end-to-end", () => {
     );
     const tenantDoc = (await json(createdDoc)).data as Record<string, unknown>;
 
-    // Cross-project: editor can access project B, but cannot read/update/delete project A's type through project B routes.
+    // Cross-project: the compatibility routes resolve the same shared type.
+    // Updating it through project B is intentional; deleting it is still blocked
+    // because the document in project A uses the company-wide key.
     setAuth(editorAuth);
     expect((await getTypeRoute(
       makeRequest(`/api/projects/${projectB}/document-types/${createdType.uuid}`),
       typeContext(projectB, createdType.uuid as string),
-    )).status).toBe(404);
+    )).status).toBe(200);
     expect((await updateTypeRoute(
       makeRequest(`/api/projects/${projectB}/document-types/${createdType.uuid}`, {
         method: "PATCH",
-        body: { label: "Hijacked" },
+        body: { label: "Shared Tenant Type" },
       }),
       typeContext(projectB, createdType.uuid as string),
-    )).status).toBe(404);
-    expect((await deleteTypeRoute(
+    )).status).toBe(200);
+    expect((await createTypeRoute(
+      makeRequest(`/api/projects/${projectB}/document-types`, {
+        method: "POST",
+        body: { key: "tenant_type", label: "Duplicate", purpose: "Company-wide duplicate" },
+      }),
+      projectContext(projectB),
+    )).status).toBe(409);
+    const crossDelete = await deleteTypeRoute(
       makeRequest(`/api/projects/${projectB}/document-types/${createdType.uuid}`, { method: "DELETE" }),
       typeContext(projectB, createdType.uuid as string),
-    )).status).toBe(404);
-    // Cross-project MCP management/read cannot reach it through project B either.
+    );
+    expect(crossDelete.status).toBe(409);
+    expect(((await json(crossDelete)).error as { details: { usageCount: number } }).details.usageCount).toBe(1);
+
+    const mcpCrossList = parseToolJson(await writerTools.chorus_get_document_types.handler({ projectUuid: projectB }));
+    expect((mcpCrossList.documentTypes as Array<Record<string, unknown>>).some((type) => type.key === "tenant_type")).toBe(true);
     const mcpCrossUpdate = await writerTools.chorus_pm_update_document_type.handler({
       projectUuid: projectB,
       typeUuid: createdType.uuid,
-      label: "Hijacked MCP",
+      label: "Shared Tenant Type MCP",
     });
-    expect(mcpCrossUpdate.isError).toBe(true);
-    expect(mcpCrossUpdate.content[0].text).toContain("Document type not found");
+    expect(mcpCrossUpdate.isError).toBeUndefined();
     const mcpCrossDelete = await writerTools.chorus_pm_delete_document_type.handler({
       projectUuid: projectB,
       typeUuid: createdType.uuid,
     });
     expect(mcpCrossDelete.isError).toBe(true);
-    expect(mcpCrossDelete.content[0].text).toContain("Document type not found");
+    expect(mcpCrossDelete.content[0].text).toContain("used by 1 document");
 
     // Cross-company: foreign company user cannot read/create project A types through REST.
     setAuth(otherAuth);

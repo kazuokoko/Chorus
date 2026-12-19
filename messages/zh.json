@@ -485,7 +485,7 @@
     },
     "documentTypes": {
       "title": "文档类型",
-      "description": "管理此项目可用的自定义文档类型。内置类型是固定的，无法编辑或删除。",
+      "description": "管理此工作区中所有项目共用的自定义文档类型。内置类型是固定的，无法编辑或删除。",
       "readOnlyHint": "您对文档类型只有只读权限。",
       "loading": "正在加载文档类型...",
       "loadFailed": "无法加载文档类型。",
@@ -496,7 +496,7 @@
       "builtInLocked": "内置类型已锁定",
       "disabledBadge": "已停用",
       "emptyTitle": "还没有自定义文档类型",
-      "emptyDescription": "添加自定义类型，以在内置类型之外对项目文档进行分类。",
+      "emptyDescription": "添加一次自定义类型，即可在所有项目中以内置类型之外的方式对文档进行分类。",
       "addType": "添加类型",
       "edit": "编辑",
       "editTitle": "编辑文档类型",
@@ -514,7 +514,7 @@
       "keyRequired": "请输入此文档类型的键。",
       "keyFormat": "请使用 1–32 个字符：小写字母、数字或下划线，并以字母开头。",
       "keyReserved": "此键保留给内置或系统文档类型。",
-      "keyDuplicate": "项目中已存在使用此键的文档类型。",
+      "keyDuplicate": "工作区中已存在使用此键的文档类型。",
       "labelLabel": "显示标签",
       "labelPlaceholder": "例如 集成需求",
       "labelRequired": "请输入显示标签。",
@@ -527,7 +527,7 @@
       "enabledDescription": "启用后，该类型会出现在新建文档选项中。停用后现有文档仍保持可见。",
       "previewLabel": "预览",
       "createTitle": "添加文档类型",
-      "createDescription": "创建一个项目级文档类型，包含键、标签、用途和展示元数据。",
+      "createDescription": "创建一个所有项目共用的工作区文档类型，包含键、标签、用途和展示元数据。",
       "createType": "创建类型",
       "saveType": "保存类型",
       "saveFailed": "无法保存文档类型。",
@@ -2648,8 +2648,7 @@
     "elaborationReadOnly": "你只有查看权限，无法回答这些问题。",
     "tabs": {
       "general": "常规",
-      "access": "访问权限",
-      "documentTypes": "文档类型"
+      "access": "访问权限"
     },
     "loading": "正在加载访问设置...",
     "loadFailed": "无法加载访问设置。",

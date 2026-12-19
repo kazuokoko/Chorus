@@ -1,6 +1,6 @@
 // Shared document-type catalog contract and presentation helpers.
 //
-// Built-in types are fixed system types defined in code. Project-scoped custom
+// Built-in types are fixed system types defined in code. Workspace-scoped custom
 // types are stored in ProjectDocumentType and loaded once per request; this
 // module is client-safe (no Prisma/server imports) so both server components
 // and client dialogs/panels resolve the exact same presentation metadata.
@@ -435,7 +435,7 @@ export function resolveDocumentTypePresentation(
  * Tạo danh sách lựa chọn cho màn tạo/sửa: built-in hợp lệ (không gồm `report`)
  * theo thứ tự chuẩn, sau đó là custom type đang bật.
  *
- * @param customTypes Project custom type rows. / Các custom type của project.
+ * @param customTypes Workspace custom type rows. / Các custom type của workspace.
  * @param allowedBuiltIns Built-in keys allowed on this surface. / Các built-in được phép trên surface này.
  * @returns Effective selectable type presentations. / Danh sách type hiệu lực có thể chọn.
  */
@@ -453,7 +453,7 @@ export function getDocumentTypeChoices(
 
 /**
  * All manual-authorship surfaces expose the same complete effective catalog:
- * every non-report built-in plus every enabled project custom type. Keeping the
+ * every non-report built-in plus every enabled workspace custom type. Keeping the
  * per-surface keys preserves the existing call-site contract while preventing
  * type availability from depending on which dialog the user opened.
  */
@@ -476,7 +476,7 @@ export const DOCUMENT_TYPE_CHOICES_BY_SURFACE = {
  * Custom type đã disable vẫn hiện nếu còn tài liệu, còn khóa legacy chưa đăng
  * ký chỉ thêm khi vẫn có tài liệu đang dùng.
  *
- * @param customTypes Project custom type rows, including disabled rows. / Custom type của project, gồm cả row đã disable.
+ * @param customTypes Workspace custom type rows, including disabled rows. / Custom type của workspace, gồm cả row đã disable.
  * @param typeCounts Current document counts keyed by raw type. / Số lượng tài liệu hiện tại theo type thô.
  * @returns Non-empty filter entries in catalog order followed by legacy keys. / Entry filter có tài liệu theo thứ tự catalog rồi đến khóa legacy.
  */

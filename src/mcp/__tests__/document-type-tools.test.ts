@@ -391,14 +391,14 @@ describe("document create/update/filter and draft tools accept custom types", ()
     );
 
     mockDocumentService.assertDocumentTypeAllowedForFilter.mockRejectedValueOnce(
-      new ApiError("VALIDATION_ERROR", "Document type 'runbook' is disabled for this project; enable it in project settings or choose another type", 400),
+      new ApiError("VALIDATION_ERROR", "Document type 'runbook' is disabled; enable it in workspace Settings or choose another type", 400),
     );
     const rejected = await tools.chorus_get_documents.handler({
       projectUuid: PROJECT,
       type: "runbook",
     });
     expect(rejected.isError).toBe(true);
-    expect(rejected.content[0].text).toContain("disabled for this project");
+    expect(rejected.content[0].text).toContain("disabled; enable it in workspace Settings");
   });
 
   it("draft tools pass custom types to the proposal service and surface validation errors", async () => {

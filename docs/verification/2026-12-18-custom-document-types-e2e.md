@@ -3,6 +3,11 @@
 Evidence for task `caf50672-d239-4889-a7f4-f81a8e3a8dab` — end-to-end verification
 for project-scoped custom document types.
 
+> **Superseded scope note (2026-12-19):** this file is historical evidence for
+> the original project-scoped implementation. Custom document types are now
+> workspace-wide, managed from global Settings and shared by every project;
+> cross-project isolation assertions below describe the pre-global behavior.
+
 ## 1. Integration branch / worktree
 
 | Item | Value |

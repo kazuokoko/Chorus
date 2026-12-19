@@ -10,7 +10,7 @@ vi.mock("@/hooks/use-progress-router", () => ({
 }));
 
 vi.mock("next-intl", async () => {
-  const en = (await import("../../../../../../../messages/en.json")).default as Record<
+  const en = (await import("../../../../../messages/en.json")).default as Record<
     string,
     unknown
   >;
@@ -41,7 +41,7 @@ vi.mock("next-intl", async () => {
   };
 });
 
-import { DocumentTypesTab } from "../document-types-tab";
+import { DocumentTypesSettings } from "../document-types-settings";
 import { DocumentTypesProvider } from "@/contexts/document-types-context";
 import type { ProjectDocumentType } from "@/lib/document-types";
 
@@ -77,12 +77,12 @@ function jsonResponse(body: unknown, status = 200) {
 function renderTab(canManage = true, initialTypes: ProjectDocumentType[] = []) {
   return render(
     <DocumentTypesProvider customTypes={initialTypes}>
-      <DocumentTypesTab projectUuid="project-1" canManage={canManage} />
+      <DocumentTypesSettings canManage={canManage} />
     </DocumentTypesProvider>,
   );
 }
 
-describe("DocumentTypesTab", () => {
+describe("DocumentTypesSettings", () => {
   beforeEach(() => {
     refresh.mockReset();
     Element.prototype.hasPointerCapture = Element.prototype.hasPointerCapture ?? vi.fn();
@@ -106,7 +106,7 @@ describe("DocumentTypesTab", () => {
     renderTab(true, [runbook, integration]);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      "/api/projects/project-1/document-types?includeDisabled=true",
+      "/api/document-types?includeDisabled=true",
       expect.objectContaining({ cache: "no-store" }),
     ));
 
@@ -176,7 +176,7 @@ describe("DocumentTypesTab", () => {
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/projects/project-1/document-types",
+        "/api/document-types",
         expect.objectContaining({
           method: "POST",
           body: expect.stringContaining('"key":"ops_runbook"'),
@@ -228,7 +228,7 @@ describe("DocumentTypesTab", () => {
     fireEvent.change(screen.getByLabelText(/Purpose/), { target: { value: "Another purpose" } });
     await user.click(screen.getByRole("button", { name: "Create type" }));
     expect(await screen.findByText(
-      "A document type with this key already exists in the project.",
+      "A document type with this key already exists in the workspace.",
     )).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
 
@@ -240,7 +240,7 @@ describe("DocumentTypesTab", () => {
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
-        "/api/projects/project-1/document-types/type-runbook",
+        "/api/document-types/type-runbook",
         expect.objectContaining({ method: "PATCH" }),
       ),
     );

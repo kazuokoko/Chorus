@@ -95,7 +95,7 @@ const priorityColors: Record<string, { bg: string; text: string }> = {
   low: { bg: "bg-secondary", text: "text-muted-foreground" },
 };
 
-// Document type presentation resolved from built-ins + project custom types.
+// Document type presentation resolved from built-ins + workspace custom types.
 
 // ===== DAG View Components =====
 

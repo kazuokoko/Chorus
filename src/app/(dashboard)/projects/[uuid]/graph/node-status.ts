@@ -45,7 +45,7 @@ import {
 export interface NodeStatusVisual {
   /** Full i18n key — pass directly to t() (e.g. `useTranslations()` root). */
   labelKey: string;
-  /** Literal label for project custom document types (bypasses i18n). */
+  /** Literal label for workspace custom document types (bypasses i18n). */
   label?: string;
   /** Tailwind classes for the DOM badge (`bg-[#..] text-[#..]`). */
   colorClass: string;

@@ -4,7 +4,7 @@ description: Chorus Feature workflow — claim ideas, run elaboration rounds, an
 license: AGPL-3.0
 metadata:
   author: chorus
-  version: "0.26.2"
+  version: "0.27.0"
   category: project-management
   mcp_server: chorus
 ---

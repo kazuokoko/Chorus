@@ -1,6 +1,6 @@
 {
   "name": "@chorus-aidlc/chorus",
-  "version": "0.26.2",
+  "version": "0.27.0",
   "description": "The Agent Harness for AI-Human Collaboration — session lifecycle, task state, sub-agent orchestration, observability, and failure recovery",
   "homepage": "https://github.com/Chorus-AIDLC/Chorus",
   "repository": {
@@ -159,7 +159,10 @@
   },
   "pnpm": {
     "overrides": {
-      "dompurify@3": "3.4.17",
+      "dompurify@3": "3.5.1",
+      "cross-spawn@7": "7.1.1",
+      "effect@3": "3.22.6",
+      "vite@8": "8.3.8",
       "docx": "9.6.1",
       "shiki": "^4.1.0",
       "postcss@8": "8.5.28",

@@ -1,4 +1,4 @@
-// Custom project document type validation in document write/read-filter paths.
+// Custom workspace document type validation in document write/read-filter paths.
 // Covers: enabled custom acceptance, normalization, strict rejection
 // (unknown/malformed/reserved/disabled/system report), unchanged-type update
 // behavior for disabled/deleted registry rows, report protection and query count.
@@ -108,7 +108,7 @@ beforeEach(() => {
 });
 
 describe("createDocument — custom document types", () => {
-  it("accepts an enabled custom type, normalizes the key, and reads the project catalog once", async () => {
+  it("accepts an enabled custom type, normalizes the key, and reads the workspace catalog once", async () => {
     mockPrisma.projectDocumentType.findMany.mockResolvedValue([customRow()]);
     mockPrisma.document.create.mockResolvedValue(
       makeDocRecord({ type: "integration_req" }),
@@ -132,12 +132,12 @@ describe("createDocument — custom document types", () => {
     expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledTimes(1);
     expect(mockPrisma.projectDocumentType.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { companyUuid, projectUuid },
+        where: { companyUuid },
       }),
     );
   });
 
-  it("accepts built-in types without a project catalog query", async () => {
+  it("accepts built-in types without a workspace catalog query", async () => {
     mockPrisma.document.create.mockResolvedValue(makeDocRecord({ type: "prd" }));
 
     const result = await createDocument({
@@ -158,10 +158,10 @@ describe("createDocument — custom document types", () => {
     ]);
 
     for (const [type, pattern] of [
-      ["missing_type", /not registered for this project/i],
+      ["missing_type", /not registered in workspace Settings/i],
       ["Bad Key!", /Invalid document type/i],
       ["report", /system-authored/i],
-      ["runbook", /disabled for this project/i],
+      ["runbook", /disabled; enable it in workspace Settings/i],
     ] as const) {
       await expect(
         createDocument({
@@ -248,8 +248,8 @@ describe("updateDocument — unchanged-type edits vs type changes", () => {
     ]);
 
     for (const [type, pattern] of [
-      ["disabled_type", /disabled for this project/i],
-      ["deleted_type", /not registered for this project/i],
+      ["disabled_type", /disabled; enable it in workspace Settings/i],
+      ["deleted_type", /not registered in workspace Settings/i],
       ["Bad Key!", /Invalid document type/i],
       ["report", /system-authored/i],
     ] as const) {
@@ -344,7 +344,7 @@ describe("importExternalDocument, createDocumentFromProposal and filter validati
         createdByUuid,
         { type: "unknown_type", title: "Draft", content: "Content" },
       ),
-    ).rejects.toThrow(/not registered for this project/i);
+    ).rejects.toThrow(/not registered in workspace Settings/i);
   });
 
   it("filter validation allows report/built-ins/enabled or disabled custom and rejects unknown/malformed", async () => {
@@ -363,7 +363,7 @@ describe("importExternalDocument, createDocumentFromProposal and filter validati
     await expect(assertDocumentTypeAllowedForFilter(companyUuid, projectUuid, "runbook"))
       .resolves.toMatchObject({ key: "runbook", builtIn: false });
     await expect(assertDocumentTypeAllowedForFilter(companyUuid, projectUuid, "missing_type"))
-      .rejects.toThrow(/not registered for this project/i);
+      .rejects.toThrow(/not registered in workspace Settings/i);
     await expect(assertDocumentTypeAllowedForFilter(companyUuid, projectUuid, "Bad Key!"))
       .rejects.toThrow(/Invalid document type/i);
   });

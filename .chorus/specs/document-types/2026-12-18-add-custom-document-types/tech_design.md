@@ -5,6 +5,8 @@ proposalUuid: 37245fd3-08f8-4d07-87bb-359643030112
 documentUuid:
 ---
 
+> **Superseded scope note (2026-12-19):** this document records the original project-scoped design. The active specification in `../spec.md` supersedes it: custom types are workspace-wide, managed from global Settings, with legacy project-scoped API paths retained only as compatibility wrappers.
+
 # Tech Design: Custom Project Document Types
 
 ## Approach

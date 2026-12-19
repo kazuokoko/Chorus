@@ -432,14 +432,14 @@ Product/development behavior is unchanged: eligible → online, development reop
 
 ### chorus_get_document_types
 
-**Description**: List the document-type catalog for a project. By default this returns the effective catalog — fixed built-in types plus enabled project custom types — with `key`, `label`, `purpose`, presentation metadata (`color`, `icon`, `sortOrder`), `enabled`, and `builtIn` flags. Use it before choosing a Document or Proposal document-draft type; classify documents by the type's purpose rather than assuming only the built-in taxonomy.
+**Description**: List the workspace document-type catalog shared by every project. By default this returns the effective catalog — fixed built-in types plus enabled workspace custom types — with `key`, `label`, `purpose`, presentation metadata (`color`, `icon`, `sortOrder`), `enabled`, and `builtIn` flags. `projectUuid` remains required for backward-compatible authorization/context, but it does not scope the catalog. Use the catalog before choosing a Document or Proposal document-draft type; classify documents by the type's purpose rather than assuming only the built-in taxonomy.
 
 **Required Permission**: `document:read`
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| projectUuid | string | Yes | Project UUID |
+| projectUuid | string | Yes | Project UUID for backward-compatible authorization/context; the returned catalog is workspace-wide |
 | includeDisabled | boolean | No | Include disabled custom rows for management/history resolution (default `false`) |
 
 **Output**: `{ "documentTypes": [...] }`
@@ -1563,14 +1563,14 @@ logical agent without emitting a duplicate `assigned` Activity.
 
 ### chorus_pm_create_document_type
 
-**Description**: Create a custom project document type with a stable lowercase key, display label, purpose, optional presentation metadata, ordering, and enabled state. Built-in/system keys are reserved and duplicate keys return a conflict.
+**Description**: Create a custom workspace document type shared by every project with a stable lowercase key, display label, purpose, optional presentation metadata, ordering, and enabled state. Built-in/system keys are reserved and duplicate keys return a conflict.
 
 **Required Permission**: `document:write`
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| projectUuid | string | Yes | Project UUID |
+| projectUuid | string | Yes | Project UUID for backward-compatible authorization/context; the type catalog itself is workspace-wide |
 | key | string | Yes | Custom key matching `^[a-z][a-z0-9_]{0,31}$` after trim/lowercase |
 | label | string | Yes | Display label |
 | purpose | string | Yes | Purpose shown to humans and agents |
@@ -1583,14 +1583,14 @@ logical agent without emitting a duplicate `assigned` Activity.
 
 ### chorus_pm_update_document_type
 
-**Description**: Update a custom project document type's label, purpose, presentation metadata, ordering, or enabled state. Keys are stable and cannot be changed; built-in types are fixed and not editable.
+**Description**: Update a custom workspace document type's label, purpose, presentation metadata, ordering, or enabled state. Keys are stable and cannot be changed; built-in types are fixed and not editable.
 
 **Required Permission**: `document:write`
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| projectUuid | string | Yes | Project UUID |
+| projectUuid | string | Yes | Project UUID for backward-compatible authorization/context; the type catalog itself is workspace-wide |
 | typeUuid | string | Yes | Custom document type UUID |
 | key | string | No | Optional key echo; a different key is rejected because keys are immutable |
 | label | string | No | New display label |
@@ -1604,14 +1604,14 @@ logical agent without emitting a duplicate `assigned` Activity.
 
 ### chorus_pm_delete_document_type
 
-**Description**: Delete an unused custom project document type. A type still used by project Documents is rejected with `409 Conflict` carrying `usageCount` and a hint to disable it instead.
+**Description**: Delete an unused custom workspace document type. A type still used by Documents in any project is rejected with `409 Conflict` carrying `usageCount` and a hint to disable it instead.
 
 **Required Permission**: `document:write`
 
 **Input**:
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| projectUuid | string | Yes | Project UUID |
+| projectUuid | string | Yes | Project UUID for backward-compatible authorization/context; the type catalog itself is workspace-wide |
 | typeUuid | string | Yes | Custom document type UUID |
 
 **Output**: `{ "deleted": true, "uuid": "...", "key": "..." }`

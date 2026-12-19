@@ -1,4 +1,4 @@
-// Server-only loader for a project's custom document type catalog.
+// Server-only loader for the shared custom document type catalog.
 // Wrapped in React cache so layout + page share ONE request-scoped registry
 // read (the service itself also memoizes within the request context).
 

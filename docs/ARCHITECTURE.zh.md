@@ -876,19 +876,19 @@ model Task {
 - Proposal 的产物（PRD、技术设计等）
 - `companyUuid`: 所属公司 UUID
 - `projectUuid`: 所属项目 UUID
-- `type`: built-in key（`prd`、`spec`、`tech_design`、`adr`、`guide`、`design`、`note`、`other` 或系统生成的 `report`）或 `ProjectDocumentType` 中的项目自定义 key；普通创建/改类型接受所有非 `report` built-in 和已启用 custom type，filter 可使用已禁用的已注册 custom type 以继续查找历史文档
+- `type`: built-in key（`prd`、`spec`、`tech_design`、`adr`、`guide`、`design`、`note`、`other` 或系统生成的 `report`）或 `ProjectDocumentType` 中的工作区自定义 key；普通创建/改类型接受所有非 `report` built-in 和已启用 custom type，filter 可使用已禁用的已注册 custom type 以继续查找历史文档
 - `content`: Markdown 格式内容
 - `version`: 版本号
 - `proposalUuid`: 来源 Proposal UUID（可追溯）
 - `createdByUuid`: 创建者 UUID
 
-#### ProjectDocumentType（项目文档类型）
-- 项目级自定义文档类型注册表，可在 Project Settings、REST 和 MCP 中管理
-- `key`：trim/lowercase 后的机器 key，匹配 `^[a-z][a-z0-9_]{0,31}$`，项目内唯一且不能碰撞 built-in key
+#### ProjectDocumentType（工作区文档类型）
+- 工作区级自定义文档类型注册表，可在全局 Settings、REST 和 MCP 中管理，并由公司内所有项目共用
+- `key`：trim/lowercase 后的机器 key，匹配 `^[a-z][a-z0-9_]{0,31}$`，公司内唯一且不能碰撞 built-in key
 - `label`/`purpose`：给人类和 agent 的分类说明，在选择器与 MCP catalog 中展示
 - `color`/`icon`/`sortOrder`：UI filter、picker、badge 共用的展示与排序元数据
 - `enabled`：退役开关；禁用后不再出现在新文档选择中，但历史文档仍可渲染和过滤
-- 删除仍被项目文档引用的类型会返回 `409`、`usageCount` 和禁用提示，不会级联删除或制造孤儿数据
+- 删除仍被任一项目文档引用的类型会返回 `409`、`usageCount` 和禁用提示，不会级联删除或制造孤儿数据
 
 #### Task（任务）
 - Proposal 的产物或人工创建，可被 Agent/人类分配执行

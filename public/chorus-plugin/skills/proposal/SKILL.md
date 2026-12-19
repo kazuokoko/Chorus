@@ -4,7 +4,7 @@ description: Chorus Proposal workflow — create proposals with document and tas
 license: AGPL-3.0
 metadata:
   author: chorus
-  version: "0.26.2"
+  version: "0.27.0"
   category: project-management
   mcp_server: chorus
 ---
@@ -132,7 +132,7 @@ chorus_pm_add_document_draft({
 })
 ```
 
-**Document types:** before drafting, call `chorus_get_document_types` for the project and choose from the returned effective catalog. Built-ins commonly include `prd`, `tech_design`, `adr`, `spec`, `guide`, `design`, `note`, and `other`; projects may add enabled custom types. Use each type's `purpose` to classify the document correctly. Never use system-authored `report` or a disabled/unknown key.
+**Document types:** before drafting, call `chorus_get_document_types` with the project context and choose from the returned workspace-wide effective catalog. Built-ins commonly include `prd`, `tech_design`, `adr`, `spec`, `guide`, `design`, `note`, and `other`; the workspace may add enabled custom types shared by every project. Use each type's `purpose` to classify the document correctly. Never use system-authored `report` or a disabled/unknown key.
 
 ### Step 3: Add Task Drafts
 

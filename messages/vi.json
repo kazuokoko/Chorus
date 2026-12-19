@@ -485,7 +485,7 @@
     },
     "documentTypes": {
       "title": "Loại tài liệu",
-      "description": "Quản lý các loại tài liệu tùy chỉnh của dự án này. Các loại tích hợp sẵn được cố định, không thể sửa hoặc xóa.",
+      "description": "Quản lý các loại tài liệu tùy chỉnh dùng chung cho mọi dự án trong workspace này. Các loại tích hợp sẵn được cố định, không thể sửa hoặc xóa.",
       "readOnlyHint": "Bạn chỉ có quyền xem loại tài liệu.",
       "loading": "Đang tải loại tài liệu...",
       "loadFailed": "Không thể tải loại tài liệu.",
@@ -496,7 +496,7 @@
       "builtInLocked": "Loại tích hợp sẵn được khóa",
       "disabledBadge": "Đã tắt",
       "emptyTitle": "Chưa có loại tài liệu tùy chỉnh",
-      "emptyDescription": "Thêm loại tùy chỉnh để phân loại tài liệu dự án ngoài các loại tích hợp sẵn.",
+      "emptyDescription": "Chỉ cần thêm loại tùy chỉnh một lần để phân loại tài liệu ở mọi dự án ngoài các loại tích hợp sẵn.",
       "addType": "Thêm loại",
       "edit": "Sửa",
       "editTitle": "Sửa loại tài liệu",
@@ -514,7 +514,7 @@
       "keyRequired": "Nhập khóa cho loại tài liệu này.",
       "keyFormat": "Dùng 1–32 ký tự: chữ thường, chữ số hoặc dấu gạch dưới, bắt đầu bằng chữ cái.",
       "keyReserved": "Khóa này được dành riêng cho loại tài liệu tích hợp sẵn hoặc hệ thống.",
-      "keyDuplicate": "Đã tồn tại loại tài liệu với khóa này trong dự án.",
+      "keyDuplicate": "Đã tồn tại loại tài liệu với khóa này trong workspace.",
       "labelLabel": "Nhãn hiển thị",
       "labelPlaceholder": "ví dụ: Yêu cầu tích hợp",
       "labelRequired": "Nhập nhãn hiển thị.",
@@ -527,7 +527,7 @@
       "enabledDescription": "Loại đang bật sẽ hiển thị trong lựa chọn tạo tài liệu mới. Tài liệu hiện có vẫn hiển thị sau khi tắt.",
       "previewLabel": "Xem trước",
       "createTitle": "Thêm loại tài liệu",
-      "createDescription": "Tạo loại tài liệu của dự án với khóa, nhãn, mục đích và thông tin trình bày.",
+      "createDescription": "Tạo loại tài liệu workspace dùng chung cho mọi dự án với khóa, nhãn, mục đích và thông tin trình bày.",
       "createType": "Tạo loại",
       "saveType": "Lưu loại",
       "saveFailed": "Không thể lưu loại tài liệu.",
@@ -2648,8 +2648,7 @@
     "elaborationReadOnly": "Bạn chỉ có quyền xem nên không thể trả lời các câu hỏi này.",
     "tabs": {
       "general": "Chung",
-      "access": "Quyền truy cập",
-      "documentTypes": "Loại tài liệu"
+      "access": "Quyền truy cập"
     },
     "loading": "Đang tải cài đặt quyền truy cập...",
     "loadFailed": "Không thể tải cài đặt quyền truy cập.",

@@ -485,7 +485,7 @@
     },
     "documentTypes": {
       "title": "Document types",
-      "description": "Manage custom document types available in this project. Built-in types are fixed and cannot be edited or deleted.",
+      "description": "Manage custom document types shared by every project in this workspace. Built-in types are fixed and cannot be edited or deleted.",
       "readOnlyHint": "You have read-only access to document types.",
       "loading": "Loading document types...",
       "loadFailed": "Document types could not be loaded.",
@@ -496,7 +496,7 @@
       "builtInLocked": "Built-in types are locked",
       "disabledBadge": "Disabled",
       "emptyTitle": "No custom document types yet",
-      "emptyDescription": "Add a custom type to classify project documents beyond the built-in types.",
+      "emptyDescription": "Add a custom type once to classify documents in every project beyond the built-in types.",
       "addType": "Add type",
       "edit": "Edit",
       "editTitle": "Edit document type",
@@ -514,7 +514,7 @@
       "keyRequired": "Enter a key for this document type.",
       "keyFormat": "Use 1–32 characters: lowercase letters, digits or underscores, starting with a letter.",
       "keyReserved": "This key is reserved for a built-in or system document type.",
-      "keyDuplicate": "A document type with this key already exists in the project.",
+      "keyDuplicate": "A document type with this key already exists in the workspace.",
       "labelLabel": "Display label",
       "labelPlaceholder": "e.g. Integration requirements",
       "labelRequired": "Enter a display label.",
@@ -527,7 +527,7 @@
       "enabledDescription": "Enabled types appear in new document choices. Existing documents stay visible after disabling.",
       "previewLabel": "Preview",
       "createTitle": "Add document type",
-      "createDescription": "Create a project-scoped document type with a key, label, purpose, and presentation metadata.",
+      "createDescription": "Create a workspace document type shared by every project, with a key, label, purpose, and presentation metadata.",
       "createType": "Create type",
       "saveType": "Save type",
       "saveFailed": "Failed to save document type.",
@@ -2648,8 +2648,7 @@
     "elaborationReadOnly": "You have view-only access, so you can't answer these questions.",
     "tabs": {
       "general": "General",
-      "access": "Access",
-      "documentTypes": "Document types"
+      "access": "Access"
     },
     "loading": "Loading access settings...",
     "loadFailed": "Access settings could not be loaded.",
