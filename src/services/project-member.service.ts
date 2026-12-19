@@ -360,30 +360,22 @@ export async function removeMember(auth: AuthContext, projectUuid: string, userU
  * private → public (dormant). Optional name/description settings may be
  * applied in the same locked transaction.
  *
- * Legacy workflow fields (`documentFirstEnabled`, `defaultWorkflowType`) are
- * accepted in the settings payload for backward compatibility but ignored:
- * document_first is always available by permissions.
- *
  * @param auth - Caller context; must be allowed to change visibility.
  * @param projectUuid - Project UUID.
  * @param visibility - Target visibility.
  * @param confirmationToken - Optional preview token when required.
- * @param settings - Optional name/description update; deprecated workflow fields ignored.
+ * @param settings - Optional name/description update.
  * @returns `{ result: { uuid, visibility } }`.
  *
  * ---
- * Đổi visibility project (public ↔ private). Hai field workflow cũ được chấp
- * nhận để tương thích ngược nhưng bỏ qua hoàn toàn, không persist.
+ * Đổi visibility project (public ↔ private), có thể cập nhật kèm
+ * name/description trong cùng transaction.
  */
 export async function setVisibility(
   auth: AuthContext, projectUuid: string, visibility: ProjectVisibility, confirmationToken?: string,
   settings: {
     name?: string;
     description?: string | null;
-    /** @deprecated Accepted and ignored; document_first is always available by permission. */
-    documentFirstEnabled?: boolean;
-    /** @deprecated Accepted and ignored; workflow preselect is remembered per user in UI. */
-    defaultWorkflowType?: string;
   } = {},
 ) {
   if (!isProjectVisibility(visibility)) throw badRequest(`Invalid visibility: ${visibility}`);
@@ -391,7 +383,7 @@ export async function setVisibility(
   if (visibility === "private" && !principal) {
     throw badRequest("An agent without an owner cannot make a project private");
   }
-  // Allowlist persisted settings: deprecated workflow fields are ignored.
+  // Allowlist persisted settings.
   const resolvedSettings: { name?: string; description?: string | null } = {};
   if (settings.name !== undefined) resolvedSettings.name = settings.name;
   if (settings.description !== undefined) resolvedSettings.description = settings.description;

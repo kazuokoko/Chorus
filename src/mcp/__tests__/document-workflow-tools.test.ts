@@ -1,5 +1,8 @@
 // MCP permission / registration map + handler contract coverage for document-first tools.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { AgentAuthContext } from "@/types/auth";
 import type { Permission } from "@/lib/authz/types";
 
@@ -18,7 +21,7 @@ const mocks = vi.hoisted(() => {
       status: "draft",
     })),
     createReferences: vi.fn(async () => ({ errors: [] })),
-    startDocumentWorkflow: vi.fn(async () => ({ uuid: "run-new", status: "surveying" })),
+    startDocumentWorkflow: vi.fn(async (_params: Record<string, unknown>) => ({ uuid: "run-new", status: "surveying" })),
     recordDocumentSurvey: vi.fn(async () => ({ uuid: "run-1", status: "surveying" })),
     submitDocumentSurvey: vi.fn(async () => ({ uuid: "run-1", status: "survey_review" })),
     startDocumentWorkflowElaboration: vi.fn(async () => ({ uuid: "round-1", status: "pending_answers" })),
@@ -155,7 +158,12 @@ function makeAuth(permissions: Permission[], ownerUuid = "u-editor"): AgentAuthC
 }
 
 type CapturedTool = {
-  config: { inputSchema?: { safeParse: (v: unknown) => { success: boolean } } };
+  config: {
+    inputSchema?: {
+      shape?: Record<string, unknown>;
+      safeParse: (v: unknown) => { success: boolean; data?: Record<string, unknown> };
+    };
+  };
   handler: (args: Record<string, unknown>) => Promise<{
     content: Array<{ type: string; text: string }>;
     isError?: boolean;
@@ -370,26 +378,30 @@ describe("document-first MCP tool handlers", () => {
       }).success,
     ).toBe(false);
 
-    // Legacy gate fields are accepted (and ignored) for old clients.
-    expect(
-      tool.config.inputSchema!.safeParse({
-        projectUuid: "proj-pub",
-        documentUuid: "doc-pub",
-        surveyScope: "document_only",
-        documentFirstEnabled: false,
-        defaultWorkflowType: "idea_first",
-      }).success,
-    ).toBe(true);
+    const schema = tool.config.inputSchema!;
+    expect(Object.keys(schema.shape ?? {})).not.toContain("documentFirstEnabled");
+    expect(Object.keys(schema.shape ?? {})).not.toContain("defaultWorkflowType");
 
-    const result = await tool.handler({
+    // Measured unknown-key behavior: the old payload still parses, but Zod
+    // strips the removed legacy keys before the handler runs.
+    const parsedLegacy = schema.safeParse({
       projectUuid: "proj-pub",
       documentUuid: "doc-pub",
       surveyScope: "document_only",
       documentFirstEnabled: false,
       defaultWorkflowType: "idea_first",
     });
+    expect(parsedLegacy.success).toBe(true);
+    expect(parsedLegacy.data).toEqual({
+      projectUuid: "proj-pub",
+      documentUuid: "doc-pub",
+      surveyScope: "document_only",
+    });
+
+    const result = await tool.handler(parsedLegacy.data!);
     expect(result.isError).toBeUndefined();
-    expect(mocks.startDocumentWorkflow).toHaveBeenCalledWith(
+    const startArgs = mocks.startDocumentWorkflow.mock.calls.at(-1)?.[0];
+    expect(startArgs).toEqual(
       expect.objectContaining({
         companyUuid: "company-1",
         projectUuid: "proj-pub",
@@ -401,6 +413,8 @@ describe("document-first MCP tool handlers", () => {
         createdByUuid: "agent-1",
       }),
     );
+    expect(startArgs).not.toHaveProperty("documentFirstEnabled");
+    expect(startArgs).not.toHaveProperty("defaultWorkflowType");
 
     const missingInstance = await tool.handler({
       projectUuid: "proj-pub",
@@ -409,6 +423,46 @@ describe("document-first MCP tool handlers", () => {
       assigneeType: "agent_instance",
     });
     expect(missingInstance.isError).toBe(true);
+  });
+
+  it("exposes no legacy workflow fields in MCP tools/list and strips them on tools/call", async () => {
+    const server = new McpServer({ name: "legacy-contract-test", version: "0.0.1" });
+    registerPmTools(server, makeAuth(["document:write"]));
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const client = new Client({ name: "legacy-contract-client", version: "0.0.1" }, { capabilities: {} });
+    await client.connect(clientTransport);
+    try {
+      const list = await client.listTools();
+      const listed = list.tools.find((t) => t.name === "chorus_pm_start_document_workflow");
+      expect(listed).toBeDefined();
+      const properties = (listed!.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+      expect(properties).not.toHaveProperty("documentFirstEnabled");
+      expect(properties).not.toHaveProperty("defaultWorkflowType");
+
+      const result = await client.callTool({
+        name: "chorus_pm_start_document_workflow",
+        arguments: {
+          projectUuid: "proj-pub",
+          documentUuid: "doc-pub",
+          surveyScope: "document_only",
+          documentFirstEnabled: false,
+          defaultWorkflowType: "idea_first",
+        },
+      });
+      expect(result.isError).toBeFalsy();
+      const startArgs = mocks.startDocumentWorkflow.mock.calls.at(-1)?.[0];
+      expect(startArgs).toEqual(expect.objectContaining({
+        projectUuid: "proj-pub",
+        documentUuid: "doc-pub",
+        surveyScope: "document_only",
+      }));
+      expect(startArgs).not.toHaveProperty("documentFirstEnabled");
+      expect(startArgs).not.toHaveProperty("defaultWorkflowType");
+    } finally {
+      await client.close();
+      await server.close();
+    }
   });
 
   it("survey/elaboration write tools call their services and surface service errors", async () => {

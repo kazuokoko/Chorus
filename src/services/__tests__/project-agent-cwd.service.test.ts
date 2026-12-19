@@ -191,13 +191,14 @@ describe("project-agent cwd request service", () => {
       updatedAt: new Date(),
     });
 
+    // Legacy workflow keys are unknown to the service contract; callers that
+    // still send them are ignored and never reach the Prisma write.
     await updateProjectWithAgentCwds({
       companyUuid: "company-1",
       userUuid: "user-1",
       projectUuid: "project-1",
       name: "Updated",
       description: null,
-      // Deprecated workflow fields are accepted-and-ignored.
       documentFirstEnabled: false,
       defaultWorkflowType: "document_first",
       agentCwds: {
@@ -207,7 +208,7 @@ describe("project-agent cwd request service", () => {
         }],
         clears: ["agent-2"],
       },
-    });
+    } as Parameters<typeof updateProjectWithAgentCwds>[0]);
 
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
     expect(prismaMock.project.update).toHaveBeenCalledWith(expect.objectContaining({

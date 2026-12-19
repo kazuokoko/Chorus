@@ -126,18 +126,6 @@ export async function logProjectCreated(
 export interface ProjectUpdateParams {
   name?: string;
   description?: string | null;
-  /**
-   * @deprecated Document-first is always available by permission. Accepted for
-   * backward compatibility and ignored (never persisted as effective config).
-   * / Deprecated: document-first luôn khả dụng theo quyền; chỉ nhận và bỏ qua.
-   */
-  documentFirstEnabled?: boolean;
-  /**
-   * @deprecated Workflow preselect is remembered per user in the UI; accepted
-   * for backward compatibility and ignored.
-   * / Deprecated: preselect workflow do UI nhớ theo user; chỉ nhận và bỏ qua.
-   */
-  defaultWorkflowType?: string;
 }
 
 // List projects query
@@ -284,23 +272,16 @@ export async function createProject({
  * Update a project's editable settings (name/description), scoped by
  * companyUuid for multi-tenancy defense-in-depth.
  *
- * Legacy workflow fields (`documentFirstEnabled`, `defaultWorkflowType`) are
- * accepted-but-ignored: they are never persisted nor used as effective config.
- * project-level workflow defaults are deprecated because document_first is now
- * always available according to permissions.
- *
  * @param companyUuid - Owning company UUID.
  * @param uuid - Project UUID.
- * @param data - Settings update; deprecated workflow fields are ignored.
+ * @param data - Editable settings update.
  * @param auth - Optional caller context for management access checks.
- * @returns Updated project row (or existing row when only ignored fields were
+ * @returns Updated project row (or existing row when no editable fields were
  * sent), or null when the project does not exist in the company.
  * @throws ProjectNotFoundError / ProjectAccessDeniedError from lockProjectManagement.
  *
  * ---
  * Cập nhật cài đặt project (name/description), scope theo company.
- * Hai field workflow cũ (`documentFirstEnabled`, `defaultWorkflowType`) được
- * nhận nhưng bỏ qua hoàn toàn (không persist, không đọc làm config hiệu lực).
  */
 export async function updateProject(companyUuid: string, uuid: string, data: ProjectUpdateParams, auth?: AuthContext) {
   const project = await prisma.project.findFirst({
@@ -309,8 +290,7 @@ export async function updateProject(companyUuid: string, uuid: string, data: Pro
   });
   if (!project) return null;
 
-  // Explicit allowlist: never spread `data` directly so deprecated workflow
-  // fields cannot leak into Prisma writes.
+  // Explicit allowlist: never spread `data` directly into Prisma writes.
   const updateData: { name?: string; description?: string | null } = {};
   if (data.name !== undefined) updateData.name = data.name;
   if (data.description !== undefined) updateData.description = data.description;

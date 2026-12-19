@@ -2322,22 +2322,24 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
     });
   });
 
-  it("accepts and ignores deprecated project workflow-settings fields on update", async () => {
+  it("ignores unknown legacy project workflow keys on update (measured: no validation, no persistence)", async () => {
     const fx = await seedFixture("Settings", {
       documentFirstEnabled: true,
       defaultWorkflowType: "document_first",
     });
 
-    // Legacy workflow fields are accepted without validation errors but are
-    // never persisted or read as effective config; name/description still apply.
+    // Legacy workflow keys are unknown fields at the service layer: they do
+    // not error, are not persisted, and do not affect effective config;
+    // name/description still apply.
+    const legacyPayload = {
+      name: "Renamed Project",
+      documentFirstEnabled: false,
+      defaultWorkflowType: "idea_first",
+    };
     const updated = await projectService.updateProject(
       fx.companyUuid,
       fx.projectUuid,
-      {
-        name: "Renamed Project",
-        documentFirstEnabled: false,
-        defaultWorkflowType: "idea_first",
-      },
+      legacyPayload,
       fx.authUser,
     );
     expect(updated).toMatchObject({ name: "Renamed Project" });
@@ -2348,11 +2350,12 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
     expect(row.documentFirstEnabled).toBe(true);
     expect(row.defaultWorkflowType).toBe("document_first");
 
-    // A payload containing only deprecated fields is a no-op (no mutation).
+    // An unknown-key-only payload is a no-op (no mutation).
+    const legacyOnlyPayload = { documentFirstEnabled: false, defaultWorkflowType: "document_first" } as unknown as Parameters<typeof projectService.updateProject>[2];
     const unchanged = await projectService.updateProject(
       fx.companyUuid,
       fx.projectUuid,
-      { documentFirstEnabled: false, defaultWorkflowType: "document_first" },
+      legacyOnlyPayload,
       fx.authUser,
     );
     expect(unchanged).toMatchObject({ name: "Renamed Project" });

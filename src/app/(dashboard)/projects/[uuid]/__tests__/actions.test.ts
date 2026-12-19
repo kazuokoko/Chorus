@@ -50,7 +50,7 @@ describe("updateProjectAction", () => {
   });
 
   it.each([null, { type: "user", companyUuid: "other-company", actorUuid: "other-admin" }])(
-    "allowlists settings and preserves trusted identity despite extra caller properties: %j",
+    "ignores unknown legacy keys and preserves trusted identity despite extra caller properties: %j",
     async (untrustedAuth) => {
       const trustedAuth = { type: "user", companyUuid: "company-1", actorUuid: "user-1" };
       mocks.auth.mockResolvedValue(trustedAuth);
