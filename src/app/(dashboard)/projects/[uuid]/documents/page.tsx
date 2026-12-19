@@ -11,8 +11,9 @@ import { requireProjectPageAccess } from "../access-guard";
 import { CreateDocumentDialog } from "./create-document-dialog";
 import { AnimatedEmptyState } from "@/components/animated-empty-state";
 import { DocumentGrid } from "./document-grid";
-import { docTypeConfig } from "./doc-type-config";
 import { ImportExternalDocumentDialog } from "./import-external-document-dialog";
+import { loadProjectCustomDocumentTypes } from "../document-types-data";
+import { buildDocumentTypeCatalog } from "@/lib/document-types";
 
 interface PageProps {
   params: Promise<{ uuid: string }>;
@@ -26,6 +27,12 @@ export default async function DocumentsPage({ params, searchParams }: PageProps)
 
   // Access gate: unauthenticated → /login, no project access → 404
   const { auth } = await requireProjectPageAccess(projectUuid);
+
+  const customTypes = await loadProjectCustomDocumentTypes(
+    auth.companyUuid,
+    projectUuid,
+  );
+  const catalog = buildDocumentTypeCatalog(customTypes);
 
   // Get all Documents
   const { documents: allDocuments } = await listDocuments({
@@ -46,6 +53,16 @@ export default async function DocumentsPage({ params, searchParams }: PageProps)
     ? allDocuments
     : allDocuments.filter((doc) => doc.type === filter);
 
+  const filterTabs = catalog
+    .map((entry) => ({
+      key: entry.key,
+      label:
+        entry.label ??
+        (entry.labelKey ? t(entry.labelKey) : t("documents.typeOther")),
+      count: typeCounts[entry.key] || 0,
+    }))
+    .filter((entry) => entry.count > 0);
+
   return (
     <div className="p-4 md:p-8">
       {/* Header */}
@@ -55,8 +72,14 @@ export default async function DocumentsPage({ params, searchParams }: PageProps)
           <p className="mt-1 text-sm text-muted-foreground">{t("documents.subtitle")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <ImportExternalDocumentDialog projectUuid={projectUuid} />
-          <CreateDocumentDialog projectUuid={projectUuid} />
+          <ImportExternalDocumentDialog
+            projectUuid={projectUuid}
+            customTypes={customTypes}
+          />
+          <CreateDocumentDialog
+            projectUuid={projectUuid}
+            customTypes={customTypes}
+          />
         </div>
       </div>
 
@@ -67,17 +90,16 @@ export default async function DocumentsPage({ params, searchParams }: PageProps)
             {t("documents.all")} ({allDocuments.length})
           </Button>
         </Link>
-        {Object.entries(docTypeConfig).map(([type, config]) => {
-          const count = typeCounts[type] || 0;
-          if (count === 0) return null;
-          return (
-            <Link key={type} href={`/projects/${projectUuid}/documents?type=${type}`}>
-              <Button variant={filter === type ? "default" : "ghost"} size="sm">
-                {t(config.labelKey)} ({count})
-              </Button>
-            </Link>
-          );
-        })}
+        {filterTabs.map((entry) => (
+          <Link
+            key={entry.key}
+            href={`/projects/${projectUuid}/documents?type=${encodeURIComponent(entry.key)}`}
+          >
+            <Button variant={filter === entry.key ? "default" : "ghost"} size="sm">
+              {entry.label} ({entry.count})
+            </Button>
+          </Link>
+        ))}
       </div>
 
       {/* Documents Grid */}
@@ -89,11 +111,18 @@ export default async function DocumentsPage({ params, searchParams }: PageProps)
             </div>
             <h3 className="mb-2 text-lg font-medium text-foreground">{t("documents.noDocuments")}</h3>
             <p className="mb-6 max-w-sm text-sm text-muted-foreground">{t("documents.noDocumentsDesc")}</p>
-            <CreateDocumentDialog projectUuid={projectUuid} />
+            <CreateDocumentDialog
+              projectUuid={projectUuid}
+              customTypes={customTypes}
+            />
           </Card>
         </AnimatedEmptyState>
       ) : (
-        <DocumentGrid documents={filteredDocuments} projectUuid={projectUuid} />
+        <DocumentGrid
+          documents={filteredDocuments}
+          projectUuid={projectUuid}
+          customTypes={customTypes}
+        />
       )}
     </div>
   );

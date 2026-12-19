@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.25.0] - 2026-12-19
+
+### Added
+
+- **Document-first workflow**: Start development from internal or external documents, survey documents and optionally code, resolve conflicts through elaboration, normalize `tech_design`/`spec`, and materialize approved proposals and tasks with snapshot-backed audit and graph traceability.
+- **Project document types**: Added project-scoped custom document types across REST, MCP, validation, document UI, proposal drafts, filters and display, with disable/delete safeguards and approval-time revalidation.
+- **Conversation observability**: Persist tool events for Claude Code, Codex, and ACP agents, with expandable input/output blocks, truncation, project/agent/type/time filters, timeline search, highlighting, and previous/next navigation.
+- **Agent presence roster**: Added a full roster popup grouped by workgroup, agent type, or online status, with collapsible sections, search, an aggregate workgroups API, and remembered grouping mode.
+- **ACP daemon backends**: Added first-class OpenCode, Devin, Antigravity, and MyAgent support in daemon wake routing, agent setup, and localized install guidance.
+- **Vietnamese locale**: Added the full `vi` UI locale with parity coverage.
+- **Project agent team restrictions**: Project admins can assign personal agent teams to a project so only members of those teams process project work.
+- **Project Activity filtering**: Added activity filters, URL state, pagination, scoped filter options, and collapsible task detail sections.
+
+### Changed
+
+- **Install guidance**: Wake-capable agent setup now shows `--daemon-wake`, including dedicated Devin, Antigravity, and MyAgent tabs.
+- **Draft proposal lifecycle**: Draft proposals can now be closed consistently across REST, actions, MCP, and UI.
+
+### Fixed
+
+- **Tool-event redaction**: Secrets after escaped JSON newlines are redacted correctly in persisted and displayed tool input/output.
+- **Conversation project filter**: Project filter options load reliably, and project selection/reset work correctly on real conversation data.
+- **Bare-agent presence**: `project_fixed` presence matching now uses host and cwd consistently.
+- **Activity filters**: Fixed action labels, pagination, UUID search, locale parity, and theme polish regressions.
+
+### Plugin
+
+- **Versions**: Upgrade all seven plugins and four coordinated npm packages to `0.25.0`.
+- **ACP tool capture**: Plugin and daemon capture paths record structured tool events for Claude Code, Codex, and ACP stdio backends with bounded payloads and secret redaction.
+
+---
+
 ## [0.24.1] - 2026-11-14
 
 ### Added

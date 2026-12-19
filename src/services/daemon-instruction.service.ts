@@ -61,6 +61,7 @@ import {
   SessionUnboundError,
   STALE_THRESHOLD_MS,
   type SessionView,
+  type SessionListFilters,
   type TurnView,
 } from "@/services/daemon-session.service";
 import {
@@ -1241,8 +1242,9 @@ async function callerOwnsAgent(
  */
 export async function getVisibleSessionsWithOrigin(
   auth: { type: string; companyUuid: string; actorUuid: string },
+  filters?: SessionListFilters,
 ): Promise<SessionTargetView[]> {
-  return enrichSessions(auth, await getVisibleSessions(auth));
+  return enrichSessions(auth, await getVisibleSessions(auth, filters));
 }
 
 /**
@@ -1260,7 +1262,7 @@ export async function getVisibleSessionsWithOrigin(
 export async function getVisibleSessionsPageWithOrigin(
   auth: { type: string; companyUuid: string; actorUuid: string },
   agentUuid: string,
-  opts?: { limit?: number; before?: string | null },
+  opts?: ({ limit?: number; before?: string | null } & SessionListFilters),
 ): Promise<{
   sessions: SessionTargetView[];
   nextCursor: string | null;

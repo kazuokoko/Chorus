@@ -21,6 +21,7 @@ import { projectExists } from "@/services/project.service";
 import { getProjectAccess } from "@/services/project-access.service";
 import * as ideaService from "@/services/idea.service";
 import * as documentService from "@/services/document.service";
+import * as documentTypeService from "@/services/document-type.service";
 import * as documentWorkflowService from "@/services/document-workflow.service";
 import * as taskService from "@/services/task.service";
 import * as proposalService from "@/services/proposal.service";
@@ -271,7 +272,7 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
       description: "Get compact Document summaries for a project. Use chorus_get_document for full content.",
       inputSchema: z.object({
         projectUuid: z.string().describe("Project UUID"),
-        type: z.enum(["prd", "tech_design", "adr", "spec", "guide", "report"]).optional().describe("Filter by type"),
+        type: z.string().optional().describe("Filter by document type: a built-in type (including system-authored 'report') or an enabled custom type from chorus_get_document_types"),
         page: collectionPageSchema,
         pageSize: collectionPageSizeSchema,
       }),
@@ -283,13 +284,30 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
         return { content: [{ type: "text", text: "Project not found" }], isError: true };
       }
 
+      let validatedType: string | undefined;
+      if (type !== undefined) {
+        try {
+          const validation = await documentService.assertDocumentTypeAllowedForFilter(
+            auth.companyUuid,
+            projectUuid,
+            type,
+          );
+          validatedType = validation.key;
+        } catch (error) {
+          return {
+            content: [{ type: "text", text: `Failed to get documents: ${error instanceof Error ? error.message : "Invalid document type"}` }],
+            isError: true,
+          };
+        }
+      }
+
       const skip = (page - 1) * pageSize;
       const { documents, total } = await documentService.listDocuments({
         companyUuid: auth.companyUuid,
         projectUuid,
         skip,
         take: pageSize,
-        type,
+        type: validatedType,
       });
 
       return {
@@ -325,6 +343,37 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
       return {
         content: [{ type: "text", text: JSON.stringify(document, null, 2) }],
       };
+    }
+  );
+
+  // chorus_get_document_types - List project document types (built-ins + custom)
+  server.registerTool(
+    "chorus_get_document_types",
+    {
+      description: "List project document types (built-in and enabled custom types by default) with key, label, purpose, presentation metadata, ordering, and enabled state. Use before choosing a document or proposal-draft type.",
+      inputSchema: z.object({
+        projectUuid: z.string().describe("Project UUID"),
+        includeDisabled: z.boolean().optional().describe("Include disabled custom types (management view); default false returns the effective catalog only"),
+      }),
+    },
+    async ({ projectUuid, includeDisabled = false }) => {
+      try {
+        const project = await projectService.getProjectByUuid(auth.companyUuid, projectUuid);
+        if (!project) {
+          return { content: [{ type: "text", text: "Project not found" }], isError: true };
+        }
+        const documentTypes = includeDisabled
+          ? await documentTypeService.listManagedDocumentTypes(auth.companyUuid, projectUuid)
+          : await documentTypeService.listEffectiveDocumentTypes(auth.companyUuid, projectUuid);
+        return {
+          content: [{ type: "text", text: JSON.stringify({ documentTypes }, null, 2) }],
+        };
+      } catch (error) {
+        return {
+          content: [{ type: "text", text: `Failed to get document types: ${error instanceof Error ? error.message : "Unknown error"}` }],
+          isError: true,
+        };
+      }
     }
   );
 
@@ -1649,10 +1698,9 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
         }
       }
 
-      const document = await documentService.createDocument({
+      const document = await documentService.createSystemReportDocument({
         companyUuid: auth.companyUuid,
         projectUuid: proposal.projectUuid,
-        type: "report",
         title,
         content,
         proposalUuid,

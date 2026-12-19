@@ -37,10 +37,16 @@
 // parity (node-status.test.ts).
 
 import type { ResourceGraphNodeType } from "@/services/resource-graph.service";
+import {
+  resolveDocumentTypePresentation,
+  type ProjectDocumentType,
+} from "@/lib/document-types";
 
 export interface NodeStatusVisual {
   /** Full i18n key — pass directly to t() (e.g. `useTranslations()` root). */
   labelKey: string;
+  /** Literal label for project custom document types (bypasses i18n). */
+  label?: string;
   /** Tailwind classes for the DOM badge (`bg-[#..] text-[#..]`). */
   colorClass: string;
   /** Canvas fill hex (the `bg-[#..]` half of colorClass). */
@@ -239,6 +245,7 @@ function splitColorClass(colorClass: string): {
 export function resolveNodeStatusVisual(
   type: ResourceGraphNodeType,
   statusValue: string,
+  customDocumentTypes: readonly ProjectDocumentType[] = [],
 ): NodeStatusVisual {
   if (!statusValue || statusValue === STATUS_UNKNOWN_SENTINEL) {
     return UNKNOWN_FALLBACK;
@@ -263,9 +270,29 @@ export function resolveNodeStatusVisual(
   if (type === "document") {
     const colorClass = DOC_TYPE_COLOR[statusValue];
     const labelKey = DOC_TYPE_I18N[statusValue];
-    if (!colorClass || !labelKey) return UNKNOWN_FALLBACK;
-    const { bg, fg, darkBg, darkFg } = splitColorClass(colorClass);
-    return { labelKey, colorClass, bg, fg, darkBg, darkFg };
+    if (colorClass && labelKey) {
+      const { bg, fg, darkBg, darkFg } = splitColorClass(colorClass);
+      return { labelKey, colorClass, bg, fg, darkBg, darkFg };
+    }
+    if (customDocumentTypes.length > 0) {
+      const presentation = resolveDocumentTypePresentation(
+        statusValue,
+        customDocumentTypes,
+      );
+      if (!presentation.fallback) {
+        const { bg, fg, darkBg, darkFg } = splitColorClass(presentation.colorClass);
+        return {
+          labelKey: presentation.labelKey ?? "documents.typeOther",
+          ...(presentation.label ? { label: presentation.label } : {}),
+          colorClass: presentation.colorClass,
+          bg,
+          fg,
+          darkBg,
+          darkFg,
+        };
+      }
+    }
+    return UNKNOWN_FALLBACK;
   }
 
   // proposal | task — raw lifecycle status

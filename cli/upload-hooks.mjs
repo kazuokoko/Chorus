@@ -184,10 +184,10 @@ export function mergeUploadHooks(...args) {
 //
 // `system` (init / hooks / thinking_tokens) and `result` envelopes are NOT
 // conversation messages. A `tool_result` block rides inside a `type:"user"` message,
-// so filtering MUST happen at the content-BLOCK level (keep only `text`), not at the
-// top-level type — otherwise a tool-result-only user message would leak. The server
-// ingest stores ONLY `user`/`assistant` text (see /api/daemon/transcript), so this
-// filter mirrors exactly what the server will persist.
+// so text extraction MUST happen at the content-BLOCK level (keep only `text`), not at
+// the top-level type — otherwise a tool-result-only user message would leak. Tool
+// activity travels separately via `extractToolEvents` → `toolEvents[]` on the same
+// transcript ingest (see /api/daemon/transcript); thinking is still dropped.
 //
 // Harness-injected synthetic content: when the model loads a skill, the skill's full
 // markdown body is delivered as a SYNTHETIC user turn. On the live stream-json stdout
@@ -528,15 +528,386 @@ export function extractTranscriptText(obj) {
   return { role, text };
 }
 
+// ─── Tool-event extraction + daemon-side cap ────────────────────────────────
+//
+// Tool activity is uploaded alongside the text transcript as `toolEvents` on the
+// SAME POST /api/daemon/transcript batch. The server is the authoritative redaction
+// and cap boundary; the daemon caps each field at 64 KiB before sending so an
+// oversized shell output cannot bloat the HTTP payload (defense-in-depth).
+
+/** Hard cap for one tool-event input/output field: 64 KiB (UTF-8 bytes). */
+export const TOOL_EVENT_TEXT_LIMIT_BYTES = 64 * 1024;
+
+/** Marker appended when a daemon-side tool-event field exceeded the cap. */
+export const TOOL_EVENT_TRUNCATED_MARKER = "\n[truncated]";
+
+/**
+ * Cap one tool-event text field at 64 KiB UTF-8 bytes, appending `[truncated]`
+ * when the value is cut. Byte-aware so multi-byte text stays within budget and
+ * surrogate pairs are never split.
+ * / Cắt một trường tool event ở 64 KiB (byte), thêm `[truncated]` khi bị cắt; an toàn
+ * với UTF-8 đa byte và không tách đôi surrogate.
+ *
+ * @param {unknown} value Raw text field. / Giá trị văn bản thô.
+ * @returns {string|null} Capped text, or null when the value is absent. / Văn bản đã cắt, hoặc null nếu thiếu.
+ */
+export function capToolEventText(value) {
+  if (typeof value !== "string") return null;
+  if (Buffer.byteLength(value, "utf8") <= TOOL_EVENT_TEXT_LIMIT_BYTES) return value;
+  const budget =
+    TOOL_EVENT_TEXT_LIMIT_BYTES - Buffer.byteLength(TOOL_EVENT_TRUNCATED_MARKER, "utf8");
+  let low = 0;
+  let high = value.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (Buffer.byteLength(value.slice(0, mid), "utf8") <= budget) low = mid;
+    else high = mid - 1;
+  }
+  const lastCode = value.charCodeAt(low - 1);
+  if (low > 0 && lastCode >= 0xd800 && lastCode <= 0xdbff) low -= 1;
+  return value.slice(0, low) + TOOL_EVENT_TRUNCATED_MARKER;
+}
+
+/**
+ * Serialize one structured tool input/value into the text column shape.
+ * / Tuần tự hóa một giá trị tool có cấu trúc thành văn bản để lưu.
+ *
+ * @param {unknown} value Structured value (object, array, primitive). / Giá trị có cấu trúc.
+ * @returns {string|null} String value or JSON text; null when absent. / Chuỗi hoặc JSON, null nếu thiếu.
+ */
+function toolValueToText(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") return value;
+  try {
+    const encoded = JSON.stringify(value);
+    return typeof encoded === "string" ? encoded : String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+/**
+ * Flatten a Claude tool_result `content` value (string or content-block array)
+ * into the persisted output string.
+ * / Gộp nội dung `tool_result` của Claude (chuỗi hoặc mảng block) thành đầu ra lưu DB.
+ *
+ * @param {unknown} content Tool result content. / Nội dung kết quả tool.
+ * @returns {string|null} Flattened output text, or null when absent. / Đầu ra đã gộp, hoặc null nếu thiếu.
+ */
+function toolResultContentToText(content) {
+  if (content === null || content === undefined) return null;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((block) => {
+        if (typeof block === "string") return block;
+        if (block && typeof block === "object" && block.type === "text" && typeof block.text === "string") {
+          return block.text;
+        }
+        return toolValueToText(block) ?? "";
+      })
+      .join("");
+  }
+  return toolValueToText(content);
+}
+
+/**
+ * Map a provider status string onto the persisted tool-event lifecycle.
+ * / Ánh xạ trạng thái của nhà cung cấp về vòng đời tool event (running/completed/error).
+ *
+ * @param {unknown} status Provider status value. / Giá trị trạng thái.
+ * @param {unknown} exitCode Optional process exit code (non-zero means error). / Mã thoát (khác 0 = lỗi).
+ * @param {boolean} started True when the frame is a start/in-progress frame. / True nếu là frame bắt đầu.
+ * @returns {"running"|"completed"|"error"} Normalized status. / Trạng thái đã chuẩn hóa.
+ */
+function normalizeToolEventStatus(status, exitCode, started) {
+  const normalized = typeof status === "string" ? status.toLowerCase() : "";
+  if (["error", "failed", "failure", "declined", "cancelled", "canceled"].includes(normalized)) {
+    return "error";
+  }
+  if (["running", "in_progress", "inprogress", "started", "pending"].includes(normalized)) {
+    return "running";
+  }
+  if (typeof exitCode === "number" && Number.isFinite(exitCode) && exitCode !== 0) {
+    return "error";
+  }
+  if (["completed", "complete", "success", "succeeded", "done"].includes(normalized)) {
+    return "completed";
+  }
+  return started ? "running" : "completed";
+}
+
+/**
+ * Extract normalized tool events from one Claude Code stream-json envelope.
+ * / Trích tool event đã chuẩn hóa từ một envelope stream-json của Claude Code.
+ *
+ * @param {any} obj Parsed stream object. / Đối tượng stream đã parse.
+ * @returns {Array<{ callId: string, name: string, input: string|null, status: string }>} Tool calls. / Danh sách tool call.
+ */
+function extractClaudeToolEvents(obj) {
+  if (!CONVERSATION_TYPES.has(obj.type)) return [];
+  if (obj.type === "user" && obj.isSynthetic === true) return [];
+  const message = obj.message;
+  if (!message || typeof message !== "object" || !Array.isArray(message.content)) return [];
+  const events = [];
+  for (const block of message.content) {
+    if (!block || typeof block !== "object") continue;
+    if (block.type === "tool_use") {
+      const callId = typeof block.id === "string" ? block.id.trim() : "";
+      if (!callId) continue;
+      const rawName = typeof block.name === "string" ? block.name.trim() : "";
+      events.push({
+        callId,
+        name: rawName || "tool",
+        input: toolValueToText(block.input ?? {}),
+        status: "running",
+      });
+    } else if (block.type === "tool_result") {
+      const callId = typeof block.tool_use_id === "string" ? block.tool_use_id.trim() : "";
+      if (!callId) continue;
+      events.push({
+        callId,
+        output: toolResultContentToText(block.content),
+        status: block.is_error === true ? "error" : "completed",
+      });
+    }
+  }
+  return events;
+}
+
+/**
+ * Extract normalized tool events from one Codex `item.started`/`item.completed`
+ * frame, accepting both the `exec --json` snake_case dialect and the App Server
+ * camelCase item shape normalized by CodexAppServerEvents.
+ * / Trích tool event từ frame Codex `item.started`/`item.completed`, chấp nhận cả
+ * dialect snake_case của `exec --json` và dạng App Server đã được chuẩn hóa.
+ *
+ * @param {any} obj Parsed stream object. / Đối tượng stream đã parse.
+ * @returns {Array<{ callId: string, name?: string, input?: string|null, output?: string|null, status?: string }>} Tool events. / Danh sách tool event.
+ */
+function extractCodexToolEvents(obj) {
+  if (obj.type !== "item.started" && obj.type !== "item.completed") return [];
+  const item = obj.item;
+  if (!item || typeof item !== "object") return [];
+  const callId = typeof item.id === "string" ? item.id.trim() : "";
+  if (!callId) return [];
+  const started = obj.type === "item.started";
+  const itemType = item.type;
+  const status = normalizeToolEventStatus(
+    item.status,
+    item.exit_code ?? item.exitCode,
+    started,
+  );
+  const output = item.aggregated_output ?? item.aggregatedOutput ?? item.output;
+  if (itemType === "command_execution" || itemType === "commandExecution") {
+    const command = Array.isArray(item.command)
+      ? item.command.join(" ")
+      : typeof item.command === "string"
+        ? item.command
+        : "";
+    const event = {
+      callId,
+      name: "command_execution",
+      input: command || null,
+      status,
+    };
+    if (!started && typeof output === "string") event.output = output;
+    return [event];
+  }
+  if (itemType === "file_change" || itemType === "fileChange") {
+    const event = {
+      callId,
+      name: "file_change",
+      input: toolValueToText(item.changes ?? item.patch ?? []),
+      status,
+    };
+    if (!started && typeof output === "string") event.output = output;
+    return [event];
+  }
+  if (itemType === "mcp_tool_call" || itemType === "mcpToolCall") {
+    const toolName = typeof item.tool === "string" && item.tool.trim() ? item.tool.trim() : "mcp_tool";
+    const server = typeof item.server === "string" && item.server.trim() ? item.server.trim() : "";
+    const event = {
+      callId,
+      name: server ? `${server}.${toolName}` : toolName,
+      input: toolValueToText(item.arguments ?? item.args ?? {}),
+      status,
+    };
+    if (!started) {
+      const result = item.result ?? item.error ?? output;
+      if (result !== undefined && result !== null) event.output = toolValueToText(result);
+      if (item.error !== undefined && item.error !== null && status !== "error") event.status = "error";
+    }
+    return [event];
+  }
+  return [];
+}
+
+/**
+ * Flatten ACP `ToolCallContent[]` (regular content blocks, diffs, terminal or
+ * session references) into one persisted output string.
+ * / Gộp nội dung ToolCallContent của ACP (content block, diff, terminal, session)
+ * thành một chuỗi output lưu DB.
+ *
+ * @param {unknown} content ACP `content` field. / Trường `content` của ACP.
+ * @returns {string|null} Flattened output text, or null when absent/empty. / Đầu ra đã gộp, hoặc null nếu thiếu.
+ */
+function acpToolContentToText(content) {
+  if (content === null || content === undefined) return null;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return toolValueToText(content);
+  const parts = [];
+  for (const item of content) {
+    if (typeof item === "string") {
+      if (item) parts.push(item);
+      continue;
+    }
+    if (!item || typeof item !== "object") continue;
+    if (item.type === "content") {
+      const inner = item.content;
+      if (typeof inner === "string") {
+        if (inner) parts.push(inner);
+        continue;
+      }
+      if (inner && typeof inner === "object" && inner.type === "text" && typeof inner.text === "string") {
+        if (inner.text) parts.push(inner.text);
+        continue;
+      }
+      const text = toolValueToText(inner);
+      if (text) parts.push(text);
+      continue;
+    }
+    // diff / terminal / session content items are persisted as compact JSON.
+    const text = toolValueToText(item);
+    if (text) parts.push(text);
+  }
+  return parts.length ? parts.join("\n") : null;
+}
+
+/**
+ * Normalize an ACP ToolCallStatus into the persisted lifecycle. A missing status
+ * yields `running` on the initial `tool_call` (ACP default is `pending`) and
+ * `undefined` on an update (leave the previously stored status unchanged).
+ * / Chuẩn hóa ToolCallStatus của ACP sang vòng đời đã lưu; thiếu status thì lần gọi
+ * đầu là `running` (mặc định `pending`), còn update trả `undefined` để giữ nguyên.
+ *
+ * @param {unknown} status Raw ACP status. / Trạng thái thô của ACP.
+ * @param {boolean} initial True for `tool_call`, false for `tool_call_update`. / True cho tool_call.
+ * @returns {"running"|"completed"|"error"|undefined} Normalized status.
+ */
+function normalizeAcpToolEventStatus(status, initial) {
+  if (typeof status !== "string" || !status.trim()) return initial ? "running" : undefined;
+  const normalized = status.trim().toLowerCase();
+  const known = [
+    "error", "failed", "failure", "declined", "cancelled", "canceled",
+    "running", "in_progress", "inprogress", "started", "pending",
+    "completed", "complete", "success", "succeeded", "done",
+  ];
+  // Unknown values are ignored on updates (never clobber prior status) and fall
+  // back to running on the creating frame.
+  if (!known.includes(normalized)) return initial ? "running" : undefined;
+  return normalizeToolEventStatus(normalized, undefined, initial);
+}
+
+/**
+ * Extract a normalized tool event from one ACP `tool_call` / `tool_call_update`
+ * frame forwarded by acp-spawner's UpdateTranslator. Both frames pair on
+ * `toolCallId` → `callId` and upsert into the same row server-side.
+ *
+ * ACP fields are optional: input comes from `rawInput` only (absent stays absent so
+ * an update never overwrites prior input); output prefers `rawOutput`, falling back
+ * to the tool-call `content` array; `name` uses ACP `name` (falling back to `title`
+ * / `kind` on the initial call only). See docs/DAEMON.md "ACP tool-call limitations".
+ * / Trích tool event đã chuẩn hóa từ frame ACP tool_call/tool_call_update; ghép theo
+ * toolCallId thành callId; input/output chỉ ghi khi ACP thực sự cung cấp.
+ *
+ * @param {any} obj ACP tool frame `{ type, update }`. / Frame tool của ACP.
+ * @returns {Array<{ callId: string, name?: string, input?: string|null, output?: string|null, status?: string }>}
+ */
+function extractAcpToolEvents(obj) {
+  const update = obj.update && typeof obj.update === "object" ? obj.update : null;
+  if (!update) return [];
+  const rawId = update.toolCallId ?? update.tool_call_id ?? obj.callId;
+  const callId = typeof rawId === "string" ? rawId.trim() : "";
+  if (!callId) return [];
+  const initial = obj.type === "acp.tool_call";
+  const nameCandidates = initial
+    ? [update.name, update.title, update.kind]
+    : [update.name];
+  const nameCandidate = nameCandidates.find(
+    (value) => typeof value === "string" && value.trim(),
+  );
+  const event = { callId };
+  if (nameCandidate) event.name = nameCandidate.trim();
+
+  if (
+    Object.hasOwn(update, "rawInput") &&
+    update.rawInput !== null &&
+    update.rawInput !== undefined
+  ) {
+    event.input = toolValueToText(update.rawInput);
+  }
+
+  if (
+    Object.hasOwn(update, "rawOutput") &&
+    update.rawOutput !== null &&
+    update.rawOutput !== undefined
+  ) {
+    event.output = toolValueToText(update.rawOutput);
+  } else if (Object.hasOwn(update, "content")) {
+    const contentText = acpToolContentToText(update.content);
+    if (contentText !== null) event.output = contentText;
+  }
+
+  const status = normalizeAcpToolEventStatus(update.status, initial);
+  if (status) event.status = status;
+  return [event];
+}
+
+/**
+ * Extract tool events from one stream object emitted by Claude Code, Codex, or
+ * ACP. Returns an empty array for non-tool frames (thinking, text-only messages,
+ * lifecycle envelopes, dsh/pi tool frames) so callers can safely iterate.
+ * / Trích tool event từ một đối tượng stream của Claude Code, Codex hoặc ACP; trả mảng rỗng
+ * với frame không phải tool để bên gọi lặp an toàn.
+ *
+ * @param {any} obj One parsed stream NDJSON object. / Một đối tượng NDJSON đã parse.
+ * @returns {Array<{ callId: string, name?: string, input?: string|null, output?: string|null, status?: string }>}
+ *   Daemon-capped tool event frames ready to POST. / Tool event đã cắt 64KB, sẵn sàng POST.
+ */
+export function extractToolEvents(obj) {
+  if (!obj || typeof obj !== "object") return [];
+  let events = [];
+  try {
+    if (obj.type === "acp.tool_call" || obj.type === "acp.tool_call_update") {
+      events = extractAcpToolEvents(obj);
+    } else if (obj.type === "item.started" || obj.type === "item.completed") {
+      events = extractCodexToolEvents(obj);
+    } else if (CONVERSATION_TYPES.has(obj.type)) {
+      events = extractClaudeToolEvents(obj);
+    }
+  } catch {
+    return [];
+  }
+  return events.map((event) => {
+    const out = { ...event };
+    if (typeof event.name === "string") out.name = event.name.trim().slice(0, 200);
+    if (typeof event.callId === "string") out.callId = event.callId.trim().slice(0, 200);
+    if (Object.hasOwn(event, "input")) out.input = capToolEventText(event.input);
+    if (Object.hasOwn(event, "output")) out.output = capToolEventText(event.output);
+    return out;
+  });
+}
+
 /**
  * Build the transcript upload hooks (子1). The daemon's stream-json consumer calls
- * `onTranscriptMessage` for every NDJSON object; this keeps only user/assistant text
- * and batch-POSTs it to `POST /api/daemon/transcript`, targeting the current turn by
- * the session BUSINESS KEY (`sessionId` = directIdeaUuid or the entity uuid — exactly
- * what the waker anchors the Claude session on, and what turn-reporter advances). The
- * server resolves the agent's `(agentUuid, sessionId)` session and appends to its
- * most-recent turn. `onSessionStart` resets per-session batching state so a new run's
- * messages attach to the right turn.
+ * `onTranscriptMessage` for every NDJSON object; this keeps user/assistant text plus
+ * Claude Code / Codex / ACP tool events and batch-POSTs them to `/api/daemon/transcript`,
+ * targeting the current turn by the session BUSINESS KEY (`sessionId` = directIdeaUuid
+ * or the entity uuid — exactly what the waker anchors the Claude session on, and what
+ * turn-reporter advances). The server resolves the agent's `(agentUuid, sessionId)`
+ * session and appends to its most-recent turn. `onSessionStart` resets per-session
+ * batching state so a new run's messages attach to the right turn.
  *
  * Mirrors `createExecutionUploadHooks`: injectable `fetchImpl`, the daemon's existing
  * Bearer creds, ZERO new deps (global fetch, Node 18+). Fire-and-forget + warn-not-throw:
@@ -621,6 +992,8 @@ function createTurnTranscriptUploadHooks(opts) {
   let currentTurnUuid = null;
   /** @type {Array<{ role: "user"|"assistant", text: string }>} */
   let pending = [];
+  /** @type {Array<{ callId: string, name?: string, input?: string|null, output?: string|null, status?: string }>} */
+  let pendingToolEvents = [];
   let timer = null;
   // Serialize POSTs so an earlier batch can never land after a later one on the wire.
   let chain = Promise.resolve();
@@ -651,10 +1024,10 @@ function createTurnTranscriptUploadHooks(opts) {
    * 502 previously dropped the turn's transcript silently on the first try). A `skipped`
    * result (empty batch / no session) is a success no-op, never retried.
    */
-  async function upload(sessionId, turnUuid, messages) {
-    if (!sessionId || messages.length === 0) return;
+  async function upload(sessionId, turnUuid, messages, toolEvents = []) {
+    if (!sessionId || (messages.length === 0 && toolEvents.length === 0)) return;
     for (let attempt = 1; attempt <= maxUploadAttempts; attempt += 1) {
-      const result = await client.transcript({ sessionId, turnUuid, messages });
+      const result = await client.transcript({ sessionId, turnUuid, messages, toolEvents });
       // ok (2xx) or an intentional skip → done. A success CLEARS any prior relay error
       // (a transient failure that a later batch recovered must not be surfaced as a drop).
       if (!result || result.ok || result.skipped) {
@@ -674,7 +1047,7 @@ function createTurnTranscriptUploadHooks(opts) {
         result.error ?? `transcript upload failed for session ${sessionId}`;
       logger.warn(
         `[Chorus] transcript upload gave up after ${maxUploadAttempts} attempt(s) — ` +
-          `dropping ${messages.length} message(s) for session ${sessionId}`,
+          `dropping ${messages.length} message(s) and ${toolEvents.length} tool event(s) for session ${sessionId}`,
       );
     }
   }
@@ -685,18 +1058,22 @@ function createTurnTranscriptUploadHooks(opts) {
       clearTimeoutImpl(timer);
       timer = null;
     }
-    if (pending.length === 0) return;
+    if (pending.length === 0 && pendingToolEvents.length === 0) return;
     const sessionId = currentSessionId;
     const turnUuid = currentTurnUuid;
     const batch = pending;
+    const toolBatch = pendingToolEvents;
     pending = [];
+    pendingToolEvents = [];
     if (!sessionId) {
       // No session to attribute the messages to (onSessionStart never ran / no id on
       // the stream). Drop with a visible warning rather than mis-route (no-silent).
-      logger.warn(`[Chorus] dropping ${batch.length} transcript msg — no session id yet`);
+      logger.warn(
+        `[Chorus] dropping ${batch.length} transcript msg and ${toolBatch.length} tool event(s) — no session id yet`,
+      );
       return;
     }
-    const run = () => upload(sessionId, turnUuid, batch);
+    const run = () => upload(sessionId, turnUuid, batch, toolBatch);
     chain = chain.then(run, run);
   }
 
@@ -734,8 +1111,9 @@ function createTurnTranscriptUploadHooks(opts) {
       lastUsage = null;
     },
     /**
-     * One stream-json object. Keep only user/assistant text; queue it for a batched
-     * POST. Fire-and-forget + non-throwing: any failure is logged inside `flush`/`upload`.
+     * One stream-json object. Extract user/assistant text and Claude Code / Codex / ACP
+     * tool events; queue them for a batched POST. Fire-and-forget + non-throwing:
+     * any failure is logged inside `flush`/`upload`.
      * @param {{ rootIdeaKey: string, sessionId: string, message: any }} info
      */
     async onTranscriptMessage({ sessionId, message } = {}) {
@@ -765,9 +1143,15 @@ function createTurnTranscriptUploadHooks(opts) {
         logger.warn(`[Chorus] transcript extract failed: ${err}`);
         return;
       }
-      if (!extracted) return; // not a keepable conversation text message
-      pending.push(extracted);
-      scheduleFlush();
+      let toolEvents = [];
+      try {
+        toolEvents = extractToolEvents(message);
+      } catch (err) {
+        logger.warn(`[Chorus] tool event extract failed: ${err}`);
+      }
+      if (extracted) pending.push(extracted);
+      if (toolEvents.length > 0) pendingToolEvents.push(...toolEvents);
+      if (extracted || toolEvents.length > 0) scheduleFlush();
     },
     /**
      * The wake's subprocess has exited (fix #444 — flush-on-exit). Cancel the debounce

@@ -7,8 +7,10 @@
 // presence pill (bottom-left) and the pixel-canvas widget button (bottom-right).
 // It is mounted ONCE at the dashboard shell under `AgentPresenceProvider`, so it
 // is company-wide and stays live across route changes (the provider survives
-// navigation). It reads ONLY from the `useAgentPresence()` spine — it never
-// fetches anything itself, so opening it starts no second connection poll.
+// navigation). Connection data comes ONLY from the `useAgentPresence()` spine —
+// opening the popover starts no second connection poll. The only extra fetch is
+// the one-shot workgroup aggregate owned by the popover body (cached per open
+// session; loading/failure stays local to the workgroup lens).
 //
 // Interaction (collapses the old pill → popover → "View all" → modal chain):
 //   click the floating button → a click-triggered Popover opens the slim online
@@ -39,6 +41,7 @@ import {
   groupConnectionsByAgent,
   onlineConnectionsOnly,
   useNowTick,
+  type ConnectionView,
   type ExecutionView,
 } from "@/components/agent-presence";
 import {
@@ -153,7 +156,7 @@ export function DaemonPresenceEntry() {
           className="max-h-[70vh] w-[min(92vw,400px)] overflow-y-auto p-3"
         >
           <EntryPopoverInner
-            groups={onlineAgentGroups}
+            connections={connections}
             executionsByConnection={executionsByConnection}
             onOpenChat={() => setModalOpen(true)}
             extraActions={
@@ -180,17 +183,19 @@ export function DaemonPresenceEntry() {
 }
 
 // The popover body: a header, a PROMINENT "Open chat" primary action, the shared
-// online roster, and an optional `extraActions` slot (the project-scoped pixel
-// "View activity" affordance is injected here by the pixel bridge). Split out so
-// the 1s tick (which drives running-row elapsed timers) only mounts while the
-// popover is open (PopoverContent is unmounted while closed).
+// full roster (online + offline, grouped by the selected lens), and an optional
+// `extraActions` slot (the project-scoped pixel "View activity" affordance is
+// injected here by the pixel bridge). Split out so the 1s tick (which drives
+// running-row elapsed timers) only mounts while the popover is open
+// (PopoverContent is unmounted while closed) — which also scopes the one-shot
+// workgroup fetch to each open session.
 function EntryPopoverInner({
-  groups,
+  connections,
   executionsByConnection,
   onOpenChat,
   extraActions,
 }: {
-  groups: ReturnType<typeof groupConnectionsByAgent>;
+  connections: ConnectionView[];
   executionsByConnection: Record<string, ExecutionView[]>;
   onOpenChat: () => void;
   extraActions?: React.ReactNode;
@@ -202,7 +207,7 @@ function EntryPopoverInner({
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
         <span className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
-          {t("popoverTitle")}
+          {t("roster.popoverTitle")}
         </span>
       </div>
       {/* Prominent one-click action: opens the daemon chat modal directly,
@@ -216,7 +221,7 @@ function EntryPopoverInner({
         {t("openChat")}
       </Button>
       <PresenceRosterBody
-        groups={groups}
+        connections={connections}
         executionsByConnection={executionsByConnection}
         nowMs={nowMs}
       />

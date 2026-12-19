@@ -72,3 +72,35 @@ export {
   PillDot,
   deriveDotState,
 } from "./presence-roster";
+export {
+  ALL_SECTION_KEY,
+  UNGROUPED_SECTION_KEY,
+  STATUS_SECTION_KEYS,
+  buildRosterSections,
+  clientTypeSectionKey,
+  filterRosterGroups,
+  findSectionForAgent,
+  matchesRosterQuery,
+  normalizeRosterQuery,
+  workgroupSectionKey,
+  type AgentWorkgroup,
+  type AgentWorkgroupMap,
+  type BuildRosterSectionsInput,
+  type RosterGroupMode,
+  type RosterSection,
+  type RosterSectionKind,
+  type RosterSectionsResult,
+  type RosterWorkgroupsState,
+} from "./roster-sections";
+export {
+  ROSTER_MODE_STORAGE_KEY,
+  isRosterGroupMode,
+  readStoredRosterMode,
+  writeStoredRosterMode,
+} from "./roster-mode-storage";
+export {
+  useAgentWorkgroups,
+  normalizeAgentWorkgroups,
+  type WorkgroupsState,
+  type WorkgroupsStatus,
+} from "./use-workgroups";

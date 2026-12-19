@@ -250,6 +250,31 @@ describe("createDaemonRestClient — payload shapes (single source of truth)", (
     expect(JSON.parse(init.body)).toEqual({ sessionId: "idea-1", messages });
   });
 
+  it("transcript includes toolEvents when present and keeps legacy text-only bodies unchanged", async () => {
+    const fetchImpl = okFetch();
+    const client = createDaemonRestClient({
+      url: "https://c",
+      apiKey: "cho_x",
+      logger: silent,
+      fetchImpl,
+    });
+    const toolEvents = [
+      { callId: "toolu_1", name: "Read", input: '{"path":"a"}', status: "running" },
+      { callId: "toolu_1", output: "ok", status: "completed" },
+    ];
+    await client.transcript({ sessionId: "idea-1", toolEvents });
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual({
+      sessionId: "idea-1",
+      messages: [],
+      toolEvents,
+    });
+
+    await client.transcript({ sessionId: "idea-1", messages: [{ role: "user", text: "hi" }] });
+    const legacyBody = JSON.parse(fetchImpl.mock.calls[1][1].body);
+    expect(legacyBody).toEqual({ sessionId: "idea-1", messages: [{ role: "user", text: "hi" }] });
+    expect(legacyBody).not.toHaveProperty("toolEvents");
+  });
+
   it("executionState POSTs { connectionUuid, executions } with the server snapshot shape", async () => {
     const fetchImpl = okFetch();
     const client = makeClient({ fetchImpl });

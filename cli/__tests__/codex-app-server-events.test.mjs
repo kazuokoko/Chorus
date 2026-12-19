@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CodexAppServerEvents } from "../codex-app-server-events.mjs";
 import { getCodexUsageSnapshot, setCodexUsageSnapshot } from "../codex-usage-map.mjs";
-import { extractCodexTurnUsage, extractTranscriptText } from "../upload-hooks.mjs";
+import { extractCodexTurnUsage, extractToolEvents, extractTranscriptText } from "../upload-hooks.mjs";
 
 const threadId = "thread";
 const turnId = "turn";
@@ -54,6 +54,68 @@ describe("Codex App Server event bridge", () => {
     adapter.accept(done());
     expect(messages.map(extractTranscriptText).filter(Boolean).map((m) => m.text)).toEqual(["checking", "answer", "terminal-only"]);
     expect(messages.filter((m) => m.type === "turn.completed")).toHaveLength(1);
+  });
+
+  it("forwards commandExecution / fileChange / mcpToolCall items as tool events", () => {
+    const { adapter, messages } = setup();
+    adapter.confirmTurn(turnId);
+    adapter.accept(frame("item/started", {
+      item: { id: "cmd-1", type: "commandExecution", command: "ls", status: "inProgress" },
+    }));
+    adapter.accept(frame("item/completed", {
+      item: {
+        id: "cmd-1", type: "commandExecution", command: "ls",
+        aggregatedOutput: "a\nb\n", exitCode: 0, status: "completed",
+      },
+    }));
+    adapter.accept(frame("item/completed", {
+      item: {
+        id: "patch-1", type: "fileChange",
+        changes: [{ path: "a.ts", kind: "update" }], status: "completed",
+      },
+    }));
+    adapter.accept(frame("item/completed", {
+      item: {
+        id: "mcp-1", type: "mcpToolCall", server: "chorus", tool: "chorus_checkin",
+        arguments: { x: 1 }, result: { ok: true }, error: null, status: "completed",
+      },
+    }));
+    adapter.accept(frame("item/completed", {
+      item: { id: "reason-1", type: "reasoning", text: "private" },
+    }));
+
+    const toolFrames = messages.filter((m) => extractToolEvents(m).length > 0);
+    expect(toolFrames.flatMap(extractToolEvents)).toEqual([
+      { callId: "cmd-1", name: "command_execution", input: "ls", status: "running" },
+      {
+        callId: "cmd-1", name: "command_execution", input: "ls",
+        output: "a\nb\n", status: "completed",
+      },
+      {
+        callId: "patch-1", name: "file_change",
+        input: JSON.stringify([{ path: "a.ts", kind: "update" }]),
+        status: "completed",
+      },
+      {
+        callId: "mcp-1", name: "chorus.chorus_checkin",
+        input: JSON.stringify({ x: 1 }), output: JSON.stringify({ ok: true }),
+        status: "completed",
+      },
+    ]);
+  });
+
+  it("emits tool items from a terminal turn.completed snapshot once", () => {
+    const toolItem = {
+      id: "cmd-tail", type: "commandExecution", command: "echo hi",
+      aggregatedOutput: "hi\n", exitCode: 0, status: "completed",
+    };
+    const { adapter, messages } = setup();
+    adapter.confirmTurn(turnId);
+    adapter.accept(done("completed", [toolItem, toolItem]));
+    expect(messages.flatMap(extractToolEvents)).toEqual([{
+      callId: "cmd-tail", name: "command_execution", input: "echo hi",
+      output: "hi\n", status: "completed",
+    }]);
   });
 
   it("subtracts the baseline from the final cumulative snapshot once, then excludes caches", () => {

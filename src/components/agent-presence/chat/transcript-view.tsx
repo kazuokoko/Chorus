@@ -35,14 +35,18 @@ import {
   Info,
   Loader2,
   Lock,
+  Search,
   Server,
   SquareTerminal,
   WifiOff,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { isImeComposing } from "@/lib/ime";
 import {
   Collapsible,
   CollapsibleContent,
@@ -63,11 +67,46 @@ import {
 import type { ConnectionView, ExecutionView } from "../types";
 import type {
   SessionView,
+  TimelineEvent,
+  TimelineType,
+  ToolEventView,
   TurnWithMessagesView,
 } from "@/services/daemon-session.service";
 import { TurnBand } from "./turn-band";
+import { TimelineEventRow } from "./timeline-event-row";
+import { TIMELINE_TYPE_OPTIONS } from "./timeline-utils";
 import { sessionControlTarget } from "./session-execution";
 import { deriveSendGate, isCliLeaseLive } from "./session-cli-state";
+
+// Optional data/handlers for the unified timeline search + action-type filter.
+// Passed by the container (daemon-chat); absent in isolated header/footer tests,
+// which keeps the existing turn-band-only behaviour intact.
+// Dữ liệu và handler cho tìm kiếm timeline + lọc loại hành động. Do container
+// truyền vào; khi vắng mặt (test header/footer) vẫn giữ nguyên chế độ turn band.
+export interface TranscriptTimelineState {
+  events: TimelineEvent[];
+  loading: boolean;
+  error: boolean;
+  filtered: boolean;
+  appliedQuery: string;
+  queryInput: string;
+  onQueryChange: (value: string) => void;
+  activeTypes: TimelineType[];
+  onTypesChange: (types: TimelineType[]) => void;
+  totalEvents: number;
+  totalMatches: number;
+  matchPosition: { index: number; total: number } | null;
+  activeMatchKey: string | null;
+  canPrevMatch: boolean;
+  canNextMatch: boolean;
+  onPrevMatch: () => void;
+  onNextMatch: () => void;
+  hasMore: boolean;
+  hasNewer: boolean;
+  loadingMore: boolean;
+  onLoadOlder: () => void;
+  onLoadNewer: () => void;
+}
 
 // A render group: an absorbing turn plus the coalesced-away `merged` turns folded into it.
 // Wake coalescing settles the next N-1 same-session pending turns (by ascending seq,
@@ -280,6 +319,8 @@ export function TranscriptView({
   // auto-select it.
   originAgentOnlineConnections = [],
   onSessionStarted,
+  timeline,
+  toolEventsByTurn,
 }: {
   session: SessionView | null;
   turns: TurnWithMessagesView[];
@@ -297,6 +338,8 @@ export function TranscriptView({
   onLoadEarlier: () => void;
   originAgentOnlineConnections?: ConnectionView[];
   onSessionStarted?: (session: SessionView) => void;
+  timeline?: TranscriptTimelineState;
+  toolEventsByTurn?: Map<string, ToolEventView[]>;
 }) {
   const t = useTranslations("daemonChat");
   const nowMs = useNowTick();
@@ -416,9 +459,22 @@ export function TranscriptView({
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const lastTurnUuid = turns[turns.length - 1]?.uuid;
   const lastMsgCount = turns[turns.length - 1]?.messages.length ?? 0;
+  const timelineFiltered = timeline?.filtered === true;
   useEffect(() => {
+    // In filtered search mode do not yank the viewport to the bottom — the match
+    // navigation effect below scrolls the active hit into view instead.
+    if (timelineFiltered) return;
     bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [lastTurnUuid, lastMsgCount]);
+  }, [lastTurnUuid, lastMsgCount, timelineFiltered]);
+
+  // Keep the active search match centred in the transcript as prev/next walks
+  // across loaded pages. Guarded for environments without scrollIntoView (jsdom).
+  useEffect(() => {
+    if (!timeline?.activeMatchKey) return;
+    if (typeof document === "undefined") return;
+    const active = document.querySelector('[data-match-active="true"]');
+    active?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }, [timeline?.activeMatchKey, timeline?.events]);
 
   // Ended remains explicit terminal context. Active sessions need no lifecycle
   // badge because the selected conversation already establishes availability;
@@ -567,6 +623,144 @@ export function TranscriptView({
       </div>
       <div className="h-px w-full bg-[#EFEBE4] dark:bg-[#201e1b]" />
 
+      {/* Timeline search + action-type filter bar. Rendered whenever the
+          container supplies timeline state; absent in isolated header/footer tests. */}
+      {timeline && (
+        <div
+          className="flex flex-col gap-2 border-b border-[#EFEBE4] px-6 py-2.5 dark:border-[#201e1b]"
+          data-testid="timeline-search-bar"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[160px] flex-1">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+                aria-hidden
+              />
+              <Input
+                type="search"
+                value={timeline.queryInput}
+                onChange={(event) => timeline.onQueryChange(event.target.value)}
+                onKeyDown={(event) => {
+                  if (isImeComposing(event)) return;
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    if (event.shiftKey) timeline.onPrevMatch();
+                    else timeline.onNextMatch();
+                  }
+                }}
+                placeholder={t("timeline.searchPlaceholder")}
+                aria-label={t("timeline.searchPlaceholder")}
+                className="h-8 border-border bg-background pl-8 pr-8 text-[12px]"
+              />
+              {timeline.queryInput.length > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => timeline.onQueryChange("")}
+                  aria-label={t("timeline.clearSearch")}
+                  title={t("timeline.clearSearch")}
+                  className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3 w-3" aria-hidden />
+                </Button>
+              )}
+            </div>
+            {timeline.appliedQuery.trim().length > 0 && (
+              <div className="flex shrink-0 items-center gap-1">
+                <span
+                  data-testid="timeline-match-counter"
+                  className="font-mono text-[11px] tabular-nums text-muted-foreground"
+                >
+                  {timeline.matchPosition
+                    ? t("timeline.matchCounter", {
+                        current: timeline.matchPosition.index,
+                        total: timeline.matchPosition.total,
+                      })
+                    : t("timeline.noMatches")}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={timeline.onPrevMatch}
+                  disabled={!timeline.canPrevMatch}
+                  aria-label={t("timeline.prevMatch")}
+                  title={t("timeline.prevMatch")}
+                >
+                  <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={timeline.onNextMatch}
+                  disabled={!timeline.canNextMatch}
+                  aria-label={t("timeline.nextMatch")}
+                  title={t("timeline.nextMatch")}
+                >
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                </Button>
+              </div>
+            )}
+            {timeline.loading && (
+              <Loader2
+                className="h-3.5 w-3.5 shrink-0 motion-safe:animate-spin text-muted-foreground"
+                aria-hidden
+              />
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              {t("timeline.typeFilterLabel")}
+            </span>
+            {TIMELINE_TYPE_OPTIONS.map((type) => {
+              const active = timeline.activeTypes.includes(type);
+              return (
+                <Button
+                  key={type}
+                  type="button"
+                  size="xs"
+                  variant={active ? "default" : "outline"}
+                  aria-pressed={active}
+                  data-testid={`timeline-type-${type}`}
+                  onClick={() => {
+                    if (active) {
+                      if (timeline.activeTypes.length > 1) {
+                        timeline.onTypesChange(
+                          timeline.activeTypes.filter((item) => item !== type),
+                        );
+                      }
+                    } else {
+                      timeline.onTypesChange(
+                        TIMELINE_TYPE_OPTIONS.filter(
+                          (item) =>
+                            item === type || timeline.activeTypes.includes(item),
+                        ),
+                      );
+                    }
+                  }}
+                  className="h-6 rounded-full px-2.5 text-[11px]"
+                >
+                  {t(`timeline.type${type[0].toUpperCase()}${type.slice(1)}`)}
+                </Button>
+              );
+            })}
+            {timeline.activeTypes.length < TIMELINE_TYPE_OPTIONS.length && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => timeline.onTypesChange([...TIMELINE_TYPE_OPTIONS])}
+                className="h-6 rounded-full px-2 text-[11px] text-muted-foreground"
+              >
+                {t("timeline.allTypes")}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Body */}
       {error ? (
         // Distinct error card — never a silent empty (no-silent-error contract).
@@ -615,47 +809,135 @@ export function TranscriptView({
               <Lock className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
               <span>{t("privacyNote")}</span>
             </p>
-            {/* Load-earlier — at the TOP so older turns prepend above the loaded window.
-                The newest page renders first; a long history is never loaded all at
-                once. Hidden once there is nothing earlier to fetch. */}
-            {hasMoreEarlier && (
-              <div className="flex justify-center">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={onLoadEarlier}
-                  disabled={loadingEarlier}
-                  className="h-8 gap-1.5 rounded-lg text-[12px] font-medium text-primary hover:bg-[#FBF4EF] dark:hover:bg-[#26241f] hover:text-primary"
-                >
-                  {loadingEarlier ? (
-                    <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden />
-                  ) : (
-                    <ChevronUp className="h-3.5 w-3.5" aria-hidden />
-                  )}
-                  {loadingEarlier ? t("loadingEarlier") : t("loadEarlier")}
-                </Button>
+            {timeline?.filtered ? (
+              // Filtered / search timeline: unified event list by enum type with
+              // highlights and prev/next navigation across server pages.
+              <div
+                className="flex min-w-0 flex-col gap-3"
+                data-testid="timeline-filtered-results"
+              >
+                {timeline.error ? (
+                  <p role="alert" className="text-[12px] text-destructive">
+                    {t("timeline.loadError")}
+                  </p>
+                ) : null}
+                {timeline.hasMore && (
+                  <div className="flex justify-center">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={timeline.onLoadOlder}
+                      disabled={timeline.loadingMore}
+                      className="h-8 gap-1.5 rounded-lg text-[12px] font-medium text-primary hover:bg-[#FBF4EF] dark:hover:bg-[#26241f] hover:text-primary"
+                    >
+                      {timeline.loadingMore ? (
+                        <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden />
+                      ) : (
+                        <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+                      )}
+                      {timeline.loadingMore
+                        ? t("timeline.loadingMore")
+                        : t("timeline.loadOlder")}
+                    </Button>
+                  </div>
+                )}
+                {timeline.events.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center gap-1.5 py-10 text-center">
+                    {timeline.loading ? (
+                      <p className="text-[13px] text-muted-foreground">
+                        {t("timeline.searching")}
+                      </p>
+                    ) : (
+                      <>
+                        <p className="text-[13px] font-medium text-muted-foreground">
+                          {t("timeline.noResultsTitle")}
+                        </p>
+                        <p className="max-w-[280px] text-[12px] leading-relaxed text-muted-foreground">
+                          {t("timeline.noResultsBody")}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  timeline.events.map((event) => (
+                    <TimelineEventRow
+                      key={event.id}
+                      event={event}
+                      agentName={agentName}
+                      query={timeline.appliedQuery}
+                      activeMatchKey={timeline.activeMatchKey}
+                    />
+                  ))
+                )}
+                {timeline.hasNewer && (
+                  <div className="flex justify-center">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={timeline.onLoadNewer}
+                      disabled={timeline.loadingMore}
+                      className="h-8 gap-1.5 rounded-lg text-[12px] font-medium text-primary hover:bg-[#FBF4EF] dark:hover:bg-[#26241f] hover:text-primary"
+                    >
+                      {timeline.loadingMore ? (
+                        <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                      )}
+                      {timeline.loadingMore
+                        ? t("timeline.loadingMore")
+                        : t("timeline.loadNewer")}
+                    </Button>
+                  </div>
+                )}
               </div>
+            ) : (
+              <>
+                {/* Load-earlier — at the TOP so older turns prepend above the loaded window.
+                    The newest page renders first; a long history is never loaded all at
+                    once. Hidden once there is nothing earlier to fetch. */}
+                {hasMoreEarlier && (
+                  <div className="flex justify-center">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={onLoadEarlier}
+                      disabled={loadingEarlier}
+                      className="h-8 gap-1.5 rounded-lg text-[12px] font-medium text-primary hover:bg-[#FBF4EF] dark:hover:bg-[#26241f] hover:text-primary"
+                    >
+                      {loadingEarlier ? (
+                        <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden />
+                      ) : (
+                        <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+                      )}
+                      {loadingEarlier ? t("loadingEarlier") : t("loadEarlier")}
+                    </Button>
+                  </div>
+                )}
+                {turnGroups.map((group) => (
+                  <TurnBand
+                    key={group.absorbing.uuid}
+                    turn={{
+                      ...group.absorbing,
+                      toolEvents: toolEventsByTurn?.get(group.absorbing.uuid),
+                    }}
+                    agentName={agentName}
+                    linkedExecution={
+                      group.absorbing.executionUuid
+                        ? executionsByUuid.get(group.absorbing.executionUuid) ?? null
+                        : null
+                    }
+                    cliLeased={cliLeased}
+                    mergedEvents={group.merged.map((m) => ({
+                      turn: m,
+                      linkedExecution: m.executionUuid
+                        ? executionsByUuid.get(m.executionUuid) ?? null
+                        : null,
+                    }))}
+                  />
+                ))}
+                <div ref={bottomRef} />
+              </>
             )}
-            {turnGroups.map((group) => (
-              <TurnBand
-                key={group.absorbing.uuid}
-                turn={group.absorbing}
-                agentName={agentName}
-                linkedExecution={
-                  group.absorbing.executionUuid
-                    ? executionsByUuid.get(group.absorbing.executionUuid) ?? null
-                    : null
-                }
-                cliLeased={cliLeased}
-                mergedEvents={group.merged.map((m) => ({
-                  turn: m,
-                  linkedExecution: m.executionUuid
-                    ? executionsByUuid.get(m.executionUuid) ?? null
-                    : null,
-                }))}
-              />
-            ))}
-            <div ref={bottomRef} />
           </div>
         </ScrollArea>
       )}

@@ -317,7 +317,7 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
         createdByType: "agent",
         createdByUuid: fx.agentUuid,
       }),
-    ).rejects.toThrow(/not editable/i);
+    ).rejects.toThrow(/system-authored|not editable/i);
     expect(
       await db.documentVersion.count({ where: { documentUuid: doc.uuid, snapshotReason: "update" } }),
     ).toBe(1);
@@ -2001,7 +2001,7 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
     ).rejects.toThrow(/Invalid sourceType/i);
     await expect(
       documentService.importExternalDocument({ ...baseImport, type: "report" }),
-    ).rejects.toThrow(/Invalid document type/i);
+    ).rejects.toThrow(/system-authored|Invalid document type/i);
 
     await expect(
       documentService.updateDocument("missing-doc", {

@@ -38,6 +38,7 @@ import { ReferencesSection } from "@/components/references-section";
 import { listReferences } from "@/services/reference-artifact.service";
 import { batchCommentCounts } from "@/services/comment.service";
 import { normalizeNewlines } from "../../dashboard/panels/utils";
+import { loadProjectCustomDocumentTypes } from "../../document-types-data";
 
 // Status color configuration
 const statusColors: Record<string, string> = {
@@ -83,6 +84,10 @@ export default async function ProposalDetailPage({ params }: PageProps) {
   // Access gate: unauthenticated → /login, no project access → 404
   const { auth, accessLevel } = await requireProjectPageAccess(projectUuid);
   const canEdit = accessLevel !== "viewer";
+  const customDocumentTypes = await loadProjectCustomDocumentTypes(
+    auth.companyUuid,
+    projectUuid,
+  );
   // The proposal must belong to this project and be visible to the caller
   await requireEntityInProject(auth, "proposal", proposalUuid, projectUuid);
 
@@ -281,6 +286,7 @@ export default async function ProposalDetailPage({ params }: PageProps) {
             status={proposal.status}
             documentDrafts={documentDrafts}
             taskDrafts={taskDrafts}
+            customTypes={customDocumentTypes}
           />
         </div>
 
@@ -349,6 +355,7 @@ export default async function ProposalDetailPage({ params }: PageProps) {
             }))}
             projectUuid={projectUuid}
             workflowRunUuid={proposal.documentWorkflowRunUuid}
+            customTypes={customDocumentTypes}
           />
 
           {/* Source Ideas Card */}

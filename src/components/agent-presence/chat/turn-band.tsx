@@ -50,10 +50,23 @@ import {
 } from "@/components/ui/collapsible";
 import { execHref } from "../hooks";
 import type { ExecutionView } from "../types";
-import type { TurnWithMessagesView } from "@/services/daemon-session.service";
+import type {
+  TimelineEventMatch,
+  ToolEventView,
+  TurnWithMessagesView,
+} from "@/services/daemon-session.service";
 import { Message } from "./message";
 import { TokenUsageBadge } from "./token-usage-badge";
+import { ToolBlock } from "./tool-block";
 import { TurnFailure } from "./turn-failure";
+
+// A turn band's view model: the existing turn + an optional list of persisted
+// tool events rendered inline (interleaved by the shared `seq` counter).
+// View model của turn band: turn hiện có + danh sách tool event (nếu có) được
+// chèn xen kẽ theo `seq` chung.
+export type TurnBandTurn = TurnWithMessagesView & {
+  toolEvents?: ToolEventView[];
+};
 
 // A coalesced-away turn folded into an absorbing band, paired with its (optional) live
 // execution so the expandable row can deep-link to the related entity. Built by the
@@ -107,12 +120,20 @@ export function TurnBand({
   // lease). A `pending` human instruction then is QUEUED server-side until the terminal
   // session ends — the band says so instead of implying an imminent run.
   cliLeased = false,
+  // Optional search-highlight context (when the timeline is rendered in search
+  // mode). Absent in the default view.
+  highlightQuery,
+  matchesByEventId,
+  activeMatchKey,
 }: {
-  turn: TurnWithMessagesView;
+  turn: TurnBandTurn;
   agentName: string;
   linkedExecution: ExecutionView | null;
   mergedEvents?: MergedEvent[];
   cliLeased?: boolean;
+  highlightQuery?: string;
+  matchesByEventId?: Map<string, TimelineEventMatch[]>;
+  activeMatchKey?: string | null;
 }) {
   const t = useTranslations("daemonChat");
 
@@ -168,6 +189,48 @@ export function TurnBand({
   const visibleMessages = turn.messages.filter(
     (m) => !m.uuid.startsWith("synthetic:"),
   );
+  const toolEvents = turn.toolEvents ?? [];
+  // Messages and tool events share the turn's `seq` counter, so interleave them
+  // in ascending seq order. Tie-break by timestamp, then id for stability.
+  type TurnEntry =
+    | {
+        kind: "message";
+        seq: number;
+        createdAt: string;
+        id: string;
+        message: (typeof visibleMessages)[number];
+      }
+    | {
+        kind: "tool";
+        seq: number;
+        createdAt: string;
+        id: string;
+        toolEvent: ToolEventView;
+      };
+  const entries: TurnEntry[] = [
+    ...visibleMessages.map((message) => ({
+      kind: "message" as const,
+      seq: message.seq,
+      createdAt: message.createdAt,
+      id: message.uuid,
+      message,
+    })),
+    ...toolEvents.map((toolEvent) => ({
+      kind: "tool" as const,
+      seq: toolEvent.seq,
+      createdAt: toolEvent.createdAt,
+      id: toolEvent.uuid,
+      toolEvent,
+    })),
+  ].sort((a, b) => {
+    if (a.seq !== b.seq) return a.seq - b.seq;
+    const timeA = Date.parse(a.createdAt);
+    const timeB = Date.parse(b.createdAt);
+    if (!Number.isNaN(timeA) && !Number.isNaN(timeB) && timeA !== timeB) {
+      return timeA - timeB;
+    }
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
 
   // Deep link for an entity-bearing turn, via the reused canonical href builder.
   const href = linkedExecution ? execHref(linkedExecution) : null;
@@ -185,7 +248,7 @@ export function TurnBand({
   const isEmptyTerminalInstruction =
     terminal &&
     turn.trigger === "human_instruction" &&
-    visibleMessages.length === 0 &&
+    entries.length === 0 &&
     promptText.trim().length > 0;
 
   // fix #444 follow-up — the daemon reported that THIS turn's transcript upload finally
@@ -197,7 +260,7 @@ export function TurnBand({
   // out of scope) still renders its messages normally.
   const relayError = turn.relayError?.trim() ?? "";
   const hasRelayError =
-    terminal && visibleMessages.length === 0 && relayError.length > 0;
+    terminal && entries.length === 0 && relayError.length > 0;
 
   return (
     <div className="flex gap-3">
@@ -313,10 +376,35 @@ export function TurnBand({
               </p>
             </div>
           )}
-          {visibleMessages.length > 0 ? (
-            visibleMessages.map((m) => (
-              <Message key={m.uuid} message={m} agentName={agentName} />
-            ))
+          {entries.length > 0 ? (
+            entries.map((entry) =>
+              entry.kind === "tool" ? (
+                <ToolBlock
+                  key={`tool-${entry.id}`}
+                  toolEvent={entry.toolEvent}
+                  eventId={entry.id}
+                  matches={matchesByEventId?.get(entry.id)}
+                  query={highlightQuery}
+                  activeMatchKey={activeMatchKey}
+                />
+              ) : (
+                <Message
+                  key={entry.id}
+                  message={entry.message}
+                  agentName={agentName}
+                  highlight={
+                    highlightQuery || matchesByEventId?.has(entry.id)
+                      ? {
+                          eventId: entry.id,
+                          matches: matchesByEventId?.get(entry.id),
+                          query: highlightQuery,
+                          activeMatchKey,
+                        }
+                      : undefined
+                  }
+                />
+              ),
+            )
           ) : notContinuable || queuedForTerminal ? null : runningInTerminal ? (
             <p className="text-[12px] italic text-muted-foreground">
               {t("turnCliSessionNote")}

@@ -53,6 +53,10 @@ export const TOOL_PERMISSIONS = {
   // Document writes
   chorus_pm_create_document: "document:write",
   chorus_pm_update_document: "document:write",
+  // Project document-type management (custom types registry).
+  chorus_pm_create_document_type: "document:write",
+  chorus_pm_update_document_type: "document:write",
+  chorus_pm_delete_document_type: "document:write",
   // Document-first workflow (agent-owned survey/planning tools; gate approvals
   // are human-only and never exposed via MCP).
   chorus_pm_start_document_workflow: "document:write",
@@ -133,6 +137,7 @@ export const TOOL_READ_PERMISSIONS: Record<string, Permission> = {
   chorus_get_proposals: "proposal:read",
   chorus_get_document: "document:read",
   chorus_get_documents: "document:read",
+  chorus_get_document_types: "document:read",
   chorus_get_document_workflow: "document:read",
   chorus_get_document_workflow_elaboration: "document:read",
 };
@@ -153,6 +158,7 @@ export const TOOL_PROJECT_ACCESS_OVERRIDES = {
   chorus_get_ideas: { scope: "resource", required: "viewer" },
   chorus_get_documents: { scope: "resource", required: "viewer" },
   chorus_get_document: { scope: "resource", required: "viewer" },
+  chorus_get_document_types: { scope: "resource", required: "viewer" },
   chorus_get_document_workflow: { scope: "resource", required: "viewer" },
   chorus_get_document_workflow_elaboration: { scope: "resource", required: "viewer" },
   chorus_get_activity: { scope: "resource", required: "viewer" },

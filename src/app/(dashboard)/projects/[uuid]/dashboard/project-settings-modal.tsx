@@ -48,6 +48,7 @@ import {
   type ProjectAccessLevel,
   type ProjectVisibility,
 } from "./project-access-tab";
+import { DocumentTypesTab } from "./document-types-tab";
 
 interface ProjectAccessInfo {
   visibility: ProjectVisibility;
@@ -74,8 +75,18 @@ export function ProjectSettingsModal({
   const searchParams = useSearchParams();
   const router = useRouter();
   const initialSettings = searchParams.get("settings");
-  const [open, setOpen] = useState(initialSettings === "agent-cwds" || initialSettings === "team");
-  const [activeTab, setActiveTab] = useState(initialSettings === "team" ? "team" : "general");
+  const [open, setOpen] = useState(
+    initialSettings === "agent-cwds" ||
+      initialSettings === "team" ||
+      initialSettings === "document-types",
+  );
+  const [activeTab, setActiveTab] = useState(
+    initialSettings === "team"
+      ? "team"
+      : initialSettings === "document-types"
+        ? "document-types"
+        : "general",
+  );
   const [teamDirty, setTeamDirty] = useState(false);
   const [teamBusy, setTeamBusy] = useState(false);
   const [pendingNavigation, setPendingNavigation] = useState<string | null>(null);
@@ -233,10 +244,11 @@ export function ProjectSettingsModal({
 
         <Tabs value={activeTab} onValueChange={navigateSettings} className="min-h-0 flex-1 gap-0">
         <div className="px-5 pt-4 sm:px-7">
-          <TabsList>
+          <TabsList className="flex-wrap">
             <TabsTrigger value="general">{t("projectAccess.tabs.general")}</TabsTrigger>
             <TabsTrigger value="access">{t("projectAccess.tabs.access")}</TabsTrigger>
             <TabsTrigger value="team">{t("projectTeam.tab")}</TabsTrigger>
+            <TabsTrigger value="document-types">{t("projectAccess.tabs.documentTypes")}</TabsTrigger>
           </TabsList>
         </div>
         <TabsContent value="general" className="min-h-0 overflow-y-auto">
@@ -506,6 +518,23 @@ export function ProjectSettingsModal({
         <TabsContent value="team" className="min-h-0 overflow-y-auto">
           <div className="p-5 sm:p-7">
             <ProjectTeamTab projectUuid={projectUuid} onDirtyChange={setTeamDirty} onBusyChange={setTeamBusy} />
+          </div>
+        </TabsContent>
+        <TabsContent value="document-types" className="min-h-0 overflow-y-auto">
+          <div className="p-5 sm:p-7">
+            {access ? (
+              <DocumentTypesTab
+                projectUuid={projectUuid}
+                canManage={access.accessLevel !== "viewer"}
+              />
+            ) : accessFailed ? (
+              <p className="text-[12px] text-destructive">{t("projectAccess.loadFailed")}</p>
+            ) : (
+              <p className="flex items-center gap-2 text-[12px] text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {t("projectAccess.loading")}
+              </p>
+            )}
           </div>
         </TabsContent>
         </Tabs>

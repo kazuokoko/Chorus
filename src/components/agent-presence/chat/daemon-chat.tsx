@@ -43,7 +43,11 @@ import type { SessionTarget } from "../send-instruction-box";
 import type {
   AgentSessionIndexEntry,
   SessionDetailView,
+  SessionTimelinePage,
   SessionView,
+  TimelineEvent,
+  TimelineType,
+  ToolEventView,
   TranscriptMessageView,
   TurnWithMessagesView,
 } from "@/services/daemon-session.service";
@@ -52,7 +56,24 @@ import {
   type AgentOption,
   type ConversationRow,
 } from "./conversation-list";
-import { TranscriptView } from "./transcript-view";
+import {
+  buildConversationListQuery,
+  EMPTY_CONVERSATION_FILTERS,
+  type ConversationFilters,
+} from "./conversation-filters";
+import {
+  TranscriptView,
+  type TranscriptTimelineState,
+} from "./transcript-view";
+import {
+  TIMELINE_DEFAULT_PAGE_SIZE,
+  TIMELINE_SEARCH_PAGE_SIZE,
+  TIMELINE_TYPE_OPTIONS,
+  attachPageMatches,
+  buildTimelineUrl,
+  flattenTimelineMatches,
+  mergeTimelineEvents,
+} from "./timeline-utils";
 import { NewConversationPane } from "./new-conversation-pane";
 import { rollupDeltaForTurn } from "./live-rollup";
 import {
@@ -63,6 +84,8 @@ import { mergeCliSessionState } from "./session-cli-state";
 import { DaemonConnectCta } from "../daemon-connect-cta";
 
 const PAGE_SIZE = 12;
+const ALL_TIMELINE_TYPES: TimelineType[] = [...TIMELINE_TYPE_OPTIONS];
+const TIMELINE_QUERY_DEBOUNCE_MS = 200;
 
 // Max length of an ad-hoc conversation's derived name (its opening instruction, clamped)
 // — module scope (not re-created per render) and matching the server's
@@ -275,6 +298,14 @@ export function DaemonChat() {
   const [listCursor, setListCursor] = useState<string | null>(null);
   const [listHasMore, setListHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  // Server-side conversation-list filters (project/idea/task/proposal/time/actor).
+  const [conversationFilters, setConversationFilters] = useState<ConversationFilters>(
+    EMPTY_CONVERSATION_FILTERS,
+  );
+  const filtersKey = useMemo(
+    () => JSON.stringify(conversationFilters),
+    [conversationFilters],
+  );
 
   // Agent-index fetch — coalesced (one in flight per mounted chat) + refreshed every 15s, the
   // same cadence/coalescing the old full-list fetch used.
@@ -325,14 +356,21 @@ export function DaemonChat() {
   //    older "Load more" pages, and DO NOT touch the cursor.
   const pageReqRef = useRef(0);
   const fetchFirstPage = useCallback(
-    async (agentUuid: string, opts?: { merge?: boolean }): Promise<void> => {
+    async (
+      agentUuid: string,
+      opts?: { merge?: boolean; replace?: boolean },
+    ): Promise<void> => {
       const reqId = opts?.merge ? pageReqRef.current : ++pageReqRef.current;
       if (!opts?.merge) setPageStatus("loading");
       try {
         const res = await authFetch(
-          `/api/daemon-sessions?agentUuid=${encodeURIComponent(agentUuid)}&limit=${PAGE_SIZE}`,
+          buildConversationListQuery({
+            agentUuid,
+            limit: PAGE_SIZE,
+            filters: conversationFilters,
+          }),
         );
-        if (reqId !== pageReqRef.current) return; // superseded by an agent switch
+        if (reqId !== pageReqRef.current) return; // superseded by an agent/filter switch
         if (!res.ok) {
           if (!opts?.merge) setPageStatus("error");
           return;
@@ -348,6 +386,12 @@ export function DaemonChat() {
           const page = data.sessions ?? [];
           if (opts?.merge) {
             setSessions((prev) => mergeSessionsById(page, prev));
+          } else if (opts?.replace) {
+            // A filter change replaces the visible page outright so rows that
+            // no longer match never linger in the list.
+            setSessions(mergeSessionsById(page, []));
+            setListCursor(data.nextCursor);
+            setListHasMore(Boolean(data.hasMore));
           } else {
             setSessions((prev) =>
               mergeSessionsById(page, prev.filter((s) => s.agentUuid === agentUuid)),
@@ -364,7 +408,7 @@ export function DaemonChat() {
         if (!opts?.merge) setPageStatus("error");
       }
     },
-    [],
+    [conversationFilters],
   );
 
   // ===== Agent axis (agent-first) =====
@@ -490,19 +534,24 @@ export function DaemonChat() {
       }));
   }, [sessions, selectedAgentUuid, executionsByConnection, conversationName]);
 
-  // Load the selected agent's FIRST page whenever the selection changes (server-side
-  // pagination replaces the old client-side slice). Clearing the selection empties the
-  // loaded rows + cursor.
+  // Load the selected agent's FIRST page whenever the selection OR filters change
+  // (server-side pagination replaces the old client-side slice). A filter change
+  // replaces rows outright; an agent switch preserves the just-started optimistic row
+  // for the same agent. Clearing the selection empties the loaded rows + cursor.
+  const lastFiltersKeyRef = useRef(filtersKey);
   useEffect(() => {
     if (!selectedAgentUuid) {
+      lastFiltersKeyRef.current = filtersKey;
       setSessions([]);
       setListCursor(null);
       setListHasMore(false);
       setPageStatus("idle");
       return;
     }
-    fetchFirstPage(selectedAgentUuid);
-  }, [selectedAgentUuid, fetchFirstPage]);
+    const filtersChanged = lastFiltersKeyRef.current !== filtersKey;
+    lastFiltersKeyRef.current = filtersKey;
+    void fetchFirstPage(selectedAgentUuid, { replace: filtersChanged });
+  }, [selectedAgentUuid, filtersKey, fetchFirstPage]);
 
   // Poll ONLY the selected agent's first page every 15s — resettles `originOnline` and
   // surfaces newly-started conversations at the top, merged (never replacing) so older
@@ -525,7 +574,12 @@ export function DaemonChat() {
     setLoadingMore(true);
     try {
       const res = await authFetch(
-        `/api/daemon-sessions?agentUuid=${encodeURIComponent(selectedAgentUuid)}&limit=${PAGE_SIZE}&before=${encodeURIComponent(listCursor)}`,
+        buildConversationListQuery({
+          agentUuid: selectedAgentUuid,
+          limit: PAGE_SIZE,
+          before: listCursor,
+          filters: conversationFilters,
+        }),
       );
       if (reqId !== pageReqRef.current) return; // agent switched mid-flight
       if (!res.ok) return; // transient — the control stays available
@@ -548,7 +602,7 @@ export function DaemonChat() {
     } finally {
       setLoadingMore(false);
     }
-  }, [selectedAgentUuid, loadingMore, listHasMore, listCursor]);
+  }, [selectedAgentUuid, loadingMore, listHasMore, listCursor, conversationFilters]);
 
   // ===== Selected conversation + its transcript (GET /api/daemon-sessions/[uuid]) =====
   const [selectedSessionUuid, setSelectedSessionUuid] = useState<string | null>(
@@ -617,6 +671,383 @@ export function DaemonChat() {
   // current server page. Driving the detail read from the UUID (rather than the
   // resolved row) is what lets an older active session open immediately.
   const openUuid = selectedSessionUuid;
+
+  // ===== Unified timeline (tool events + search + action-type filter) =====
+  // The timeline endpoint is the single read for tool events (not present on the
+  // detail payload) and for server-side full-text / type filtering with match
+  // offsets. Its newest page also feeds tool blocks into the default turn bands.
+  const [timelineEvents, setTimelineEvents] = useState<TimelineEvent[]>([]);
+  const timelineEventsRef = useRef<TimelineEvent[]>([]);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timelineError, setTimelineError] = useState(false);
+  const [timelineQueryInput, setTimelineQueryInput] = useState("");
+  const [timelineQuery, setTimelineQuery] = useState("");
+  const [timelineTypes, setTimelineTypes] = useState<TimelineType[]>([
+    ...ALL_TIMELINE_TYPES,
+  ]);
+  const [timelineActiveMatchKey, setTimelineActiveMatchKey] = useState<string | null>(
+    null,
+  );
+  const [timelineTotalMatches, setTimelineTotalMatches] = useState(0);
+  const [timelineTotalEvents, setTimelineTotalEvents] = useState(0);
+  const [timelineHasMore, setTimelineHasMore] = useState(false);
+  const [timelineNextCursor, setTimelineNextCursor] = useState<string | null>(null);
+  const [timelineHasNewer, setTimelineHasNewer] = useState(false);
+  const [timelinePrevCursor, setTimelinePrevCursor] = useState<string | null>(null);
+  const [timelineLoadingMore, setTimelineLoadingMore] = useState(false);
+  const timelineReqRef = useRef(0);
+  const timelineTypesKey = timelineTypes.join(",");
+
+  const applyTimelineEvents = useCallback(
+    (updater: (prev: TimelineEvent[]) => TimelineEvent[]) => {
+      setTimelineEvents((prev) => {
+        const next = updater(prev);
+        timelineEventsRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+
+  // Reset timeline state on session switch so a previous session's query/types/
+  // matches never bleed into the new transcript.
+  useEffect(() => {
+    timelineReqRef.current += 1;
+    timelineEventsRef.current = [];
+    setTimelineEvents([]);
+    setTimelineLoading(false);
+    setTimelineError(false);
+    setTimelineQueryInput("");
+    setTimelineQuery("");
+    setTimelineTypes([...ALL_TIMELINE_TYPES]);
+    setTimelineActiveMatchKey(null);
+    setTimelineTotalMatches(0);
+    setTimelineTotalEvents(0);
+    setTimelineHasMore(false);
+    setTimelineNextCursor(null);
+    setTimelineHasNewer(false);
+    setTimelinePrevCursor(null);
+    setTimelineLoadingMore(false);
+  }, [openUuid]);
+
+  // Debounce the typed search so each keystroke doesn't fire a request.
+  useEffect(() => {
+    const trimmed = timelineQueryInput.trim();
+    if (trimmed === timelineQuery) return;
+    if (trimmed.length === 0) {
+      setTimelineQuery("");
+      return;
+    }
+    const timer = setTimeout(() => {
+      setTimelineQuery(trimmed);
+    }, TIMELINE_QUERY_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [timelineQueryInput, timelineQuery]);
+
+  // Fetch the first (newest) timeline page whenever the open conversation, the
+  // applied query, or the action-type selection changes.
+  useEffect(() => {
+    if (!openUuid) return;
+    const reqId = ++timelineReqRef.current;
+    const types = timelineTypesKey
+      ? (timelineTypesKey.split(",") as TimelineType[])
+      : [];
+    const filtered =
+      timelineQuery.length > 0 || types.length < ALL_TIMELINE_TYPES.length;
+    const limit = filtered ? TIMELINE_SEARCH_PAGE_SIZE : TIMELINE_DEFAULT_PAGE_SIZE;
+    setTimelineLoading(true);
+    setTimelineError(false);
+    (async () => {
+      try {
+        const res = await authFetch(
+          buildTimelineUrl(openUuid, {
+            q: timelineQuery || undefined,
+            types,
+            limit,
+          }),
+        );
+        if (reqId !== timelineReqRef.current) return;
+        if (!res.ok) {
+          setTimelineError(true);
+          return;
+        }
+        const json = await res.json();
+        if (reqId !== timelineReqRef.current) return;
+        if (!json.success) {
+          setTimelineError(true);
+          return;
+        }
+        const data = json.data as Partial<SessionTimelinePage>;
+        const rawEvents = Array.isArray(data.events) ? data.events : [];
+        const sorted = mergeTimelineEvents(
+          [],
+          attachPageMatches(rawEvents, data.matches),
+        );
+        applyTimelineEvents(() => sorted);
+        setTimelineTotalMatches(typeof data.totalMatches === "number" ? data.totalMatches : 0);
+        setTimelineTotalEvents(typeof data.totalEvents === "number" ? data.totalEvents : 0);
+        setTimelineHasMore(Boolean(data.hasMore));
+        setTimelineNextCursor(data.nextCursor ?? null);
+        setTimelineHasNewer(Boolean(data.hasNewer));
+        setTimelinePrevCursor(data.prevCursor ?? null);
+        if (timelineQuery) {
+          const matches = flattenTimelineMatches(sorted, timelineQuery);
+          setTimelineActiveMatchKey(matches[0]?.key ?? null);
+        } else {
+          setTimelineActiveMatchKey(null);
+        }
+      } catch (error) {
+        if (reqId !== timelineReqRef.current) return;
+        clientLogger.error("Failed to fetch daemon session timeline:", error);
+        setTimelineError(true);
+      } finally {
+        if (reqId === timelineReqRef.current) setTimelineLoading(false);
+      }
+    })();
+  }, [openUuid, timelineQuery, timelineTypesKey, applyTimelineEvents]);
+
+  // Load the next OLDER timeline page (prepended above the current window), keeping
+  // the same q/type filters and preserving the newer-window boundary.
+  const loadOlderTimeline = useCallback(async (): Promise<TimelineEvent[] | null> => {
+    if (!openUuid || timelineLoadingMore || !timelineHasMore || !timelineNextCursor) {
+      return null;
+    }
+    const reqId = timelineReqRef.current;
+    setTimelineLoadingMore(true);
+    try {
+      const res = await authFetch(
+        buildTimelineUrl(openUuid, {
+          q: timelineQuery || undefined,
+          types: timelineTypes,
+          limit: TIMELINE_SEARCH_PAGE_SIZE,
+          before: timelineNextCursor,
+        }),
+      );
+      if (reqId !== timelineReqRef.current) return null;
+      if (!res.ok) return null;
+      const json = await res.json();
+      if (reqId !== timelineReqRef.current) return null;
+      if (!json.success) return null;
+      const data = json.data as Partial<SessionTimelinePage>;
+      const rawEvents = Array.isArray(data.events) ? data.events : [];
+      const incoming = attachPageMatches(rawEvents, data.matches);
+      const combined = mergeTimelineEvents(timelineEventsRef.current, incoming);
+      applyTimelineEvents(() => combined);
+      setTimelineHasMore(Boolean(data.hasMore));
+      setTimelineNextCursor(data.nextCursor ?? null);
+      if (typeof data.totalMatches === "number") setTimelineTotalMatches(data.totalMatches);
+      if (typeof data.totalEvents === "number") setTimelineTotalEvents(data.totalEvents);
+      return combined;
+    } catch (error) {
+      clientLogger.error("Failed to load older timeline events:", error);
+      return null;
+    } finally {
+      setTimelineLoadingMore(false);
+    }
+  }, [
+    openUuid,
+    timelineLoadingMore,
+    timelineHasMore,
+    timelineNextCursor,
+    timelineQuery,
+    timelineTypes,
+    applyTimelineEvents,
+  ]);
+
+  // Load the next NEWER timeline page (appended below the current window) using the
+  // `after` cursor. Older-window boundary (hasMore/nextCursor) is left untouched.
+  const loadNewerTimeline = useCallback(async (): Promise<TimelineEvent[] | null> => {
+    if (!openUuid || timelineLoadingMore || !timelineHasNewer || !timelinePrevCursor) {
+      return null;
+    }
+    const reqId = timelineReqRef.current;
+    setTimelineLoadingMore(true);
+    try {
+      const res = await authFetch(
+        buildTimelineUrl(openUuid, {
+          q: timelineQuery || undefined,
+          types: timelineTypes,
+          limit: TIMELINE_SEARCH_PAGE_SIZE,
+          after: timelinePrevCursor,
+        }),
+      );
+      if (reqId !== timelineReqRef.current) return null;
+      if (!res.ok) return null;
+      const json = await res.json();
+      if (reqId !== timelineReqRef.current) return null;
+      if (!json.success) return null;
+      const data = json.data as Partial<SessionTimelinePage>;
+      const rawEvents = Array.isArray(data.events) ? data.events : [];
+      const incoming = attachPageMatches(rawEvents, data.matches);
+      const combined = mergeTimelineEvents(timelineEventsRef.current, incoming);
+      applyTimelineEvents(() => combined);
+      setTimelineHasNewer(Boolean(data.hasNewer));
+      setTimelinePrevCursor(data.prevCursor ?? null);
+      if (typeof data.totalMatches === "number") setTimelineTotalMatches(data.totalMatches);
+      if (typeof data.totalEvents === "number") setTimelineTotalEvents(data.totalEvents);
+      return combined;
+    } catch (error) {
+      clientLogger.error("Failed to load newer timeline events:", error);
+      return null;
+    } finally {
+      setTimelineLoadingMore(false);
+    }
+  }, [
+    openUuid,
+    timelineLoadingMore,
+    timelineHasNewer,
+    timelinePrevCursor,
+    timelineQuery,
+    timelineTypes,
+    applyTimelineEvents,
+  ]);
+
+  const orderedTimelineMatches = useMemo(
+    () => flattenTimelineMatches(timelineEvents, timelineQuery),
+    [timelineEvents, timelineQuery],
+  );
+  const activeTimelineMatchIndex = useMemo(
+    () =>
+      orderedTimelineMatches.findIndex(
+        (match) => match.key === timelineActiveMatchKey,
+      ),
+    [orderedTimelineMatches, timelineActiveMatchKey],
+  );
+  const timelineMatchPosition = useMemo(() => {
+    if (activeTimelineMatchIndex < 0 || timelineTotalMatches <= 0) return null;
+    // The loaded window is contiguous from the newest page backwards, so matches
+    // still unloaded are always OLDER than the loaded window.
+    const olderOffset = Math.max(
+      0,
+      timelineTotalMatches - orderedTimelineMatches.length,
+    );
+    return {
+      index: olderOffset + activeTimelineMatchIndex + 1,
+      total: timelineTotalMatches,
+    };
+  }, [activeTimelineMatchIndex, orderedTimelineMatches.length, timelineTotalMatches]);
+
+  const canPrevTimelineMatch =
+    activeTimelineMatchIndex >= 0 &&
+    (activeTimelineMatchIndex > 0 ||
+      (timelineHasMore && !timelineLoadingMore));
+  const canNextTimelineMatch =
+    activeTimelineMatchIndex >= 0 &&
+    (activeTimelineMatchIndex < orderedTimelineMatches.length - 1 ||
+      (timelineHasNewer && !timelineLoadingMore));
+
+  const goPrevTimelineMatch = useCallback(async () => {
+    const matches = flattenTimelineMatches(timelineEventsRef.current, timelineQuery);
+    if (matches.length === 0) return;
+    const idx = matches.findIndex((match) => match.key === timelineActiveMatchKey);
+    if (idx === -1) {
+      setTimelineActiveMatchKey(matches[0].key);
+      return;
+    }
+    if (idx > 0) {
+      setTimelineActiveMatchKey(matches[idx - 1].key);
+      return;
+    }
+    if (timelineHasMore && !timelineLoadingMore) {
+      const currentKey = timelineActiveMatchKey;
+      const combined = await loadOlderTimeline();
+      if (!combined) return;
+      const combinedMatches = flattenTimelineMatches(combined, timelineQuery);
+      const currentIdx = combinedMatches.findIndex((match) => match.key === currentKey);
+      if (currentIdx > 0) {
+        setTimelineActiveMatchKey(combinedMatches[currentIdx - 1].key);
+      }
+    }
+  }, [
+    timelineQuery,
+    timelineActiveMatchKey,
+    timelineHasMore,
+    timelineLoadingMore,
+    loadOlderTimeline,
+  ]);
+
+  const goNextTimelineMatch = useCallback(async () => {
+    const matches = flattenTimelineMatches(timelineEventsRef.current, timelineQuery);
+    if (matches.length === 0) return;
+    const idx = matches.findIndex((match) => match.key === timelineActiveMatchKey);
+    if (idx === -1) {
+      setTimelineActiveMatchKey(matches[0].key);
+      return;
+    }
+    if (idx < matches.length - 1) {
+      setTimelineActiveMatchKey(matches[idx + 1].key);
+      return;
+    }
+    if (timelineHasNewer && !timelineLoadingMore) {
+      const currentKey = timelineActiveMatchKey;
+      const combined = await loadNewerTimeline();
+      if (!combined) return;
+      const combinedMatches = flattenTimelineMatches(combined, timelineQuery);
+      const currentIdx = combinedMatches.findIndex((match) => match.key === currentKey);
+      if (currentIdx >= 0 && currentIdx < combinedMatches.length - 1) {
+        setTimelineActiveMatchKey(combinedMatches[currentIdx + 1].key);
+      }
+    }
+  }, [
+    timelineQuery,
+    timelineActiveMatchKey,
+    timelineHasNewer,
+    timelineLoadingMore,
+    loadNewerTimeline,
+  ]);
+
+  const timelineFiltered =
+    timelineQuery.length > 0 ||
+    timelineTypes.length < ALL_TIMELINE_TYPES.length;
+
+  const toolEventsByTurn = useMemo(() => {
+    const map = new Map<string, ToolEventView[]>();
+    for (const event of timelineEvents) {
+      if (event.type !== "tool" || !event.toolEvent) continue;
+      const list = map.get(event.turnUuid) ?? [];
+      list.push(event.toolEvent);
+      map.set(event.turnUuid, list);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => a.seq - b.seq);
+    }
+    return map;
+  }, [timelineEvents]);
+
+  const timelineState: TranscriptTimelineState | undefined = openUuid
+    ? {
+        events: timelineEvents,
+        loading: timelineLoading,
+        error: timelineError,
+        filtered: timelineFiltered,
+        appliedQuery: timelineQuery,
+        queryInput: timelineQueryInput,
+        onQueryChange: setTimelineQueryInput,
+        activeTypes: timelineTypes,
+        onTypesChange: setTimelineTypes,
+        totalEvents: timelineTotalEvents,
+        totalMatches: timelineTotalMatches,
+        matchPosition: timelineMatchPosition,
+        activeMatchKey: timelineActiveMatchKey,
+        canPrevMatch: canPrevTimelineMatch,
+        canNextMatch: canNextTimelineMatch,
+        onPrevMatch: () => {
+          void goPrevTimelineMatch();
+        },
+        onNextMatch: () => {
+          void goNextTimelineMatch();
+        },
+        hasMore: timelineHasMore,
+        hasNewer: timelineHasNewer,
+        loadingMore: timelineLoadingMore,
+        onLoadOlder: () => {
+          void loadOlderTimeline();
+        },
+        onLoadNewer: () => {
+          void loadNewerTimeline();
+        },
+      }
+    : undefined;
 
   // Tell the provider which session is open so it subscribes that transcript
   // channel; clear on close/unmount.
@@ -789,6 +1220,39 @@ export function DaemonChat() {
     if (!openUuid) return;
     const unsubscribe = subscribeTranscript((event) => {
       setTurns((prev) => applyTranscriptEvent(prev, event));
+      // Fold live transcript/tool tail into the timeline state so new tool calls
+      // appear without waiting for a refetch (deduped by event id).
+      if (event.trigger === "transcript_appended") {
+        const turnSeq = event.turn.seq ?? 0;
+        const newEvents: TimelineEvent[] = [];
+        for (const message of event.messages ?? []) {
+          newEvents.push({
+            id: message.uuid,
+            type: message.role === "assistant" ? "assistant" : "user",
+            sessionUuid: openUuid,
+            turnUuid: message.turnUuid,
+            turnSeq,
+            seq: message.seq,
+            createdAt: message.createdAt,
+            message,
+          });
+        }
+        for (const toolEvent of event.toolEvents ?? []) {
+          newEvents.push({
+            id: toolEvent.uuid,
+            type: "tool",
+            sessionUuid: openUuid,
+            turnUuid: toolEvent.turnUuid,
+            turnSeq,
+            seq: toolEvent.seq,
+            createdAt: toolEvent.createdAt,
+            toolEvent,
+          });
+        }
+        if (newEvents.length > 0) {
+          applyTimelineEvents((prev) => mergeTimelineEvents(prev, newEvents));
+        }
+      }
       // Live-update the header conversation total (daemon-token-usage). The SSE event
       // carries only the turn (not the session), so the scalar rollup on `detail.session`
       // would otherwise stay frozen until a refetch. On a terminal edge carrying usage,
@@ -823,7 +1287,7 @@ export function DaemonChat() {
       }
     });
     return unsubscribe;
-  }, [openUuid, subscribeTranscript]);
+  }, [openUuid, subscribeTranscript, applyTimelineEvents]);
 
   // ===== The open conversation's session, refreshed by the list poll =====
   // The detail read happens once per selection, but the CLI-held state
@@ -1102,6 +1566,8 @@ export function DaemonChat() {
       onLoadEarlier={loadEarlier}
       originAgentOnlineConnections={originAgentOnlineConnections}
       onSessionStarted={handleSessionStarted}
+      timeline={timelineState}
+      toolEventsByTurn={toolEventsByTurn}
     />
   );
   const transcriptPane = renderTranscript("inline");
@@ -1224,6 +1690,8 @@ export function DaemonChat() {
                 loadingMore={loadingMore}
                 onLoadMore={loadMoreSessions}
                 loading={conversationListLoading}
+                filters={conversationFilters}
+                onFiltersChange={setConversationFilters}
               />
             </div>
 
@@ -1245,6 +1713,8 @@ export function DaemonChat() {
                   loadingMore={loadingMore}
                   onLoadMore={loadMoreSessions}
                   loading={conversationListLoading}
+                  filters={conversationFilters}
+                  onFiltersChange={setConversationFilters}
                 />
               </div>
 

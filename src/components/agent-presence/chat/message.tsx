@@ -16,7 +16,11 @@
 import { useTranslations } from "next-intl";
 import { AgentAvatar } from "@/components/ui/agent-avatar";
 import { MarkdownContent } from "@/components/markdown-content";
-import type { TranscriptMessageView } from "@/services/daemon-session.service";
+import type {
+  TimelineEventMatch,
+  TranscriptMessageView,
+} from "@/services/daemon-session.service";
+import { HighlightText } from "./highlight-text";
 
 // Locale-aware HH:MM:SS for a single message. The format itself carries no
 // translatable copy (it's a clock), so it is derived from the ISO string via the
@@ -37,22 +41,35 @@ function formatClock(iso: string): string {
 export function Message({
   message,
   agentName,
+  highlight,
 }: {
   message: TranscriptMessageView;
   // The owning agent's display name, used as the `assistant` role label so a
   // reader sees who replied (not a generic "Assistant").
   agentName: string;
+  // Optional search-highlight context (timeline filtered/search view). When a
+  // query or explicit match ranges are present, assistant text renders as plain
+  // highlighted text instead of Markdown so every hit is visibly marked.
+  highlight?: {
+    eventId?: string;
+    matches?: TimelineEventMatch[] | null;
+    query?: string;
+    activeMatchKey?: string | null;
+  };
 }) {
   const t = useTranslations("daemonChat");
   const isUser = message.role === "user";
   const roleLabel = isUser ? t("roleYou") : agentName || t("roleAgent");
   const clock = formatClock(message.createdAt);
+  const hasHighlight =
+    (highlight?.query?.trim().length ?? 0) > 0 ||
+    (highlight?.matches?.length ?? 0) > 0;
 
   return (
     // `min-w-0` lets this message shrink below a wide child's min-content width
     // (e.g. a wide markdown table) instead of forcing the transcript column —
     // and on mobile the dialog — to scroll horizontally as a whole.
-    <div className="flex min-w-0 flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1" data-message-role={message.role}>
       <div className="flex items-center gap-2">
         {/* Agent side leads with the agent's avatar (DiceBear, seeded by name)
             so a reader sees WHO replied; the human "You" side stays label-only. */}
@@ -81,7 +98,30 @@ export function Message({
         // verbatim (pre-wrapped) so their exact text, whitespace, and any stray
         // markdown characters are shown as-typed, not reinterpreted.
         <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-foreground">
-          {message.text}
+          {hasHighlight ? (
+            <HighlightText
+              text={message.text}
+              field="message.text"
+              eventId={highlight?.eventId}
+              matches={highlight?.matches}
+              query={highlight?.query}
+              activeMatchKey={highlight?.activeMatchKey}
+            />
+          ) : (
+            message.text
+          )}
+        </p>
+      ) : hasHighlight ? (
+        // Search mode: plain highlighted text so every match is visibly marked.
+        <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-foreground">
+          <HighlightText
+            text={message.text}
+            field="message.text"
+            eventId={highlight?.eventId}
+            matches={highlight?.matches}
+            query={highlight?.query}
+            activeMatchKey={highlight?.activeMatchKey}
+          />
         </p>
       ) : (
         // Agent replies are Markdown — render them with the shared Chorus
