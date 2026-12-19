@@ -63,14 +63,9 @@ describe("document-first workflow data model against isolated in-memory PostgreS
     await database.exec(
       await readFile(join("prisma/migrations", DOCUMENT_WORKFLOW_MIGRATION, "migration.sql"), "utf8"),
     );
-    // Apply any additive migrations that came after document_first so the PGlite
-    // schema matches the generated Prisma client used by the tests.
-    for (const migration of migrations.slice(myIndex + 1)) {
-      await database.exec(await readFile(join("prisma/migrations", migration, "migration.sql"), "utf8"));
-    }
-
-    // Phase 3 — migrations added after the document-first one, so the database
-    // matches the generated Prisma client (e.g. project document types).
+    // Phase 3 — apply migrations added after document_first exactly once, so
+    // the database matches the generated Prisma client (multi-document inputs,
+    // project document types, tool events, and later additive schema changes).
     for (const migration of migrations.slice(myIndex + 1)) {
       await database.exec(await readFile(join("prisma/migrations", migration, "migration.sql"), "utf8"));
     }
