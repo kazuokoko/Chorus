@@ -4,7 +4,7 @@ description: Quick Task workflow — skip Feature→Proposal, create tasks direc
 license: AGPL-3.0
 metadata:
   author: chorus
-  version: "0.26.0"
+  version: "0.26.1"
   category: project-management
   mcp_server: chorus
 ---
