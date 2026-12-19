@@ -2,9 +2,9 @@
 //
 // The popup roster can be shown in four modes (segmented switch, one at a time):
 //   - "all"        → one flat section containing the full roster
-//   - "workgroup"  → one section per project the agent works in / is a team
-//                    member of ("Nhóm làm việc"), plus a trailing "Ungrouped"
-//                    section for agents that belong to no project
+//   - "workgroup"  → one section per Settings → Teams agent team the agent
+//                    belongs to ("Nhóm làm việc"), plus a trailing "Ungrouped"
+//                    section for agents that belong to no team
 //   - "clientType" → one section per daemon client type (claude_code, codex…)
 //   - "status"     → Online / Offline, online first
 //
@@ -14,10 +14,10 @@
 // Rules locked by the tech design (see proposal 4d3c954b / tech design
 // "Thiết kế: dữ liệu và contract cho roster có nhóm"):
 //   - "Ungrouped" always sorts last (workgroup mode).
-//   - An agent that belongs to several projects appears in EVERY applicable
+//   - An agent that belongs to several teams appears in EVERY applicable
 //     section (counts therefore sum to more than the number of agents); an agent
 //     is never duplicated inside a single section (the workgroup map is keyed by
-//     projectUuid, dedup happens server-side).
+//     teamUuid, dedup happens server-side).
 //   - Status mode splits an agent's connections by `effectiveStatus`, so one
 //     agent with both an online and an offline instance legitimately appears in
 //     both sections — each section only lists the instances of that status.
@@ -28,7 +28,7 @@
 //
 // Everything here is framework-agnostic (no React, no i18n, no fetching) so it
 // is unit-testable and shared by the UI task that renders the sections. The UI
-// resolves section LABELS from `kind` + the section's project/clientType/status
+// resolves section LABELS from `kind` + the section's team/clientType/status
 // fields through i18n; this module never returns user-visible strings.
 
 import type { AgentInstanceGroup } from "./instance-group";
@@ -39,14 +39,14 @@ import type { AgentInstanceGroup } from "./instance-group";
 export type RosterGroupMode = "all" | "workgroup" | "clientType" | "status";
 
 /**
- * One project an agent is attached to, as returned by
+ * One Settings agent team an agent belongs to, as returned by
  * `GET /api/agent-connections/workgroups` (see agent-workgroup.service.ts).
  * Kept structurally identical to the server projection so the client can pass
  * the response straight through without a mapping layer.
  */
 export interface AgentWorkgroup {
-  projectUuid: string;
-  projectName: string;
+  teamUuid: string;
+  teamName: string;
 }
 
 /** `agentUuid -> workgroups[]` — the aggregate endpoint's payload. */
@@ -79,8 +79,8 @@ export interface RosterSection {
   key: string;
   kind: RosterSectionKind;
   // Set only for kind "workgroup" / "ungrouped".
-  projectUuid: string | null;
-  projectName: string | null;
+  teamUuid: string | null;
+  teamName: string | null;
   // Set only for kind "clientType" — raw clientType string (UI resolves label).
   clientType: string | null;
   // Set only for kind "status".
@@ -132,8 +132,8 @@ export function clientTypeSectionKey(clientType: string): string {
 }
 
 /** Section key for one workgroup. */
-export function workgroupSectionKey(projectUuid: string): string {
-  return `workgroup:${projectUuid}`;
+export function workgroupSectionKey(teamUuid: string): string {
+  return `workgroup:${teamUuid}`;
 }
 
 // ===== Search filtering =====
@@ -201,7 +201,7 @@ function sectionCounts(groups: readonly AgentInstanceGroup[]): {
 }
 
 function makeSection(
-  input: Pick<RosterSection, "key" | "kind" | "projectUuid" | "projectName" | "clientType" | "status">,
+  input: Pick<RosterSection, "key" | "kind" | "teamUuid" | "teamName" | "clientType" | "status">,
   groups: AgentInstanceGroup[],
 ): RosterSection {
   return {
@@ -252,41 +252,41 @@ function uniqueByKey<T>(items: readonly T[], keyOf: (item: T) => string): T[] {
   return out;
 }
 
-// Workgroup mode: one section per project the agent is attached to, plus the
-// trailing "Ungrouped" section. Agents without any (resolved) project land in
-// "Ungrouped"; an agent with several projects lands in each of them.
+// Workgroup mode: one section per Settings agent team the agent belongs to, plus the
+// trailing "Ungrouped" section. Agents without any team land in
+// "Ungrouped"; an agent with several teams lands in each of them.
 function buildWorkgroupSections(
   groups: readonly AgentInstanceGroup[],
   byAgent: AgentWorkgroupMap,
 ): RosterSection[] {
   const buckets = new Map<
     string,
-    { projectUuid: string; projectName: string; groups: AgentInstanceGroup[] }
+    { teamUuid: string; teamName: string; groups: AgentInstanceGroup[] }
   >();
   const ungrouped: AgentInstanceGroup[] = [];
 
   for (const group of groups) {
-    // Dedup by projectUuid per agent: the endpoint already dedups, but a
+    // Dedup by teamUuid per agent: the endpoint already dedups, but a
     // defensive dedup here keeps a malformed payload from rendering an agent
     // twice inside the same section.
     const memberships = uniqueByKey(
       (byAgent[group.agentUuid] ?? []).filter(
-        (workgroup) => typeof workgroup?.projectUuid === "string" && workgroup.projectUuid.length > 0,
+        (workgroup) => typeof workgroup?.teamUuid === "string" && workgroup.teamUuid.length > 0,
       ),
-      (workgroup) => workgroup.projectUuid,
+      (workgroup) => workgroup.teamUuid,
     );
     if (memberships.length === 0) {
       ungrouped.push(group);
       continue;
     }
     for (const membership of memberships) {
-      const bucket = buckets.get(membership.projectUuid);
+      const bucket = buckets.get(membership.teamUuid);
       if (bucket) {
         bucket.groups.push(group);
       } else {
-        buckets.set(membership.projectUuid, {
-          projectUuid: membership.projectUuid,
-          projectName: membership.projectName ?? "",
+        buckets.set(membership.teamUuid, {
+          teamUuid: membership.teamUuid,
+          teamName: membership.teamName ?? "",
           groups: [group],
         });
       }
@@ -296,18 +296,18 @@ function buildWorkgroupSections(
   const sorted = [...buckets.values()].sort(
     (a, b) =>
       compareText(
-        a.projectName.toLocaleLowerCase("en-US"),
-        b.projectName.toLocaleLowerCase("en-US"),
-      ) || compareText(a.projectUuid, b.projectUuid),
+        a.teamName.toLocaleLowerCase("en-US"),
+        b.teamName.toLocaleLowerCase("en-US"),
+      ) || compareText(a.teamUuid, b.teamUuid),
   );
 
   const sections = sorted.map((bucket) =>
     makeSection(
       {
-        key: workgroupSectionKey(bucket.projectUuid),
+        key: workgroupSectionKey(bucket.teamUuid),
         kind: "workgroup",
-        projectUuid: bucket.projectUuid,
-        projectName: bucket.projectName,
+        teamUuid: bucket.teamUuid,
+        teamName: bucket.teamName,
         clientType: null,
         status: null,
       },
@@ -315,15 +315,15 @@ function buildWorkgroupSections(
     ),
   );
 
-  // "Ungrouped" is ALWAYS last — never sorted among the projects.
+  // "Ungrouped" is ALWAYS last — never sorted among the teams.
   if (ungrouped.length > 0) {
     sections.push(
       makeSection(
         {
           key: UNGROUPED_SECTION_KEY,
           kind: "ungrouped",
-          projectUuid: null,
-          projectName: null,
+          teamUuid: null,
+          teamName: null,
           clientType: null,
           status: null,
         },
@@ -355,8 +355,8 @@ function buildClientTypeSections(groups: readonly AgentInstanceGroup[]): RosterS
         {
           key: clientTypeSectionKey(bucket.clientType),
           kind: "clientType",
-          projectUuid: null,
-          projectName: null,
+          teamUuid: null,
+          teamName: null,
           clientType: bucket.clientType,
           status: null,
         },
@@ -383,8 +383,8 @@ function buildStatusSections(groups: readonly AgentInstanceGroup[]): RosterSecti
         {
           key: STATUS_SECTION_KEYS.online,
           kind: "status",
-          projectUuid: null,
-          projectName: null,
+          teamUuid: null,
+          teamName: null,
           clientType: null,
           status: "online",
         },
@@ -398,8 +398,8 @@ function buildStatusSections(groups: readonly AgentInstanceGroup[]): RosterSecti
         {
           key: STATUS_SECTION_KEYS.offline,
           kind: "status",
-          projectUuid: null,
-          projectName: null,
+          teamUuid: null,
+          teamName: null,
           clientType: null,
           status: "offline",
         },
@@ -443,8 +443,8 @@ export function buildRosterSections(
           {
             key: ALL_SECTION_KEY,
             kind: "all",
-            projectUuid: null,
-            projectName: null,
+            teamUuid: null,
+            teamName: null,
             clientType: null,
             status: null,
           },

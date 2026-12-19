@@ -1,9 +1,9 @@
 // src/app/api/agent-connections/workgroups/route.ts
-// Agent workgroups aggregate — the project membership map the grouped presence
-// roster needs, in ONE bounded round-trip (no per-agent N+1).
+// Agent workgroups aggregate — the Settings agent-team membership map the
+// grouped presence roster needs, in ONE bounded round-trip (no per-agent N+1).
 //
 //   GET /api/agent-connections/workgroups
-//   → { success: true, data: { workgroups: { [agentUuid]: [{ projectUuid, projectName }] } } }
+//   → { success: true, data: { workgroups: { [agentUuid]: [{ teamUuid, teamName }] } } }
 //
 // Visibility is enforced by the service's query scope (identical to
 // /api/agent-connections): a user sees the workgroups of the agents they own, an

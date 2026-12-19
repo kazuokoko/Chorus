@@ -2443,7 +2443,7 @@
     "roster": {
       "popoverTitle": "Agents",
       "modeAll": "All",
-      "modeWorkgroup": "Workgroups",
+      "modeWorkgroup": "Agent teams",
       "modeClientType": "Agent type",
       "modeStatus": "Status",
       "modeSwitchAria": "Group agents by",
@@ -2455,8 +2455,8 @@
       "sectionUngrouped": "Ungrouped",
       "expandSection": "Show {section}",
       "collapseSection": "Hide {section}",
-      "workgroupsLoading": "Loading workgroups…",
-      "workgroupsError": "Couldn't load workgroups.",
+      "workgroupsLoading": "Loading agent teams…",
+      "workgroupsError": "Couldn't load agent teams.",
       "retry": "Retry"
     },
     "drilldown": {

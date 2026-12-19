@@ -2443,7 +2443,7 @@
     "roster": {
       "popoverTitle": "Agent",
       "modeAll": "Tất cả",
-      "modeWorkgroup": "Nhóm làm việc",
+      "modeWorkgroup": "Nhóm agent",
       "modeClientType": "Loại agent",
       "modeStatus": "Trạng thái",
       "modeSwitchAria": "Nhóm agent theo",
@@ -2455,8 +2455,8 @@
       "sectionUngrouped": "Chưa phân nhóm",
       "expandSection": "Hiện {section}",
       "collapseSection": "Ẩn {section}",
-      "workgroupsLoading": "Đang tải nhóm làm việc…",
-      "workgroupsError": "Không tải được nhóm làm việc.",
+      "workgroupsLoading": "Đang tải nhóm agent…",
+      "workgroupsError": "Không tải được nhóm agent.",
       "retry": "Thử lại"
     },
     "drilldown": {

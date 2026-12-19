@@ -2443,7 +2443,7 @@
     "roster": {
       "popoverTitle": "에이전트",
       "modeAll": "전체",
-      "modeWorkgroup": "작업 그룹",
+      "modeWorkgroup": "에이전트 팀",
       "modeClientType": "에이전트 유형",
       "modeStatus": "상태",
       "modeSwitchAria": "에이전트 그룹 기준",
@@ -2455,8 +2455,8 @@
       "sectionUngrouped": "그룹 없음",
       "expandSection": "{section} 표시",
       "collapseSection": "{section} 숨기기",
-      "workgroupsLoading": "작업 그룹을 불러오는 중…",
-      "workgroupsError": "작업 그룹을 불러오지 못했습니다.",
+      "workgroupsLoading": "에이전트 팀을 불러오는 중…",
+      "workgroupsError": "에이전트 팀을 불러오지 못했습니다.",
       "retry": "다시 시도"
     },
     "drilldown": {

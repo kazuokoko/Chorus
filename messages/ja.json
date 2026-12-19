@@ -2443,7 +2443,7 @@
     "roster": {
       "popoverTitle": "エージェント",
       "modeAll": "すべて",
-      "modeWorkgroup": "ワークグループ",
+      "modeWorkgroup": "エージェントチーム",
       "modeClientType": "エージェント種別",
       "modeStatus": "ステータス",
       "modeSwitchAria": "エージェントのグループ化",
@@ -2455,8 +2455,8 @@
       "sectionUngrouped": "未分類",
       "expandSection": "{section}を表示",
       "collapseSection": "{section}を隠す",
-      "workgroupsLoading": "ワークグループを読み込み中…",
-      "workgroupsError": "ワークグループを読み込めませんでした。",
+      "workgroupsLoading": "エージェントチームを読み込み中…",
+      "workgroupsError": "エージェントチームを読み込めませんでした。",
       "retry": "再試行"
     },
     "drilldown": {

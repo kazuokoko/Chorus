@@ -2443,7 +2443,7 @@
     "roster": {
       "popoverTitle": "代理",
       "modeAll": "全部",
-      "modeWorkgroup": "工作组",
+      "modeWorkgroup": "Agent 团队",
       "modeClientType": "代理类型",
       "modeStatus": "状态",
       "modeSwitchAria": "按以下方式分组代理",
@@ -2455,8 +2455,8 @@
       "sectionUngrouped": "未分组",
       "expandSection": "显示{section}",
       "collapseSection": "隐藏{section}",
-      "workgroupsLoading": "正在加载工作组…",
-      "workgroupsError": "无法加载工作组。",
+      "workgroupsLoading": "正在加载 Agent 团队…",
+      "workgroupsError": "无法加载 Agent 团队。",
       "retry": "重试"
     },
     "drilldown": {

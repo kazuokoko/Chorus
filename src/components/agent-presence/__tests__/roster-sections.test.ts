@@ -217,13 +217,13 @@ describe("buildRosterSections — workgroup mode", () => {
     group([conn({ uuid: "c2", agentUuid: "a2", agentName: "Beta" })]),
     group([conn({ uuid: "c3", agentUuid: "a3", agentName: "Gamma" })]),
   ];
-  // Alpha → projects P2 + P1 (multi-group), Beta → P1, Gamma → none.
+  // Alpha → teams T2 + T1 (multi-group), Beta → T1, Gamma → none.
   const workgroups = ready({
     a1: [
-      { projectUuid: "p2", projectName: "Zeta" },
-      { projectUuid: "p1", projectName: "Alpha project" },
+      { teamUuid: "t2", teamName: "Zeta" },
+      { teamUuid: "t1", teamName: "Alpha team" },
     ],
-    a2: [{ projectUuid: "p1", projectName: "Alpha project" }],
+    a2: [{ teamUuid: "t1", teamName: "Alpha team" }],
   });
 
   it("sorts workgroups by name, repeats multi-group agents, and puts Ungrouped last", () => {
@@ -235,14 +235,14 @@ describe("buildRosterSections — workgroup mode", () => {
       "workgroup",
       "ungrouped",
     ]);
-    expect(result.sections.map((s) => s.projectName)).toEqual([
-      "Alpha project",
+    expect(result.sections.map((s) => s.teamName)).toEqual([
+      "Alpha team",
       "Zeta",
       null,
     ]);
     expect(result.sections.map((s) => s.key)).toEqual([
-      workgroupSectionKey("p1"),
-      workgroupSectionKey("p2"),
+      workgroupSectionKey("t1"),
+      workgroupSectionKey("t2"),
       UNGROUPED_SECTION_KEY,
     ]);
     // p1 → Alpha + Beta, p2 → Alpha only, ungrouped → Gamma only.
@@ -259,8 +259,8 @@ describe("buildRosterSections — workgroup mode", () => {
       mode: "workgroup",
       workgroups: ready({
         a1: [
-          { projectUuid: "p1", projectName: "Alpha project" },
-          { projectUuid: "p1", projectName: "Alpha project" },
+          { teamUuid: "t1", teamName: "Alpha team" },
+          { teamUuid: "t1", teamName: "Alpha team" },
         ],
       }),
     });
@@ -272,7 +272,7 @@ describe("buildRosterSections — workgroup mode", () => {
     const result = buildRosterSections({
       groups,
       mode: "workgroup",
-      workgroups: ready({ a1: [], a2: [{ projectUuid: "", projectName: "" }] }),
+      workgroups: ready({ a1: [], a2: [{ teamUuid: "", teamName: "" }] }),
     });
     // a1 (empty) + a2 (blank uuid) + a3 (absent) → everyone ungrouped.
     expect(result.sections).toHaveLength(1);
@@ -353,9 +353,9 @@ describe("findSectionForAgent", () => {
     const result = buildRosterSections({
       groups,
       mode: "workgroup",
-      workgroups: ready({ a1: [{ projectUuid: "p1", projectName: "One" }] }),
+      workgroups: ready({ a1: [{ teamUuid: "t1", teamName: "One" }] }),
     });
-    expect(findSectionForAgent(result.sections, "a1")?.key).toBe(workgroupSectionKey("p1"));
+    expect(findSectionForAgent(result.sections, "a1")?.key).toBe(workgroupSectionKey("t1"));
     expect(findSectionForAgent(result.sections, "missing")).toBeNull();
   });
 });
