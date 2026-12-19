@@ -25,23 +25,24 @@ export const TOOL_EVENT_TEXT_LIMIT_BYTES = 64 * 1024;
 /** Marker appended when a field exceeded {@link TOOL_EVENT_TEXT_LIMIT_BYTES}. */
 export const TOOL_EVENT_TRUNCATED_MARKER = "\n[truncated]";
 
-// Token-start boundary: an ordinary `\b` fails when a token starts a line inside a
-// JSON-serialized string, because the newline is the two characters `\` + `n` and the
-// preceding `n` is a word character. Allow start-of-string / after a non-word char, OR
-// after an escaped newline/tab (`\n`, `\r`, `\t`), while still rejecting words such as
-// `task-` or `disk-` that merely end in a token prefix.
-const TOKEN_START = String.raw`(?:(?<![A-Za-z0-9_])|(?<=\\[nrt]))`;
-
 // Credential shapes that must never be persisted verbatim. Kept deliberately broad:
 // over-redacting a tool log is harmless, leaking a live key is not.
+//
+// A leading `\b` is not enough: tool input is often persisted as a JSON string, so a
+// newline is stored as the two characters `\` + `n` and a token at the start of the next
+// line is immediately preceded by the word char `n`. Use a boundary that accepts start
+// of text, any non-token separator (space, quote, `=`, real newline) and a JSON escape
+// sequence `\n`/`\r`/`\t`. It still rejects a token glued to a preceding word char, so
+// ordinary words like `task-…` or `disk-…` are not mangled.
+const CREDENTIAL_BEFORE = String.raw`(?:^|(?<=[^A-Za-z0-9_-])|(?<=\\[nrt]))`;
 const CREDENTIAL_PATTERNS: Array<[RegExp, string]> = [
   // AWS access key id.
-  [new RegExp(`${TOKEN_START}AKIA[0-9A-Z]{16}\\b`, "g"), "[redacted]"],
+  [new RegExp(`${CREDENTIAL_BEFORE}AKIA[0-9A-Z]{16}(?![A-Za-z0-9_])`, "g"), "[redacted]"],
   // GitHub personal/oauth/user/server/refresh tokens and fine-grained PATs.
-  [new RegExp(`${TOKEN_START}gh[pousr]_[A-Za-z0-9]{10,}\\b`, "g"), "[redacted]"],
-  [new RegExp(`${TOKEN_START}github_pat_[A-Za-z0-9_]{10,}\\b`, "g"), "[redacted]"],
+  [new RegExp(`${CREDENTIAL_BEFORE}gh[pousr]_[A-Za-z0-9]{10,}(?![A-Za-z0-9_])`, "g"), "[redacted]"],
+  [new RegExp(`${CREDENTIAL_BEFORE}github_pat_[A-Za-z0-9_]{10,}(?![A-Za-z0-9_])`, "g"), "[redacted]"],
   // Provider API keys (OpenAI `sk-…`, Anthropic `sk-ant-…`, project-scoped `sk-proj-…`).
-  [new RegExp(`${TOKEN_START}sk-[A-Za-z0-9_-]{8,}\\b`, "g"), "[redacted]"],
+  [new RegExp(`${CREDENTIAL_BEFORE}sk-[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])`, "g"), "[redacted]"],
   // PEM private-key blocks (RSA/EC/OPENSSH/PGP/…). Complete blocks first, then an
   // unterminated BEGIN block (a truncated tool output is still a leak).
   [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[redacted private key]"],

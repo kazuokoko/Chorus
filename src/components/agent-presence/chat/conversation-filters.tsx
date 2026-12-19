@@ -436,22 +436,33 @@ export function ConversationFiltersBar({
   const [open, setOpen] = useState(false);
   const [projects, setProjects] = useState<Option[]>([]);
   const [labels, setLabels] = useState<Record<string, string>>({});
-  // Ref guards (not state) so starting the request never re-runs the effect and
-  // cancels the in-flight fetch. `loaded` is only set on success so a failed fetch
-  // retries the next time the popover opens.
+  // Guard refs keep the "already fetched / in flight" state out of the effect
+  // dependencies so starting a request never triggers the cleanup that would
+  // cancel it. Loaded is set only after a successful response so a failed
+  // fetch retries the next time the popover is opened.
+  // Dùng ref tách guard khỏi dependency của effect để việc bắt đầu request
+  // không kích hoạt cleanup huỷ chính request đó; chỉ đánh dấu đã tải khi
+  // thành công để lần mở sau có thể thử lại nếu lỗi.
   const projectsLoadedRef = useRef(false);
-  const projectsInFlightRef = useRef(false);
+  const projectsLoadingRef = useRef(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    if (!open || projectsLoadedRef.current || projectsInFlightRef.current) return;
-    let cancelled = false;
-    projectsInFlightRef.current = true;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open || projectsLoadedRef.current || projectsLoadingRef.current) return;
+    projectsLoadingRef.current = true;
     (async () => {
       try {
         const res = await authFetch("/api/projects?pageSize=100");
         if (!res.ok) return;
         const json = await res.json();
-        if (cancelled) return;
+        if (!mountedRef.current) return;
         if (json.success && Array.isArray(json.data)) {
           setProjects(
             (json.data as Array<{ uuid: string; name: string }>).map((p) => ({
@@ -463,13 +474,11 @@ export function ConversationFiltersBar({
         }
       } catch {
         // Options stay empty; selecting by existing value still works.
+        // Retries on the next open because loaded is not marked.
       } finally {
-        projectsInFlightRef.current = false;
+        projectsLoadingRef.current = false;
       }
     })();
-    return () => {
-      cancelled = true;
-    };
   }, [open]);
 
   const rememberLabel = (key: string, label: string) => {

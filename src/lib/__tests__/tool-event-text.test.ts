@@ -52,34 +52,45 @@ describe("redactToolEventText", () => {
     expect(redactToolEventText(text)).toBe(text);
   });
 
-  it("redacts secrets at the start of lines in JSON-serialized tool input", () => {
-    const input = JSON.stringify({
-      command:
-        "printf 'X\nAKIAIOSFODNN7EXAMPLE\nghp_1234567890abcdefghijklmnopqrstuvwxyz\nsk-ant-api03-FAKE1234567890abcdefghijklmnop'",
+  it("redacts secrets at start of line after an escaped newline in JSON-serialized input", () => {
+    const serialized = JSON.stringify({
+      command: [
+        "printf 'X'",
+        "AKIAIOSFODNN7EXAMPLE",
+        `gho_${"a".repeat(36)}`,
+        `github_pat_${"b".repeat(24)}`,
+        `sk-ant-api03-${"c".repeat(24)}`,
+      ].join("\n"),
     });
-    const out = redactToolEventText(input);
-    expect(out).not.toContain("AKIAIOSFODNN7EXAMPLE");
-    expect(out).not.toContain("ghp_1234567890");
-    expect(out).not.toContain("sk-ant-api03");
-    expect(out).toBe(
-      JSON.stringify({
-        command: "printf 'X\n[redacted]\n[redacted]\n[redacted]'",
-      }),
-    );
+    expect(serialized).toContain("\\nAKIA");
+
+    const redacted = redactToolEventText(serialized);
+    expect(redacted).not.toMatch(/AKIA|gho_|github_pat_|sk-ant-/);
+    expect(redacted.match(/\[redacted\]/g)?.length).toBe(4);
   });
 
-  it("redacts secrets at line start and after space, quote or equals", () => {
-    expect(redactToolEventText("AKIAIOSFODNN7EXAMPLE")).toBe("[redacted]");
-    expect(redactToolEventText("x\nghp_1234567890abcdef")).toBe("x\n[redacted]");
-    expect(redactToolEventText('{"k":"sk-ant-abcdefgh1234"}')).toBe(
-      '{"k":"[redacted]"}',
-    );
-    expect(redactToolEventText("github_pat_abc123def456ghi789")).toBe("[redacted]");
-    expect(redactToolEventText("K=sk-proj-abcdefgh1234")).toBe("K=[redacted]");
+  it.each([
+    "AKIAIOSFODNN7EXAMPLE",
+    `gho_${"a".repeat(36)}`,
+    `github_pat_${"b".repeat(24)}`,
+    `sk-ant-api03-${"c".repeat(24)}`,
+  ])("redacts %s after start, newline, escaped newline, space, quote and equals", (secret) => {
+    const boundaries = [
+      "",
+      "line1\n",
+      "line1\\n",
+      "x ",
+      '"',
+      "=",
+    ];
+    for (const prefix of boundaries) {
+      const redacted = redactToolEventText(prefix + secret);
+      expect(redacted).toBe(`${prefix}[redacted]`);
+    }
   });
 
-  it("does not redact ordinary words that merely contain a token prefix", () => {
-    const text = "task-1234567890abcdef disk-ABCDEFGH12345678 tasker sk-learn";
+  it("does not mangle ordinary words containing sk- or a token prefix", () => {
+    const text = "task-manager disk-usage risk-assessment monetization-sku bash-export";
     expect(redactToolEventText(text)).toBe(text);
   });
 });
