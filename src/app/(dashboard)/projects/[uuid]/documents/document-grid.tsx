@@ -3,12 +3,17 @@
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { FileText } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { PresenceIndicator } from "@/components/ui/presence-indicator";
 import { ExportDropdown } from "@/components/export-dropdown";
 import { formatDateTime } from "@/lib/format-date";
-import { docTypeConfig } from "./doc-type-config";
+import { DocTypeIcon } from "@/components/documents/doc-type-icon";
+import { useDocumentTypes } from "@/contexts/document-types-context";
+import {
+  documentTypeLabel,
+  resolveDocumentTypePresentation,
+  type ProjectDocumentType,
+} from "@/lib/document-types";
 
 interface DocumentGridProps {
   documents: Array<{
@@ -19,16 +24,19 @@ interface DocumentGridProps {
     updatedAt: string | Date;
   }>;
   projectUuid: string;
+  customTypes?: ProjectDocumentType[];
 }
 
-export function DocumentGrid({ documents, projectUuid }: DocumentGridProps) {
+export function DocumentGrid({ documents, projectUuid, customTypes }: DocumentGridProps) {
   const t = useTranslations();
+  const context = useDocumentTypes();
+  const catalogTypes = customTypes ?? context.customTypes;
 
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {documents.map((doc) => {
-        const typeConf = docTypeConfig[doc.type];
-        const Icon = typeConf?.icon || FileText;
+        const presentation = resolveDocumentTypePresentation(doc.type, catalogTypes);
+        const label = documentTypeLabel(presentation, t);
         return (
           <PresenceIndicator key={doc.uuid} entityType="document" entityUuid={doc.uuid}>
             <Card className="group relative flex flex-col border-border transition-all hover:border-primary hover:shadow-md">
@@ -38,7 +46,10 @@ export function DocumentGrid({ documents, projectUuid }: DocumentGridProps) {
               >
                 <div className="mb-3 flex items-start gap-3">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-secondary">
-                    <Icon className="h-5 w-5 text-muted-foreground" />
+                    <DocTypeIcon
+                      icon={presentation.icon}
+                      className="h-5 w-5 text-muted-foreground"
+                    />
                   </div>
                   <div className="min-w-0 flex-1">
                     <h3 className="font-medium text-foreground leading-snug group-hover:text-primary line-clamp-2">
@@ -53,8 +64,11 @@ export function DocumentGrid({ documents, projectUuid }: DocumentGridProps) {
                 </div>
               </Link>
               <div className="flex items-center justify-between border-t border-secondary px-5 py-2.5">
-                <Badge className={`text-[11px] ${typeConf?.color || ""}`}>
-                  {t(typeConf?.labelKey || "documents.typeOther")}
+                <Badge
+                  className={`text-[11px] ${presentation.colorClass}`}
+                  title={presentation.purpose || undefined}
+                >
+                  {label}
                 </Badge>
                 <div
                   onClick={(e) => e.stopPropagation()}

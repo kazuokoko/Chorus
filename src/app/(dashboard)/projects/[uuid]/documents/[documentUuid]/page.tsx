@@ -16,7 +16,12 @@ import { DocumentComments } from "./document-comments";
 import { loadDocumentWorkflowPanelData } from "../document-workflow-view";
 import { DocumentWorkflowPanel } from "@/components/documents/document-workflow-panel";
 import { ImplementDocumentDialog } from "./implement-document-dialog";
-import { docTypeConfig } from "../doc-type-config";
+import { DocTypeIcon } from "@/components/documents/doc-type-icon";
+import { loadProjectCustomDocumentTypes } from "../../document-types-data";
+import {
+  documentTypeLabel,
+  resolveDocumentTypePresentation,
+} from "@/lib/document-types";
 
 interface PageProps {
   params: Promise<{ uuid: string; documentUuid: string }>;
@@ -29,6 +34,10 @@ export default async function DocumentDetailPage({ params }: PageProps) {
   // Access gate: unauthenticated → /login, no project access → 404
   const { auth, accessLevel, project } = await requireProjectPageAccess(projectUuid);
   const canEdit = accessLevel !== "viewer";
+  const customTypes = await loadProjectCustomDocumentTypes(
+    auth.companyUuid,
+    projectUuid,
+  );
   // The document must belong to this project and be visible to the caller
   await requireEntityInProject(auth, "document", documentUuid, projectUuid);
 
@@ -57,6 +66,8 @@ export default async function DocumentDetailPage({ params }: PageProps) {
     : null;
   const hasActiveRun = !!currentRun && isActiveRunStatus(currentRun.status);
   const documentVersions = await listDocumentVersions(auth.companyUuid, documentUuid);
+  const documentType = resolveDocumentTypePresentation(document.type, customTypes);
+  const documentTypeLabelText = documentTypeLabel(documentType, t);
   return (
     <div className="flex h-full flex-col p-4 md:p-8">
       {/* Breadcrumb */}
@@ -72,18 +83,26 @@ export default async function DocumentDetailPage({ params }: PageProps) {
       <div className="mb-6 flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
         <div className="flex items-start gap-3 md:gap-4">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-secondary md:h-12 md:w-12">
-            {(() => { const Icon = docTypeConfig[document.type]?.icon || FileText; return <Icon className="h-5 w-5 text-muted-foreground md:h-6 md:w-6" />; })()}
+            <DocTypeIcon
+              icon={documentType.icon}
+              className="h-5 w-5 text-muted-foreground md:h-6 md:w-6"
+            />
           </div>
           <div className="min-w-0">
             <div className="mb-1 flex items-center gap-2 md:gap-3">
-              <Badge className={docTypeConfig[document.type]?.color || ""}>
-                {t(docTypeConfig[document.type]?.labelKey || "documents.typeOther")}
+              <Badge className={documentType.colorClass}>
+                {documentTypeLabelText}
               </Badge>
               <span className="rounded bg-secondary px-2 py-0.5 text-xs font-medium text-muted-foreground">
                 v{document.version}
               </span>
             </div>
             <h1 className="text-xl font-semibold text-foreground md:text-2xl">{document.title}</h1>
+            {documentType.purpose && (
+              <p className="mt-1 max-w-2xl text-[13px] text-muted-foreground">
+                {documentType.purpose}
+              </p>
+            )}
             <div className="mt-1 flex items-center gap-3 text-sm text-muted-foreground md:mt-2">
               <span>{t("common.updated")} <FormattedDateTime date={document.updatedAt} /></span>
             </div>
@@ -128,6 +147,7 @@ export default async function DocumentDetailPage({ params }: PageProps) {
             elaboration={workflowPanel.elaboration}
             assignee={workflowPanel.assignee}
             canEdit={canEdit}
+            customTypes={customTypes}
           />
         </div>
       )}
@@ -175,7 +195,7 @@ export default async function DocumentDetailPage({ params }: PageProps) {
               <div className="flex justify-between text-sm">
                 <dt className="text-[#9A9A9A]">{t("common.type")}</dt>
                 <dd className="font-medium text-foreground">
-                  {t(docTypeConfig[document.type]?.labelKey || "documents.typeOther")}
+                  {documentTypeLabelText}
                 </dd>
               </div>
               <div className="flex justify-between text-sm">

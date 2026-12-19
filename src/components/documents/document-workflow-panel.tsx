@@ -31,7 +31,12 @@ import {
 } from "@/components/ui/dialog";
 import { MarkdownContent } from "@/components/markdown-content";
 import { FormattedDateTime } from "@/components/formatted-date-time";
-import { docTypeConfig } from "@/app/(dashboard)/projects/[uuid]/documents/doc-type-config";
+import { useDocumentTypes } from "@/contexts/document-types-context";
+import {
+  documentTypeLabel,
+  resolveDocumentTypePresentation,
+  type ProjectDocumentType,
+} from "@/lib/document-types";
 import {
   approveDocumentSurveyAction,
   cancelDocumentWorkflowRunAction,
@@ -119,6 +124,7 @@ interface DocumentWorkflowPanelProps {
   assignee: WorkflowAssigneeView;
   canEdit: boolean;
   documentExists?: boolean;
+  customTypes?: ProjectDocumentType[];
 }
 
 function formatFindingItem(item: unknown): string {
@@ -175,12 +181,14 @@ function SnapshotCard({
   emptyLabel,
   onView,
   t,
+  resolveTypeLabel,
 }: {
   title: string;
   snapshot: WorkflowSnapshotView | null;
   emptyLabel: string;
   onView: (title: string, snapshot: WorkflowSnapshotView) => void;
   t: ReturnType<typeof useTranslations>;
+  resolveTypeLabel: (type: string) => string;
 }) {
   return (
     <div className="rounded-lg border border-border p-3">
@@ -197,7 +205,7 @@ function SnapshotCard({
           <div className="flex justify-between gap-2">
             <dt className="text-muted-foreground">{t("common.type")}</dt>
             <dd className="text-right font-medium text-foreground">
-              {t(docTypeConfig[snapshot.documentType]?.labelKey || "documents.typeOther")}
+              {resolveTypeLabel(snapshot.documentType)}
             </dd>
           </div>
           <div className="flex justify-between gap-2">
@@ -242,10 +250,15 @@ export function DocumentWorkflowPanel({
   assignee,
   canEdit,
   documentExists = true,
+  customTypes,
 }: DocumentWorkflowPanelProps) {
   const t = useTranslations();
   const tw = useTranslations("documentWorkflow");
   const router = useRouter();
+  const context = useDocumentTypes();
+  const catalogTypes = customTypes ?? context.customTypes;
+  const resolveTypeLabel = (type: string) =>
+    documentTypeLabel(resolveDocumentTypePresentation(type, catalogTypes), t);
 
   const [run, setRun] = useState(initialRun);
   const [elaboration, setElaboration] = useState(initialElaboration);
@@ -589,6 +602,7 @@ export function DocumentWorkflowPanel({
             emptyLabel={tw("snapshots.missing")}
             onView={(title, snapshot) => setSnapshotDialog({ title, snapshot })}
             t={t}
+            resolveTypeLabel={resolveTypeLabel}
           />
           <SnapshotCard
             title={tw("snapshots.normalized")}
@@ -596,6 +610,7 @@ export function DocumentWorkflowPanel({
             emptyLabel={tw("snapshots.noNormalized")}
             onView={(title, snapshot) => setSnapshotDialog({ title, snapshot })}
             t={t}
+            resolveTypeLabel={resolveTypeLabel}
           />
         </div>
       </Card>
@@ -898,7 +913,7 @@ export function DocumentWorkflowPanel({
             </DialogTitle>
             <DialogDescription>
               {tw("snapshots.dialogDescription", {
-                type: t(docTypeConfig[snapshotDialog?.snapshot.documentType || "other"]?.labelKey || "documents.typeOther"),
+                type: resolveTypeLabel(snapshotDialog?.snapshot.documentType || "other"),
                 reason: snapshotDialog?.snapshot.snapshotReason || "",
               })}
             </DialogDescription>

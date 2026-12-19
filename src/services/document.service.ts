@@ -9,6 +9,11 @@ import * as activityService from "@/services/activity.service";
 import logger from "@/lib/logger";
 import { ApiError } from "@/lib/api-handler";
 import {
+  assertDocumentTypeAllowedForWrite,
+  normalizeDocumentTypeKey,
+  type DocumentTypeWriteValidationResult,
+} from "@/services/document-type.service";
+import {
   computeContentHash,
   handleDocumentsDeleted,
   lockDocumentForUpdate,
@@ -21,18 +26,10 @@ const docLogger = logger.child({ module: "document.service" });
 
 // ===== Type Definitions =====
 
-/** Editable Document types (report is system-authored and cannot be set via update). */
-export const EDITABLE_DOCUMENT_TYPES = ["prd", "tech_design", "adr", "spec", "guide"] as const;
-export type EditableDocumentType = (typeof EDITABLE_DOCUMENT_TYPES)[number];
-
 export const EXTERNAL_DOCUMENT_SOURCE_TYPES = ["external_paste", "external_upload"] as const;
 export type ExternalDocumentSourceType = (typeof EXTERNAL_DOCUMENT_SOURCE_TYPES)[number];
 
 export const EXTERNAL_IMPORT_MAX_BYTES = 1_000_000;
-
-export function isEditableDocumentType(value: unknown): value is EditableDocumentType {
-  return typeof value === "string" && (EDITABLE_DOCUMENT_TYPES as readonly string[]).includes(value);
-}
 
 export interface DocumentListParams {
   companyUuid: string;
@@ -280,8 +277,30 @@ export async function getDocumentVersion(companyUuid: string, versionUuid: strin
   });
 }
 
-// Create Document
+// Create Document (normal write path: built-in or enabled custom type; report is system-authored and rejected here).
 export async function createDocument(
+  params: DocumentCreateParams
+): Promise<DocumentResponse> {
+  const validated = await assertDocumentTypeAllowedForWrite(
+    params.companyUuid,
+    params.projectUuid,
+    params.type,
+  );
+  return createDocumentWithValidatedType({ ...params, type: validated.key });
+}
+
+/**
+ * Create a system-authored Idea completion report. Only the dedicated report
+ * flow may persist `type="report"`; normal document create/update paths reject
+ * the pseudo-type.
+ */
+export async function createSystemReportDocument(
+  params: Omit<DocumentCreateParams, "type">
+): Promise<DocumentResponse> {
+  return createDocumentWithValidatedType({ ...params, type: "report" });
+}
+
+async function createDocumentWithValidatedType(
   params: DocumentCreateParams
 ): Promise<DocumentResponse> {
   const createdByType = params.createdByType ?? "agent";
@@ -392,14 +411,12 @@ export async function importExternalDocument(
   if (!(EXTERNAL_DOCUMENT_SOURCE_TYPES as readonly string[]).includes(params.sourceType)) {
     throw new ApiError("VALIDATION_ERROR", `Invalid sourceType '${params.sourceType}'`, 400);
   }
-  const type = params.type ?? "spec";
-  if (!isEditableDocumentType(type)) {
-    throw new ApiError(
-      "VALIDATION_ERROR",
-      `Invalid document type '${type}'; expected one of ${EDITABLE_DOCUMENT_TYPES.join(", ")}`,
-      400,
-    );
-  }
+  const validatedType = await assertDocumentTypeAllowedForWrite(
+    params.companyUuid,
+    params.projectUuid,
+    params.type ?? "spec",
+  );
+  const type = validatedType.key;
 
   let originalFileName: string | null = params.sourceMetadata?.originalFileName?.trim() || null;
   if (originalFileName) {
@@ -576,18 +593,13 @@ async function emitReportSideEffects(
 }
 
 // Update Document
+// Type validation is deliberately narrow: omitting type or resending the current
+// type succeeds even when that custom type is disabled/deleted, while changing
+// to a disabled/deleted/unknown/reserved/system type is rejected.
 export async function updateDocument(
   uuid: string,
   { title, content, incrementVersion, type, createdByType, createdByUuid }: DocumentUpdateParams
 ): Promise<DocumentResponse> {
-  if (type !== undefined && !isEditableDocumentType(type)) {
-    throw new ApiError(
-      "VALIDATION_ERROR",
-      `Document type '${type}' is not editable; allowed types: ${EDITABLE_DOCUMENT_TYPES.join(", ")}`,
-      400,
-    );
-  }
-
   const data: {
     title?: string;
     content?: string | null;
@@ -597,8 +609,41 @@ export async function updateDocument(
 
   if (title !== undefined) data.title = title;
   if (content !== undefined) data.content = content;
-  if (type !== undefined) data.type = type;
   if (incrementVersion) data.version = { increment: 1 };
+
+  if (type !== undefined) {
+    const existingForType = await prisma.document.findFirst({
+      where: { uuid },
+      select: { uuid: true, type: true, companyUuid: true, projectUuid: true },
+    });
+    if (!existingForType) {
+      const notFound = new Error("Record to update not found.");
+      (notFound as Error & { code?: string }).code = "P2025";
+      throw notFound;
+    }
+    const requestedKey = normalizeDocumentTypeKey(type);
+    const currentKey = normalizeDocumentTypeKey(existingForType.type);
+    // `report` is system-authored and can never be explicitly assigned through
+    // the normal update path, even when the current row already has that type.
+    if (requestedKey === "report" || requestedKey !== currentKey) {
+      let validated: DocumentTypeWriteValidationResult;
+      try {
+        validated = await assertDocumentTypeAllowedForWrite(
+          existingForType.companyUuid,
+          existingForType.projectUuid,
+          type,
+        );
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+        throw new ApiError(
+          "VALIDATION_ERROR",
+          `Document type '${type}' is not valid for this project`,
+          400,
+        );
+      }
+      data.type = validated.key;
+    }
+  }
 
   let doc;
   if (supportsTransactions(prisma) && Object.keys(data).length > 0) {
@@ -646,6 +691,22 @@ export async function updateDocument(
   }
 
   return formatDocumentResponse(doc, true);
+}
+
+/**
+ * Validate a document type used as a list filter. Built-in types (including the
+ * system-authored `report` type, which is valid for filtering/reporting) and
+ * enabled custom types are accepted; unknown/malformed/reserved/disabled values
+ * are rejected with the same actionable error contract as writes.
+ */
+export async function assertDocumentTypeAllowedForFilter(
+  companyUuid: string,
+  projectUuid: string,
+  rawType: unknown,
+): Promise<DocumentTypeWriteValidationResult> {
+  const key = normalizeDocumentTypeKey(rawType);
+  if (key === "report") return { key, builtIn: false };
+  return assertDocumentTypeAllowedForWrite(companyUuid, projectUuid, rawType);
 }
 
 // Delete Document
@@ -727,11 +788,17 @@ export async function createDocumentFromProposal(
   tx?: TransactionClient
 ): Promise<DocumentResponse> {
   const db = tx ?? prisma;
+  const validatedType = await assertDocumentTypeAllowedForWrite(
+    companyUuid,
+    projectUuid,
+    doc.type || "prd",
+    db as never,
+  );
   const created = await db.document.create({
     data: {
       companyUuid,
       projectUuid,
-      type: doc.type || "prd",
+      type: validatedType.key,
       title: doc.title,
       content: doc.content || null,
       version: 1,

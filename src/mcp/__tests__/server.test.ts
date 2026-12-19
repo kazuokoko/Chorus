@@ -345,6 +345,10 @@ describe("MCP tool permission wiring", () => {
         "chorus_pm_update_document_workflow_survey",
         "chorus_pm_submit_document_survey",
         "chorus_pm_start_document_workflow_elaboration",
+        // Custom project document-type management (document:write-gated).
+        "chorus_pm_create_document_type",
+        "chorus_pm_update_document_type",
+        "chorus_pm_delete_document_type",
       ]);
       expect(registered).toEqual(expected);
     });

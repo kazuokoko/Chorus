@@ -26,17 +26,17 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useCanEditProject } from "@/contexts/project-access-context";
+import { useDocumentTypes } from "@/contexts/document-types-context";
+import { DocTypeIcon } from "@/components/documents/doc-type-icon";
+import {
+  DOCUMENT_TYPE_CHOICES_BY_SURFACE,
+  documentTypeLabel,
+  getDocumentTypeChoices,
+  type ProjectDocumentType,
+} from "@/lib/document-types";
 import { importExternalDocumentAction } from "./document-workflow-actions";
 
 const MAX_IMPORT_BYTES = 1_000_000;
-const EDITABLE_TYPES = ["prd", "spec", "tech_design", "adr", "guide"] as const;
-const TYPE_LABEL_KEYS: Record<string, string> = {
-  prd: "documents.typePrd",
-  spec: "documents.typeSpec",
-  tech_design: "documents.typeTechDesign",
-  adr: "documents.typeAdr",
-  guide: "documents.typeGuide",
-};
 
 function utf8Bytes(value: string): number {
   if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(value).length;
@@ -59,14 +59,22 @@ async function sha256Hex(value: string): Promise<string | null> {
 interface ImportExternalDocumentDialogProps {
   projectUuid: string;
   trigger?: React.ReactNode;
+  customTypes?: ProjectDocumentType[];
 }
 
 export function ImportExternalDocumentDialog({
   projectUuid,
   trigger,
+  customTypes,
 }: ImportExternalDocumentDialogProps) {
   const t = useTranslations();
   const canEdit = useCanEditProject();
+  const context = useDocumentTypes();
+  const catalogTypes = customTypes ?? context.customTypes;
+  const typeChoices = getDocumentTypeChoices(
+    catalogTypes,
+    DOCUMENT_TYPE_CHOICES_BY_SURFACE.import,
+  );
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -86,6 +94,7 @@ export function ImportExternalDocumentDialog({
 
   const activeContent = sourceMode === "external_upload" ? uploadContent : pasteContent;
   const activeBytes = useMemo(() => utf8Bytes(activeContent), [activeContent]);
+  const selectedChoice = typeChoices.find((choice) => choice.key === type);
 
   useEffect(() => {
     let cancelled = false;
@@ -252,13 +261,19 @@ export function ImportExternalDocumentDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {EDITABLE_TYPES.map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {t(TYPE_LABEL_KEYS[value])}
+                  {typeChoices.map((choice) => (
+                    <SelectItem key={choice.key} value={choice.key}>
+                      {documentTypeLabel(choice, t)}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              {selectedChoice?.purpose && (
+                <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <DocTypeIcon icon={selectedChoice.icon} className="h-3 w-3 shrink-0" />
+                  <span>{selectedChoice.purpose}</span>
+                </p>
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="import-source-name" className="text-[13px] font-medium text-foreground">

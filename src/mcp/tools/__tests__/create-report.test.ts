@@ -14,7 +14,7 @@ const mockProposalService = vi.hoisted(() => ({
 }));
 
 const mockDocumentService = vi.hoisted(() => ({
-  createDocument: vi.fn(),
+  createSystemReportDocument: vi.fn(),
   listDocumentsByProposalUuids: vi.fn(),
 }));
 
@@ -304,9 +304,8 @@ describe("chorus_create_report handler", () => {
       companyUuid: COMPANY_UUID,
       status: "approved",
     });
-    mockDocumentService.createDocument.mockResolvedValue({
+    mockDocumentService.createSystemReportDocument.mockResolvedValue({
       uuid: DOC_UUID,
-      type: "report",
       title: "Idea X — completion report",
       content: "## Summary\nbody\n",
       version: 1,
@@ -339,13 +338,12 @@ describe("chorus_create_report handler", () => {
     // Document is created with the right primitives. The service receives
     // type="report" unconditionally (the tool name pins it) and the
     // projectUuid is read from the loaded Proposal.
-    expect(mockDocumentService.createDocument).toHaveBeenCalledTimes(1);
-    const createCall = mockDocumentService.createDocument.mock.calls[0][0];
+    expect(mockDocumentService.createSystemReportDocument).toHaveBeenCalledTimes(1);
+    const createCall = mockDocumentService.createSystemReportDocument.mock.calls[0][0];
     expect(createCall).toMatchObject({
       companyUuid: COMPANY_UUID,
       projectUuid: PROJECT_UUID,
       proposalUuid: PROPOSAL_UUID,
-      type: "report",
       title: "Idea X — completion report",
       createdByUuid: ACTOR_UUID,
     });
@@ -377,7 +375,7 @@ describe("chorus_create_report handler", () => {
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("Proposal not found");
-    expect(mockDocumentService.createDocument).not.toHaveBeenCalled();
+    expect(mockDocumentService.createSystemReportDocument).not.toHaveBeenCalled();
   });
 
   it("scopes Proposal lookup to the agent's companyUuid (multi-tenancy)", async () => {
@@ -400,7 +398,7 @@ describe("chorus_create_report handler", () => {
       COMPANY_UUID,
       PROPOSAL_UUID
     );
-    expect(mockDocumentService.createDocument).not.toHaveBeenCalled();
+    expect(mockDocumentService.createSystemReportDocument).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -427,7 +425,7 @@ describe("chorus_create_report handler", () => {
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain(`'${status}'`);
-    expect(mockDocumentService.createDocument).not.toHaveBeenCalled();
+    expect(mockDocumentService.createSystemReportDocument).not.toHaveBeenCalled();
   });
 });
 
@@ -465,7 +463,7 @@ describe("chorus_create_report duplicate-report gate (force flag)", () => {
   it("force omitted, no prior report -> success; listDocumentsByProposalUuids checked once with (companyUuid, [proposalUuid], 'report')", async () => {
     mockProposalService.getProposalByUuid.mockResolvedValue(approvedProposal);
     mockDocumentService.listDocumentsByProposalUuids.mockResolvedValue([]);
-    mockDocumentService.createDocument.mockResolvedValue(successfulCreate);
+    mockDocumentService.createSystemReportDocument.mockResolvedValue(successfulCreate);
 
     const server = makeServer();
     registerPublicTools(server as never, makeAuth(["document:write"]));
@@ -479,7 +477,7 @@ describe("chorus_create_report duplicate-report gate (force flag)", () => {
       [PROPOSAL_UUID],
       "report"
     );
-    expect(mockDocumentService.createDocument).toHaveBeenCalledTimes(1);
+    expect(mockDocumentService.createSystemReportDocument).toHaveBeenCalledTimes(1);
   });
 
   it("force omitted, prior report exists -> isError, message conveys 'report' + 'force'; createDocument NOT called", async () => {
@@ -507,7 +505,7 @@ describe("chorus_create_report duplicate-report gate (force flag)", () => {
     // Implementer's choice of wording — assert on two semantic substrings.
     expect(text).toContain("force");
     expect(text).toMatch(/report|already|exist/);
-    expect(mockDocumentService.createDocument).not.toHaveBeenCalled();
+    expect(mockDocumentService.createSystemReportDocument).not.toHaveBeenCalled();
   });
 
   it("force=false explicit, prior report exists -> behaves identically to omitted force", async () => {
@@ -537,7 +535,7 @@ describe("chorus_create_report duplicate-report gate (force flag)", () => {
     const text = result.content[0].text.toLowerCase();
     expect(text).toContain("force");
     expect(text).toMatch(/report|already|exist/);
-    expect(mockDocumentService.createDocument).not.toHaveBeenCalled();
+    expect(mockDocumentService.createSystemReportDocument).not.toHaveBeenCalled();
   });
 
   it("force=true, prior report exists -> createDocument called once, success", async () => {
@@ -554,7 +552,7 @@ describe("chorus_create_report duplicate-report gate (force flag)", () => {
         updatedAt: new Date("2026-05-20T00:00:00Z").toISOString(),
       },
     ]);
-    mockDocumentService.createDocument.mockResolvedValue(successfulCreate);
+    mockDocumentService.createSystemReportDocument.mockResolvedValue(successfulCreate);
 
     const server = makeServer();
     registerPublicTools(server as never, makeAuth(["document:write"]));
@@ -565,7 +563,7 @@ describe("chorus_create_report duplicate-report gate (force flag)", () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(mockDocumentService.createDocument).toHaveBeenCalledTimes(1);
+    expect(mockDocumentService.createSystemReportDocument).toHaveBeenCalledTimes(1);
     const payload = JSON.parse(result.content[0].text);
     expect(payload).toEqual({
       documentUuid: DOC_UUID,
@@ -577,7 +575,7 @@ describe("chorus_create_report duplicate-report gate (force flag)", () => {
   it("force=true, no prior report -> createDocument called once, success (no regression for always-force callers)", async () => {
     mockProposalService.getProposalByUuid.mockResolvedValue(approvedProposal);
     mockDocumentService.listDocumentsByProposalUuids.mockResolvedValue([]);
-    mockDocumentService.createDocument.mockResolvedValue(successfulCreate);
+    mockDocumentService.createSystemReportDocument.mockResolvedValue(successfulCreate);
 
     const server = makeServer();
     registerPublicTools(server as never, makeAuth(["document:write"]));
@@ -588,6 +586,6 @@ describe("chorus_create_report duplicate-report gate (force flag)", () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(mockDocumentService.createDocument).toHaveBeenCalledTimes(1);
+    expect(mockDocumentService.createSystemReportDocument).toHaveBeenCalledTimes(1);
   });
 });

@@ -18,7 +18,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import dagre from "dagre";
-import { FileText, ListTodo, Zap, Plus, ChevronDown, ChevronRight, ClipboardCheck, Code, BookOpen, FileCheck, BookMarked, GitBranch } from "lucide-react";
+import { FileText, ListTodo, Zap, Plus, ChevronDown, ChevronRight, ClipboardCheck, GitBranch } from "lucide-react";
 import { usePresence, injectPresence } from "@/hooks/use-presence";
 import { useDarkClass } from "@/hooks/use-dark-class";
 import { PresenceIndicator } from "@/components/ui/presence-indicator";
@@ -55,6 +55,15 @@ import {
 import { TaskDraftDetailPanel } from "./task-draft-detail-panel";
 import { clientLogger } from "@/lib/logger-client";
 import { useCanEditProject } from "@/contexts/project-access-context";
+import { useDocumentTypes } from "@/contexts/document-types-context";
+import { DocTypeIcon } from "@/components/documents/doc-type-icon";
+import {
+  DOCUMENT_TYPE_CHOICES_BY_SURFACE,
+  documentTypeLabel,
+  getDocumentTypeChoices,
+  resolveDocumentTypePresentation,
+  type ProjectDocumentType,
+} from "@/lib/document-types";
 
 interface DocumentDraft {
   uuid: string;
@@ -86,23 +95,7 @@ const priorityColors: Record<string, { bg: string; text: string }> = {
   low: { bg: "bg-secondary", text: "text-muted-foreground" },
 };
 
-// Document type display labels
-const docTypeKeys: Record<string, string> = {
-  prd: "Prd",
-  tech_design: "TechDesign",
-  adr: "Adr",
-  spec: "Spec",
-  guide: "Guide",
-};
-
-// Document type icon and color configuration (subtitles use i18n keys)
-const docTypeConfig: Record<string, { icon: typeof FileText; bg: string; fg: string; subtitleKey: string }> = {
-  prd: { icon: FileText, bg: "bg-[#FFF3E0] dark:bg-[#3a2a12]", fg: "text-[#E07A5F] dark:text-[#F0A088]", subtitleKey: "proposals.docSubtitlePrd" },
-  tech_design: { icon: Code, bg: "bg-[#E8F0FE] dark:bg-[#152438]", fg: "text-[#4285F4] dark:text-[#7AB0F8]", subtitleKey: "proposals.docSubtitleTechDesign" },
-  adr: { icon: BookOpen, bg: "bg-[#E8F5E9] dark:bg-[#14281a]", fg: "text-[#4CAF50] dark:text-[#6FD18A]", subtitleKey: "proposals.docSubtitleAdr" },
-  spec: { icon: FileCheck, bg: "bg-[#F3E8FD] dark:bg-[#261636]", fg: "text-[#7C3AED] dark:text-[#B79AF0]", subtitleKey: "proposals.docSubtitleSpec" },
-  guide: { icon: BookMarked, bg: "bg-[#FFF8E1] dark:bg-[#33270f]", fg: "text-[#F9A825]", subtitleKey: "proposals.docSubtitleGuide" },
-};
+// Document type presentation resolved from built-ins + project custom types.
 
 // ===== DAG View Components =====
 
@@ -186,17 +179,26 @@ interface ProposalEditorProps {
   documentDrafts: DocumentDraft[] | null;
   taskDrafts: TaskDraft[] | null;
   onStatusChange?: (status: string) => void;
+  customTypes?: ProjectDocumentType[];
 }
 
 export function ProposalEditor({
   proposalUuid,
+  projectUuid,
   status,
   documentDrafts: initialDocDrafts,
   taskDrafts: initialTaskDrafts,
   onStatusChange,
+  customTypes,
 }: ProposalEditorProps) {
   const t = useTranslations();
   const router = useRouter();
+  const documentTypesContext = useDocumentTypes();
+  const catalogTypes = customTypes ?? documentTypesContext.customTypes;
+  const docTypeChoices = getDocumentTypeChoices(
+    catalogTypes,
+    DOCUMENT_TYPE_CHOICES_BY_SURFACE.proposal,
+  );
   const isDark = useDarkClass();
   const [isPending, startTransition] = useTransition();
 
@@ -492,6 +494,15 @@ export function ProposalEditor({
 
   const hasDocuments = docs && docs.length > 0;
   const hasTasks = tasks && tasks.length > 0;
+  const selectedDocTypePresentation = resolveDocumentTypePresentation(
+    docType,
+    catalogTypes,
+  );
+  const selectDocTypeChoices = docTypeChoices.some(
+    (choice) => choice.key === docType,
+  )
+    ? docTypeChoices
+    : [...docTypeChoices, selectedDocTypePresentation];
 
   // Show panel: either selected task or create mode
   const showPanel = selectedTaskDraftUuid !== null || showCreateTaskPanel;
@@ -527,8 +538,8 @@ export function ProposalEditor({
             <div className="space-y-0 divide-y divide-secondary">
               {docs.map((doc) => {
                 const isExpanded = expandedDocs.has(doc.uuid);
-                const typeConf = docTypeConfig[doc.type] || docTypeConfig.guide;
-                const DocIcon = typeConf.icon;
+                const typePresentation = resolveDocumentTypePresentation(doc.type, catalogTypes);
+                const typeLabel = documentTypeLabel(typePresentation, t);
                 return (
                   <PresenceIndicator key={doc.uuid} entityType="proposal" entityUuid={proposalUuid} subEntityType="draft" subEntityUuid={doc.uuid} badgeInside>
                   <div className={`px-5 py-4 transition-all duration-500 ${
@@ -540,12 +551,15 @@ export function ProposalEditor({
                         onClick={() => toggleDocExpand(doc.uuid)}
                         className="flex items-center gap-3 text-left cursor-pointer hover:opacity-80 transition-opacity min-w-0"
                       >
-                        <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] ${typeConf.bg}`}>
-                          <DocIcon className={`h-[18px] w-[18px] ${typeConf.fg}`} />
+                        <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] ${typePresentation.colorClass}`}>
+                          <DocTypeIcon icon={typePresentation.icon} className="h-[18px] w-[18px]" />
                         </div>
                         <div className="min-w-0">
                           <div className="text-[13px] font-medium text-foreground truncate">{doc.title}</div>
-                          <div className="text-[11px] text-muted-foreground">{t(typeConf.subtitleKey)}</div>
+                          <div className="text-[11px] text-muted-foreground truncate">
+                            {typeLabel}
+                            {typePresentation.purpose ? ` · ${typePresentation.purpose}` : ""}
+                          </div>
                         </div>
                         <span className="text-muted-foreground shrink-0">
                           {isExpanded ? (
@@ -796,13 +810,20 @@ export function ProposalEditor({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="prd">{t("proposals.docTypePrd")}</SelectItem>
-                  <SelectItem value="tech_design">{t("proposals.docTypeTechDesign")}</SelectItem>
-                  <SelectItem value="adr">{t("proposals.docTypeAdr")}</SelectItem>
-                  <SelectItem value="spec">{t("proposals.docTypeSpec")}</SelectItem>
-                  <SelectItem value="guide">{t("proposals.docTypeGuide")}</SelectItem>
+                  {selectDocTypeChoices.map((choice) => (
+                    <SelectItem key={choice.key} value={choice.key}>
+                      {documentTypeLabel(choice, t)}
+                      {!choice.enabled ? ` (${t("projectSettings.documentTypes.disabledBadge")})` : ""}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
+              {selectedDocTypePresentation.purpose && (
+                <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <DocTypeIcon icon={selectedDocTypePresentation.icon} className="h-3 w-3 shrink-0" />
+                  <span>{selectedDocTypePresentation.purpose}</span>
+                </p>
+              )}
             </div>
             <div>
               <Label className="mb-2 block text-muted-foreground">
