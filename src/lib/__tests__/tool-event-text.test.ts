@@ -51,6 +51,37 @@ describe("redactToolEventText", () => {
     const text = 'ls -la\nfile.txt\n{"path":"/tmp/a"}';
     expect(redactToolEventText(text)).toBe(text);
   });
+
+  it("redacts secrets at the start of lines in JSON-serialized tool input", () => {
+    const input = JSON.stringify({
+      command:
+        "printf 'X\nAKIAIOSFODNN7EXAMPLE\nghp_1234567890abcdefghijklmnopqrstuvwxyz\nsk-ant-api03-FAKE1234567890abcdefghijklmnop'",
+    });
+    const out = redactToolEventText(input);
+    expect(out).not.toContain("AKIAIOSFODNN7EXAMPLE");
+    expect(out).not.toContain("ghp_1234567890");
+    expect(out).not.toContain("sk-ant-api03");
+    expect(out).toBe(
+      JSON.stringify({
+        command: "printf 'X\n[redacted]\n[redacted]\n[redacted]'",
+      }),
+    );
+  });
+
+  it("redacts secrets at line start and after space, quote or equals", () => {
+    expect(redactToolEventText("AKIAIOSFODNN7EXAMPLE")).toBe("[redacted]");
+    expect(redactToolEventText("x\nghp_1234567890abcdef")).toBe("x\n[redacted]");
+    expect(redactToolEventText('{"k":"sk-ant-abcdefgh1234"}')).toBe(
+      '{"k":"[redacted]"}',
+    );
+    expect(redactToolEventText("github_pat_abc123def456ghi789")).toBe("[redacted]");
+    expect(redactToolEventText("K=sk-proj-abcdefgh1234")).toBe("K=[redacted]");
+  });
+
+  it("does not redact ordinary words that merely contain a token prefix", () => {
+    const text = "task-1234567890abcdef disk-ABCDEFGH12345678 tasker sk-learn";
+    expect(redactToolEventText(text)).toBe(text);
+  });
 });
 
 describe("capToolEventText", () => {

@@ -10,7 +10,7 @@
 // của `GET /api/daemon-sessions`; component chỉ hiển thị chip và phát giá trị
 // filter đã chuẩn hoá lên container.
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { RotateCcw, Search, SlidersHorizontal, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -435,13 +435,17 @@ export function ConversationFiltersBar({
   const toId = useId();
   const [open, setOpen] = useState(false);
   const [projects, setProjects] = useState<Option[]>([]);
-  const [projectsTried, setProjectsTried] = useState(false);
   const [labels, setLabels] = useState<Record<string, string>>({});
+  // Ref guards (not state) so starting the request never re-runs the effect and
+  // cancels the in-flight fetch. `loaded` is only set on success so a failed fetch
+  // retries the next time the popover opens.
+  const projectsLoadedRef = useRef(false);
+  const projectsInFlightRef = useRef(false);
 
   useEffect(() => {
-    if (!open || projectsTried) return;
+    if (!open || projectsLoadedRef.current || projectsInFlightRef.current) return;
     let cancelled = false;
-    setProjectsTried(true);
+    projectsInFlightRef.current = true;
     (async () => {
       try {
         const res = await authFetch("/api/projects?pageSize=100");
@@ -455,15 +459,18 @@ export function ConversationFiltersBar({
               label: p.name,
             })),
           );
+          projectsLoadedRef.current = true;
         }
       } catch {
         // Options stay empty; selecting by existing value still works.
+      } finally {
+        projectsInFlightRef.current = false;
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [open, projectsTried]);
+  }, [open]);
 
   const rememberLabel = (key: string, label: string) => {
     setLabels((prev) => ({ ...prev, [key]: label }));

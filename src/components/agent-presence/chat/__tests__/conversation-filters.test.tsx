@@ -3,7 +3,9 @@
 // Conversation list filters: query-string builder + active filter chips.
 
 import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { authFetch } from "@/lib/auth-client";
 
 vi.mock("next-intl", async () => {
   const en = (await import("../../../../../messages/en.json")).default as Record<
@@ -136,5 +138,78 @@ describe("ConversationFiltersBar chips", () => {
     const resetButtons = screen.getAllByRole("button", { name: "Reset" });
     fireEvent.click(resetButtons[0]);
     expect(onChange).toHaveBeenCalledWith({});
+  });
+});
+
+describe("ConversationFiltersBar project options", () => {
+  beforeEach(() => {
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.setPointerCapture = () => {};
+    Element.prototype.releasePointerCapture = () => {};
+    Element.prototype.scrollIntoView = () => {};
+  });
+
+  it("loads and selects real projects even when /api/projects resolves after state settles", async () => {
+    const user = userEvent.setup();
+    let resolveFetch!: (value: unknown) => void;
+    const pending = new Promise((resolve) => {
+      resolveFetch = resolve;
+    });
+    vi.mocked(authFetch).mockReturnValue(pending as never);
+    const onChange = vi.fn();
+
+    render(<ConversationFiltersBar filters={{}} onChange={onChange} />);
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    expect(authFetch).toHaveBeenCalledTimes(1);
+    expect(authFetch).toHaveBeenCalledWith("/api/projects?pageSize=100");
+
+    resolveFetch({
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: [
+          { uuid: "proj-alpha", name: "Alpha Project" },
+          { uuid: "proj-beta", name: "Beta Project" },
+        ],
+      }),
+    });
+
+    await user.click(screen.getByRole("combobox", { name: "Project" }));
+    expect(await screen.findByText("Alpha Project")).toBeTruthy();
+    expect(screen.getByText("Beta Project")).toBeTruthy();
+    await user.click(screen.getByText("Alpha Project"));
+    expect(onChange).toHaveBeenCalledWith({ projectUuid: "proj-alpha" });
+  });
+
+  it("retries a failed fetch on reopen but does not refetch after success", async () => {
+    const user = userEvent.setup();
+    vi.mocked(authFetch)
+      .mockResolvedValueOnce({ ok: false } as never)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: [{ uuid: "proj-alpha", name: "Alpha Project" }],
+        }),
+      } as never);
+    const onChange = vi.fn();
+
+    render(<ConversationFiltersBar filters={{}} onChange={onChange} />);
+    const trigger = screen.getByRole("button", { name: "Filters" });
+    await user.click(trigger);
+    await waitFor(() => expect(authFetch).toHaveBeenCalledTimes(1));
+
+    // Close and reopen → failed attempt did not mark projects as loaded.
+    await user.click(trigger);
+    await user.click(trigger);
+    await waitFor(() => expect(authFetch).toHaveBeenCalledTimes(2));
+    await user.click(screen.getByRole("combobox", { name: "Project" }));
+    expect(await screen.findByText("Alpha Project")).toBeTruthy();
+    await user.keyboard("{Escape}");
+
+    // Close and reopen after a successful load → no extra request.
+    await user.click(trigger);
+    await user.click(trigger);
+    expect(authFetch).toHaveBeenCalledTimes(2);
   });
 });
