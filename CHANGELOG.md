@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.26.0] - 2026-12-19
 
 ### Changed
 
@@ -11,6 +11,10 @@
 ### Fixed
 
 - **Presence roster agent-team grouping**: the Agent teams lens in the online-agent roster now groups agents by the owner-managed templates configured in Settings → Agent teams, rather than by active project work or per-project team bindings. Agents with several roles in one team appear once in that team, agents belonging to several teams appear in each team, and agents outside every team remain Ungrouped.
+
+### Plugin
+
+- **Versions**: Upgrade all seven plugins and four coordinated npm packages to `0.26.0`.
 
 ---
 
