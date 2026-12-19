@@ -80,13 +80,6 @@ export const PATCH = withErrorHandler(async (request: NextRequest, context: Rout
     description?: string;
     visibility?: unknown;
     confirmationToken?: string;
-    /**
-     * @deprecated Accepted-and-ignored for backward compatibility with old
-     * clients; document_first is always available by permission.
-     */
-    documentFirstEnabled?: unknown;
-    /** @deprecated Accepted-and-ignored for backward compatibility. */
-    defaultWorkflowType?: unknown;
   }>(request);
 
   const updateData: {
@@ -108,12 +101,6 @@ export const PATCH = withErrorHandler(async (request: NextRequest, context: Rout
   if (body.visibility !== undefined && !isProjectVisibility(body.visibility)) {
     return errors.validationError({ visibility: "Visibility must be public or private" });
   }
-
-  // Backward compatibility: `documentFirstEnabled` and `defaultWorkflowType`
-  // are accepted in the payload and intentionally ignored (no validation, no
-  // persistence) so old clients never receive 400/validation errors.
-  void body.documentFirstEnabled;
-  void body.defaultWorkflowType;
 
   // 404 for actors who cannot see the project, before any other decision.
   const current = await requireProjectAccess(auth, uuid, "viewer");

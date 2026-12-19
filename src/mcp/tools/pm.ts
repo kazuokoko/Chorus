@@ -1658,10 +1658,6 @@ export function registerPmTools(server: McpServer, auth: AgentAuthContext) {
         assigneeType: z.enum(["agent", "agent_instance"]).optional().describe("Orchestrator assignee type (default agent; user is not supported)"),
         assigneeUuid: z.string().optional().describe("Orchestrator agent/agent_instance UUID (defaults to the calling agent)"),
         repoScanConfig: z.record(z.string(), z.unknown()).optional().describe("Optional repo scan config include/exclude/depth/cwdHint"),
-        // Backward compatibility: legacy workflow-gate payload fields are
-        // accepted and ignored (no validation error for old clients).
-        documentFirstEnabled: z.unknown().optional().describe("Deprecated; accepted and ignored for backward compatibility (any value)"),
-        defaultWorkflowType: z.unknown().optional().describe("Deprecated; accepted and ignored for backward compatibility (any value)"),
       }),
     },
     async ({ projectUuid, documentUuid, inputDocumentUuids, surveyScope, assigneeType, assigneeUuid, repoScanConfig }) => {

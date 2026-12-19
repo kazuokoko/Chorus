@@ -271,9 +271,7 @@ export async function createProjectWithAgentCwds(params: {
 
 /**
  * Update project name/description and Agent cwd preferences in one locked
- * transaction. Legacy workflow fields (`documentFirstEnabled`,
- * `defaultWorkflowType`) are accepted for backward compatibility but ignored:
- * document_first is always available by permission.
+ * transaction.
  *
  * @param params - Project identity, editable settings, cwd mutations, and optional auth.
  * @returns Updated project summary row.
@@ -281,7 +279,7 @@ export async function createProjectWithAgentCwds(params: {
  *
  * ---
  * Cập nhật name/description và cwd preference của Agent trong một transaction
- * có lock. Hai field workflow cũ được nhận nhưng bỏ qua hoàn toàn.
+ * có lock.
  */
 export async function updateProjectWithAgentCwds(params: {
   companyUuid: string;
@@ -289,10 +287,6 @@ export async function updateProjectWithAgentCwds(params: {
   projectUuid: string;
   name?: string;
   description?: string | null;
-  /** @deprecated Accepted and ignored; document_first is always available by permission. */
-  documentFirstEnabled?: boolean;
-  /** @deprecated Accepted and ignored; workflow preselect is remembered per user in UI. */
-  defaultWorkflowType?: string;
   agentCwds: ProjectAgentCwdMutations;
   auth?: AuthContext;
 }) {
@@ -316,7 +310,6 @@ export async function updateProjectWithAgentCwds(params: {
 
   return prisma.$transaction(async (tx) => {
     await lockProjectManagement(tx, params.companyUuid, params.projectUuid, params.auth);
-    // Deprecated workflow fields are intentionally not read or persisted.
     const project = await tx.project.update({
       where: { uuid: params.projectUuid },
       data: {

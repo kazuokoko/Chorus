@@ -530,8 +530,8 @@ describe("Inherited Admin under the transaction lock", () => {
   });
 });
 
-describe("PATCH /api/projects/[uuid] backward compatibility", () => {
-  it("accepts and ignores deprecated workflow fields without 400/validation error", async () => {
+describe("PATCH /api/projects/[uuid] unknown legacy workflow keys", () => {
+  it("ignores unknown legacy workflow keys without 400/validation error (measured: ignored, not rejected)", async () => {
     const now = new Date("2026-01-01T00:00:00.000Z");
     mockProjectService.updateProject.mockResolvedValueOnce({
       uuid: P,

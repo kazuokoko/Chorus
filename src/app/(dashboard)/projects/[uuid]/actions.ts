@@ -39,22 +39,16 @@ export async function deleteProjectAction(projectUuid: string) {
 }
 
 /**
- * Update project settings and Agent cwd preferences. Legacy workflow fields
- * are accepted for backward compatibility but ignored by the backend.
+ * Update project settings and Agent cwd preferences.
  *
  * ---
- * Cập nhật cài đặt project và cwd của Agent. Hai field workflow cũ được nhận
- * để tương thích ngược nhưng backend bỏ qua hoàn toàn.
+ * Cập nhật cài đặt project và cwd của Agent.
  */
 export async function updateProjectAction(
   projectUuid: string,
   data: {
     name?: string;
     description?: string | null;
-    /** @deprecated Accepted-and-ignored; document_first is always available by permission. */
-    documentFirstEnabled?: boolean;
-    /** @deprecated Accepted-and-ignored; preselect is stored per user in the UI. */
-    defaultWorkflowType?: string;
     agentCwds: ProjectAgentCwdMutations;
   },
 ): Promise<
@@ -77,7 +71,6 @@ export async function updateProjectAction(
   }
 
   try {
-    // Deprecated workflow fields in `data` are intentionally not forwarded.
     const updated = await updateProjectWithAgentCwds({
       name: data.name,
       description: data.description,

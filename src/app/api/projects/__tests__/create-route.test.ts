@@ -77,4 +77,18 @@ describe("POST /api/projects — access control", () => {
     expect(res.status).toBe(400);
     expect(mockCreate).not.toHaveBeenCalled();
   });
+
+  it("ignores unknown legacy workflow keys on create (measured: accepted and ignored, not rejected)", async () => {
+    mockGetAuthContext.mockResolvedValue({ type: "user", companyUuid, actorUuid: "u-1" });
+    const res = await post({
+      name: "N",
+      documentFirstEnabled: true,
+      defaultWorkflowType: "document_first",
+    });
+    expect(res.status).toBe(200);
+    const createArgs = mockCreate.mock.calls.at(-1)?.[0];
+    expect(createArgs).toEqual(expect.objectContaining({ name: "N" }));
+    expect(createArgs).not.toHaveProperty("documentFirstEnabled");
+    expect(createArgs).not.toHaveProperty("defaultWorkflowType");
+  });
 });

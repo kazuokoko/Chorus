@@ -471,8 +471,7 @@ export async function resolveDocumentWorkflowAssigneeView(
 /**
  * Validate the full start policy inside the caller's transaction.
  *
- * The legacy project-level `documentFirstEnabled` capability gate is removed:
- * document-first runs are available to any project for actors holding the
+ * Document-first runs are available to any project for actors holding the
  * existing document/project permissions (permission-based availability).
  * - project exists in the caller's company;
  * - assignee is an agent/agent_instance with the required 7 orchestrator
@@ -484,9 +483,8 @@ export async function resolveDocumentWorkflowAssigneeView(
  * ---
  * Kiểm tra toàn bộ policy bắt đầu run trong transaction của caller.
  *
- * Gate capability cấp project `documentFirstEnabled` đã được gỡ bỏ: run
- * document-first khả dụng với mọi project nếu actor có quyền document/project
- * hiện có (khả dụng theo quyền).
+ * Run document-first khả dụng với mọi project nếu actor có quyền
+ * document/project hiện có (khả dụng theo quyền).
  * - Project tồn tại trong cùng company;
  * - Assignee là agent/agent_instance có đủ 7 quyền orchestrator bắt buộc và
  *   quyền project editor;
@@ -505,8 +503,6 @@ export async function validateStartPolicy(
 }> {
   const projectUuid = params.projectUuid ?? document.projectUuid;
 
-  // Deprecated `Project.documentFirstEnabled` is intentionally not selected:
-  // it is no longer a start gate (kept in DB only for schema compatibility).
   const project = await tx.project.findFirst({
     where: { uuid: projectUuid, companyUuid: params.companyUuid },
     select: { uuid: true },
@@ -746,12 +742,11 @@ export async function listProjectDocumentsWithActiveRun(params: {
  *
  * When called with `projectUuid` / `auth` / `validateStartPolicy` the full
  * start policy (orchestrator capabilities, project access, cwd resolution) is
- * validated before the transaction; project-level enablement is always on.
+ * validated before the transaction; availability is permission-based.
  *
  * ---
- * Bắt đầu run document-first cho một document. Không còn kiểm tra
- * `Project.documentFirstEnabled`; quyền và policy orchestrator vẫn được
- * enforce đầy đủ.
+ * Bắt đầu run document-first cho một document. Quyền và policy orchestrator
+ * được enforce đầy đủ.
  */
 export async function startDocumentWorkflowRun(
   params: StartDocumentWorkflowRunParams,
