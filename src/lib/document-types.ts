@@ -39,6 +39,22 @@ export const BUILT_IN_DOCUMENT_TYPE_ORDER = [
 
 export type BuiltInDocumentTypeKey = (typeof BUILT_IN_DOCUMENT_TYPE_ORDER)[number];
 
+/**
+ * Built-in types a human or agent may choose for ordinary authorship. `report`
+ * remains system-authored and is therefore filterable/displayable but never a
+ * manual creation choice.
+ */
+export const MANUAL_BUILT_IN_DOCUMENT_TYPE_ORDER = [
+  "prd",
+  "spec",
+  "tech_design",
+  "adr",
+  "guide",
+  "design",
+  "note",
+  "other",
+] as const satisfies readonly BuiltInDocumentTypeKey[];
+
 /** Built-in presentation metadata mirrored by doc-type-config.ts. */
 export const BUILT_IN_DOCUMENT_TYPE_META: Record<
   BuiltInDocumentTypeKey,
@@ -414,13 +430,18 @@ export function resolveDocumentTypePresentation(
 }
 
 /**
- * Options for a creation/edit surface: allowed built-ins (surface-specific,
- * `report` is never offered) in canonical order, followed by enabled custom
- * types ordered by sortOrder then key.
+ * Build options for a creation/edit surface: allowed built-ins (`report` is
+ * never offered) in canonical order, followed by enabled custom types.
+ * Tạo danh sách lựa chọn cho màn tạo/sửa: built-in hợp lệ (không gồm `report`)
+ * theo thứ tự chuẩn, sau đó là custom type đang bật.
+ *
+ * @param customTypes Project custom type rows. / Các custom type của project.
+ * @param allowedBuiltIns Built-in keys allowed on this surface. / Các built-in được phép trên surface này.
+ * @returns Effective selectable type presentations. / Danh sách type hiệu lực có thể chọn.
  */
 export function getDocumentTypeChoices(
   customTypes: readonly ProjectDocumentType[] = [],
-  allowedBuiltIns: readonly BuiltInDocumentTypeKey[] = BUILT_IN_DOCUMENT_TYPE_ORDER,
+  allowedBuiltIns: readonly BuiltInDocumentTypeKey[] = MANUAL_BUILT_IN_DOCUMENT_TYPE_ORDER,
 ): DocumentTypePresentation[] {
   const allowed = new Set<string>(
     allowedBuiltIns.filter((key) => key !== "report"),
@@ -430,12 +451,46 @@ export function getDocumentTypeChoices(
   );
 }
 
-/** Built-in choices preserved per surface from the pre-registry UI. */
+/**
+ * All manual-authorship surfaces expose the same complete effective catalog:
+ * every non-report built-in plus every enabled project custom type. Keeping the
+ * per-surface keys preserves the existing call-site contract while preventing
+ * type availability from depending on which dialog the user opened.
+ */
 export const DOCUMENT_TYPE_CHOICES_BY_SURFACE = {
-  create: ["prd", "spec", "design", "note", "other"],
-  import: ["prd", "spec", "tech_design", "adr", "guide"],
-  proposal: ["prd", "tech_design", "adr", "spec", "guide"],
+  create: MANUAL_BUILT_IN_DOCUMENT_TYPE_ORDER,
+  import: MANUAL_BUILT_IN_DOCUMENT_TYPE_ORDER,
+  proposal: MANUAL_BUILT_IN_DOCUMENT_TYPE_ORDER,
 } as const satisfies Record<string, readonly BuiltInDocumentTypeKey[]>;
+
+/**
+ * Build the complete filter catalog for project document listings. Registered
+ * types are shown even when their current count is zero so users can discover
+ * the full taxonomy; unknown legacy keys are appended only when at least one
+ * document still uses them.
+ * Tạo catalog filter đầy đủ cho danh sách tài liệu project. Type đã đăng ký
+ * luôn hiển thị kể cả khi count = 0 để người dùng thấy toàn bộ taxonomy; khóa
+ * legacy chưa đăng ký chỉ thêm khi vẫn có tài liệu đang dùng.
+ *
+ * @param customTypes Project custom type rows, including disabled rows. / Custom type của project, gồm cả row đã disable.
+ * @param typeCounts Current document counts keyed by raw type. / Số lượng tài liệu hiện tại theo type thô.
+ * @returns Filter entries in catalog order followed by legacy keys. / Entry filter theo thứ tự catalog rồi đến khóa legacy.
+ */
+export function getDocumentTypeFilterEntries(
+  customTypes: readonly ProjectDocumentType[] = [],
+  typeCounts: Readonly<Record<string, number>> = {},
+): DocumentTypePresentation[] {
+  const catalog = buildDocumentTypeCatalog(customTypes);
+  const known = new Set(catalog.map((entry) => entry.key));
+  const legacyKeys = Object.entries(typeCounts)
+    .filter(([key, count]) => count > 0 && !known.has(key))
+    .map(([key]) => key)
+    .sort();
+  return [
+    ...catalog,
+    ...legacyKeys.map((key) => getFallbackDocumentTypePresentation(key)),
+  ];
+}
 
 /** Resolve a label string for rendering (custom labels bypass i18n). */
 export function documentTypeLabel(

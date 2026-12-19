@@ -741,7 +741,7 @@ model Task {
        │              │  uuid       │
        │              │  companyUuid│
        │              │  projectUuid│
-       │              │  type       │  (prd | tech_design | adr)
+       │              │  type       │  (built-in or project custom key)
        │              │  title      │
        │              │  content    │
        │              │  version    │
@@ -882,13 +882,21 @@ model Task {
 - Product of a Proposal (PRD, technical design, etc.) or a user-authored/imported source document
 - `companyUuid`: Parent company UUID
 - `projectUuid`: Parent project UUID
-- `type`: `prd` | `tech_design` | `adr` | `spec` | `guide` | `report` (editable types via update are `prd`, `tech_design`, `adr`, `spec`, `guide`)
+- `type`: built-in key (`prd`, `spec`, `tech_design`, `adr`, `guide`, `design`, `note`, `other`, or system-authored `report`) or a project custom key from `ProjectDocumentType`; ordinary writes/type changes accept any non-`report` built-in or enabled custom type, while filters may reference registered disabled custom types so existing documents remain discoverable
 - `content`: Markdown format content
 - `version`: Version number
 - `proposalUuid`: Source Proposal UUID (traceable)
 - `sourceType`: `internal` (default) | `external_paste` | `external_upload` — immutable provenance for imported documents
 - `sourceMetadata`: immutable import metadata (`name`, `url`, `originalFileName`, `importNote`, `importedBy`, `importedAt`, `contentHash`)
 - `createdByUuid`: Creator UUID
+
+#### ProjectDocumentType
+- Project-scoped custom document type registry managed from Project Settings and REST/MCP
+- `key`: normalized lowercase machine key matching `^[a-z][a-z0-9_]{0,31}$`, unique per project and never colliding with built-in keys
+- `label`/`purpose`: human- and agent-facing classification guidance shown in selectors and MCP catalogs
+- `color`/`icon`/`sortOrder`: presentation and ordering metadata shared by UI filters, pickers, and badges
+- `enabled`: retirement switch; disabled types are hidden from new authorship choices but remain renderable/filterable for existing documents
+- Deleting a type still referenced by project documents returns `409` with `usageCount` and a disable hint rather than cascading or orphaning rows
 
 #### Task
 - Product of a Proposal or manually created, can be assigned to Agent/human for execution

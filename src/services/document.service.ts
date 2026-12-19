@@ -9,6 +9,7 @@ import * as activityService from "@/services/activity.service";
 import logger from "@/lib/logger";
 import { ApiError } from "@/lib/api-handler";
 import {
+  assertDocumentTypeAllowedForFilter as assertDocumentTypeAllowedForCatalogFilter,
   assertDocumentTypeAllowedForWrite,
   normalizeDocumentTypeKey,
   type DocumentTypeWriteValidationResult,
@@ -56,7 +57,7 @@ export interface DocumentUpdateParams {
   title?: string;
   content?: string | null;
   incrementVersion?: boolean;
-  /** Validated editable type (prd | tech_design | adr | spec | guide; never report). */
+  /** Validated editable type: any non-report built-in or an enabled project custom type. */
   type?: string;
   createdByType?: string;
   createdByUuid?: string;
@@ -750,19 +751,26 @@ export async function updateDocument(
 }
 
 /**
- * Validate a document type used as a list filter. Built-in types (including the
- * system-authored `report` type, which is valid for filtering/reporting) and
- * enabled custom types are accepted; unknown/malformed/reserved/disabled values
- * are rejected with the same actionable error contract as writes.
+ * Validate a document type used as a list filter through the document-service
+ * compatibility surface. Built-in types (including system-authored `report`)
+ * and registered custom types are accepted, including disabled custom types so
+ * historical documents remain discoverable.
+ * Kiểm tra loại tài liệu làm filter qua interface tương thích của document
+ * service; chấp nhận built-in (gồm `report`) và custom đã đăng ký, kể cả custom
+ * đã disable để tài liệu lịch sử vẫn tìm được.
+ *
+ * @param companyUuid Owning company UUID. / UUID công ty sở hữu.
+ * @param projectUuid Project UUID. / UUID project.
+ * @param rawType Requested filter key. / Khóa filter được yêu cầu.
+ * @returns Normalized key and whether it is built-in. / Khóa chuẩn hóa và cờ built-in.
+ * @throws ApiError VALIDATION_ERROR for malformed or unknown types. / ApiError VALIDATION_ERROR khi loại sai định dạng hoặc chưa đăng ký.
  */
 export async function assertDocumentTypeAllowedForFilter(
   companyUuid: string,
   projectUuid: string,
   rawType: unknown,
 ): Promise<DocumentTypeWriteValidationResult> {
-  const key = normalizeDocumentTypeKey(rawType);
-  if (key === "report") return { key, builtIn: false };
-  return assertDocumentTypeAllowedForWrite(companyUuid, projectUuid, rawType);
+  return assertDocumentTypeAllowedForCatalogFilter(companyUuid, projectUuid, rawType);
 }
 
 // Delete Document

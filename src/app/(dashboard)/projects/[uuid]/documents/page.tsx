@@ -13,7 +13,7 @@ import { AnimatedEmptyState } from "@/components/animated-empty-state";
 import { DocumentGrid } from "./document-grid";
 import { ImportExternalDocumentDialog } from "./import-external-document-dialog";
 import { loadProjectCustomDocumentTypes } from "../document-types-data";
-import { buildDocumentTypeCatalog } from "@/lib/document-types";
+import { getDocumentTypeFilterEntries } from "@/lib/document-types";
 
 interface PageProps {
   params: Promise<{ uuid: string }>;
@@ -32,8 +32,6 @@ export default async function DocumentsPage({ params, searchParams }: PageProps)
     auth.companyUuid,
     projectUuid,
   );
-  const catalog = buildDocumentTypeCatalog(customTypes);
-
   // Get all Documents
   const { documents: allDocuments } = await listDocuments({
     companyUuid: auth.companyUuid,
@@ -53,15 +51,14 @@ export default async function DocumentsPage({ params, searchParams }: PageProps)
     ? allDocuments
     : allDocuments.filter((doc) => doc.type === filter);
 
-  const filterTabs = catalog
+  const filterTabs = getDocumentTypeFilterEntries(customTypes, typeCounts)
     .map((entry) => ({
       key: entry.key,
       label:
         entry.label ??
         (entry.labelKey ? t(entry.labelKey) : t("documents.typeOther")),
       count: typeCounts[entry.key] || 0,
-    }))
-    .filter((entry) => entry.count > 0);
+    }));
 
   return (
     <div className="p-4 md:p-8">

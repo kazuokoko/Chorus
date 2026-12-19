@@ -134,7 +134,7 @@ chorus_pm_add_document_draft({
 })
 ```
 
-**Document types:** `prd`, `tech_design`, `adr`, `spec`, `guide`
+**Document types:** before drafting, call `chorus_get_document_types` for the project and choose from the returned effective catalog. Built-ins commonly include `prd`, `tech_design`, `adr`, `spec`, `guide`, `design`, `note`, and `other`; projects may add enabled custom types. Use each type's `purpose` to classify the document correctly. Never use system-authored `report` or a disabled/unknown key.
 
 ### Step 3: Add Task Drafts
 

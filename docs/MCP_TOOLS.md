@@ -424,11 +424,25 @@ Product/development behavior is unchanged: eligible → online, development reop
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | projectUuid | string | Yes | Project UUID |
-| type | enum | No | Filter by type: `prd` \| `tech_design` \| `adr` \| `spec` \| `guide` \| `report` |
+| type | string | No | Filter by a built-in type or a registered custom type key from `chorus_get_document_types`; disabled custom types remain filterable for existing documents, and `report` is valid for filtering system-authored reports |
 | page | number | No | Page number |
 | pageSize | number | No | Items per page |
 
 **Output**: Document list JSON
+
+### chorus_get_document_types
+
+**Description**: List the document-type catalog for a project. By default this returns the effective catalog — fixed built-in types plus enabled project custom types — with `key`, `label`, `purpose`, presentation metadata (`color`, `icon`, `sortOrder`), `enabled`, and `builtIn` flags. Use it before choosing a Document or Proposal document-draft type; classify documents by the type's purpose rather than assuming only the built-in taxonomy.
+
+**Required Permission**: `document:read`
+
+**Input**:
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| projectUuid | string | Yes | Project UUID |
+| includeDisabled | boolean | No | Include disabled custom rows for management/history resolution (default `false`) |
+
+**Output**: `{ "documentTypes": [...] }`
 
 ### chorus_get_document
 
@@ -1517,7 +1531,7 @@ logical agent without emitting a duplicate `assigned` Activity.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | projectUuid | string | Yes | Project UUID |
-| type | enum | Yes | Document type: prd, tech_design, adr, spec, guide, report |
+| type | string | Yes | Document type: any non-`report` built-in (`prd`, `spec`, `tech_design`, `adr`, `guide`, `design`, `note`, `other`) or an enabled custom type key from `chorus_get_document_types` |
 | title | string | Yes | Document title |
 | content | string | No | Document content (Markdown) |
 | proposalUuid | string | No | Associated Proposal UUID |
@@ -1526,7 +1540,7 @@ logical agent without emitting a duplicate `assigned` Activity.
 
 ### chorus_pm_update_document
 
-**Description**: Update document content and/or title (increments `version`). Supports an optional validated editable **type change** (`prd`, `tech_design`, `adr`, `spec`, `guide`; `report` is system-authored and rejected). The type, title, content, and version increment are applied in one transaction, and each update appends a `DocumentVersion` snapshot with `snapshotReason: "update"`. Used by document-first agents to normalize the input Document to `tech_design` or `spec` before submitting the survey.
+**Description**: Update document content and/or title (increments `version`). Supports an optional validated editable **type change** (`prd`, `spec`, `tech_design`, `adr`, `guide`, `design`, `note`, `other`, or an enabled custom type key; `report` is system-authored and rejected). The type, title, content, and version increment are applied in one transaction, and each update appends a `DocumentVersion` snapshot with `snapshotReason: "update"`. Used by document-first agents to normalize the input Document to `tech_design` or `spec` before submitting the survey.
 
 **Required Permission**: `document:write`
 
@@ -1536,7 +1550,7 @@ logical agent without emitting a duplicate `assigned` Activity.
 | documentUuid | string | Yes | Document UUID |
 | title | string | No | New title |
 | content | string | No | New content (Markdown) |
-| type | enum | No | New editable document type: `prd` \| `tech_design` \| `adr` \| `spec` \| `guide` |
+| type | string | No | New editable document type: a non-`report` built-in or an enabled custom type key from `chorus_get_document_types` |
 
 **Output**:
 ```json
@@ -1546,6 +1560,61 @@ logical agent without emitting a duplicate `assigned` Activity.
   "type": "tech_design"
 }
 ```
+
+### chorus_pm_create_document_type
+
+**Description**: Create a custom project document type with a stable lowercase key, display label, purpose, optional presentation metadata, ordering, and enabled state. Built-in/system keys are reserved and duplicate keys return a conflict.
+
+**Required Permission**: `document:write`
+
+**Input**:
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| projectUuid | string | Yes | Project UUID |
+| key | string | Yes | Custom key matching `^[a-z][a-z0-9_]{0,31}$` after trim/lowercase |
+| label | string | Yes | Display label |
+| purpose | string | Yes | Purpose shown to humans and agents |
+| color | string \| null | No | Presentation color preset/hex |
+| icon | string \| null | No | Presentation icon name |
+| sortOrder | number | No | Non-negative ordering integer |
+| enabled | boolean | No | Enabled for new documents (default `true`) |
+
+**Output**: Created document type JSON
+
+### chorus_pm_update_document_type
+
+**Description**: Update a custom project document type's label, purpose, presentation metadata, ordering, or enabled state. Keys are stable and cannot be changed; built-in types are fixed and not editable.
+
+**Required Permission**: `document:write`
+
+**Input**:
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| projectUuid | string | Yes | Project UUID |
+| typeUuid | string | Yes | Custom document type UUID |
+| key | string | No | Optional key echo; a different key is rejected because keys are immutable |
+| label | string | No | New display label |
+| purpose | string | No | New purpose description |
+| color | string \| null | No | New presentation color; `null` clears |
+| icon | string \| null | No | New presentation icon name; `null` clears |
+| sortOrder | number | No | New ordering |
+| enabled | boolean | No | Enable/disable for new documents |
+
+**Output**: Updated document type JSON
+
+### chorus_pm_delete_document_type
+
+**Description**: Delete an unused custom project document type. A type still used by project Documents is rejected with `409 Conflict` carrying `usageCount` and a hint to disable it instead.
+
+**Required Permission**: `document:write`
+
+**Input**:
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| projectUuid | string | Yes | Project UUID |
+| typeUuid | string | Yes | Custom document type UUID |
+
+**Output**: `{ "deleted": true, "uuid": "...", "key": "..." }`
 
 ### chorus_pm_start_document_workflow
 
@@ -1790,7 +1859,7 @@ Opening a round emits `document_workflow_elaboration_requested` (human notificat
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | proposalUuid | string | Yes | Proposal UUID |
-| type | enum | Yes | Document type: `prd` \| `tech_design` \| `adr` \| `spec` \| `guide` \| `report` |
+| type | string | Yes | Document type: a non-`report` built-in or an enabled custom type key from `chorus_get_document_types` |
 | title | string | Yes | Document title |
 | content | string | Yes | Document content (Markdown) |
 
@@ -1829,7 +1898,7 @@ Opening a round emits `document_workflow_elaboration_requested` (human notificat
 |-----------|------|----------|-------------|
 | proposalUuid | string | Yes | Proposal UUID |
 | draftUuid | string | Yes | Document draft UUID |
-| type | enum | No | Document type: `prd` \| `tech_design` \| `adr` \| `spec` \| `guide` \| `report` |
+| type | string | No | New document type: a non-`report` built-in or an enabled custom type key from `chorus_get_document_types` |
 | title | string | No | Document title |
 | content | string | No | Document content |
 

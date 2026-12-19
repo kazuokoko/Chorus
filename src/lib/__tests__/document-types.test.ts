@@ -7,6 +7,7 @@ import {
   documentTypeLabel,
   getDocumentTypeChoices,
   getEffectiveDocumentTypes,
+  getDocumentTypeFilterEntries,
   getFallbackDocumentTypePresentation,
   normalizeDocumentTypeColor,
   normalizeDocumentTypeKey,
@@ -106,6 +107,9 @@ describe("document-types catalog composition", () => {
     expect(choices.map((c) => c.key)).toEqual([
       "prd",
       "spec",
+      "tech_design",
+      "adr",
+      "guide",
       "design",
       "note",
       "other",
@@ -113,6 +117,27 @@ describe("document-types catalog composition", () => {
     ]);
     expect(choices.map((c) => c.key)).not.toContain("report");
     expect(choices.map((c) => c.key)).not.toContain("disabled_type");
+  });
+
+
+  it("filter entries expose the full catalog and legacy types present in documents", () => {
+    const entries = getDocumentTypeFilterEntries(
+      [
+        custom({ key: "enabled_type", enabled: true, sortOrder: 0 }),
+        custom({ key: "disabled_type", enabled: false, sortOrder: 1 }),
+      ],
+      { legacy_removed: 2, prd: 1 },
+    );
+    const keys = entries.map((entry) => entry.key);
+    expect(keys).toEqual([
+      ...BUILT_IN_DOCUMENT_TYPE_ORDER,
+      "enabled_type",
+      "disabled_type",
+      "legacy_removed",
+    ]);
+    expect(entries.at(-1)).toEqual(
+      expect.objectContaining({ key: "legacy_removed", fallback: true }),
+    );
   });
 
   it("sorts custom types deterministically", () => {

@@ -106,6 +106,10 @@ describe("document type display surfaces", () => {
     fireEvent.click(screen.getByRole("button", { name: "documents.newDocument" }));
     fireEvent.click(screen.getByRole("combobox"));
     expect(await screen.findByRole("option", { name: "Integration requirements" })).toBeInTheDocument();
+    for (const key of ["typePrd", "typeSpec", "typeTechDesign", "typeAdr", "typeGuide", "typeDesign", "typeNote", "typeOther"]) {
+      expect(screen.getByRole("option", { name: `documents.${key}` })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("option", { name: "documents.typeReport" })).not.toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Legacy type" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("option", { name: "Integration requirements" }));
@@ -147,6 +151,10 @@ describe("document type display surfaces", () => {
     });
     fireEvent.click(screen.getByLabelText(/documents.importDialog.docTypeLabel/));
     expect(await screen.findByRole("option", { name: "Integration requirements" })).toBeInTheDocument();
+    for (const key of ["typePrd", "typeSpec", "typeTechDesign", "typeAdr", "typeGuide", "typeDesign", "typeNote", "typeOther"]) {
+      expect(screen.getByRole("option", { name: `documents.${key}` })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("option", { name: "documents.typeReport" })).not.toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Legacy type" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("option", { name: "Integration requirements" }));
     expect(screen.getByText("External integration contracts")).toBeInTheDocument();

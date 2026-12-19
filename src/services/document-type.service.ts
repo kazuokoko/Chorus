@@ -528,20 +528,23 @@ export async function getDocumentTypeByUuid(
 // ===== Write validation =====
 
 /**
- * Validate a document type value for normal document writes (create / type
- * change): accepts built-in types (except system-authored `report`) or an
- * enabled custom type registered for this project.
- * Kiểm tra loại tài liệu khi ghi tài liệu: chấp nhận built-in (trừ `report`)
- * hoặc loại tùy chỉnh đang bật của project.
+ * Validate a document type against the project's effective registry.
+ * Kiểm tra loại tài liệu với registry hiệu lực của project.
  *
+ * @param companyUuid Owning company UUID. / UUID công ty sở hữu.
+ * @param projectUuid Project UUID. / UUID project.
+ * @param rawType Raw type input, normalized by trim/lowercase. / Loại nhập thô, chuẩn hóa trim/lowercase.
+ * @param client Prisma-like client or transaction. / Client Prisma hoặc transaction.
+ * @param allowDisabledCustom Whether disabled registered custom types are acceptable (filters only). / Cho phép loại custom đã disable hay không (chỉ filter).
  * @returns Normalized key and whether it is built-in. / Khóa chuẩn hóa và cờ built-in.
- * @throws ApiError VALIDATION_ERROR for malformed, reserved/system, disabled or unknown types.
+ * @throws ApiError VALIDATION_ERROR for malformed, reserved/system, disabled (writes), or unknown types. / ApiError VALIDATION_ERROR khi khóa sai định dạng, thuộc system, bị disable (ghi), hoặc chưa đăng ký.
  */
-export async function assertDocumentTypeAllowedForWrite(
+async function validateDocumentTypeKeyForProject(
   companyUuid: string,
   projectUuid: string,
   rawType: unknown,
-  client: DocumentTypeDbClient = prisma,
+  client: DocumentTypeDbClient,
+  allowDisabledCustom: boolean,
 ): Promise<DocumentTypeWriteValidationResult> {
   if (typeof rawType !== "string") {
     throw new ApiError("VALIDATION_ERROR", "Document type is required", 400, { field: "type" });
@@ -580,7 +583,7 @@ export async function assertDocumentTypeAllowedForWrite(
       { field: "type", key, reason: "unknown" },
     );
   }
-  if (!match.enabled) {
+  if (!match.enabled && !allowDisabledCustom) {
     throw new ApiError(
       "VALIDATION_ERROR",
       `Document type '${key}' is disabled for this project; enable it in project settings or choose another type`,
@@ -589,6 +592,53 @@ export async function assertDocumentTypeAllowedForWrite(
     );
   }
   return { key, builtIn: false };
+}
+
+/**
+ * Assert a type may be used for document creation or a type change.
+ * Xác nhận loại có thể dùng khi tạo tài liệu hoặc đổi loại tài liệu.
+ *
+ * @param companyUuid Owning company UUID. / UUID công ty sở hữu.
+ * @param projectUuid Project UUID. / UUID project.
+ * @param rawType Requested type key. / Khóa loại được yêu cầu.
+ * @param client Prisma-like client or transaction. / Client Prisma hoặc transaction.
+ * @returns Normalized key and whether it is built-in. / Khóa chuẩn hóa và cờ built-in.
+ * @throws ApiError VALIDATION_ERROR for malformed, system, disabled, or unknown types. / ApiError VALIDATION_ERROR khi loại sai định dạng, là system, bị disable, hoặc chưa đăng ký.
+ */
+export async function assertDocumentTypeAllowedForWrite(
+  companyUuid: string,
+  projectUuid: string,
+  rawType: unknown,
+  client: DocumentTypeDbClient = prisma,
+): Promise<DocumentTypeWriteValidationResult> {
+  return validateDocumentTypeKeyForProject(companyUuid, projectUuid, rawType, client, false);
+}
+
+/**
+ * Validate a document type used as a list filter. Unlike writes, filters may
+ * target disabled custom types because existing documents must remain
+ * discoverable after a type is retired. `report` is also valid here even though
+ * it is system-authored and never writable.
+ * Kiểm tra loại tài liệu dùng làm filter danh sách. Khác với ghi, filter chấp
+ * nhận custom type đã disable để tài liệu lịch sử vẫn tra được; `report` cũng
+ * hợp lệ dù là loại system và không thể ghi thủ công.
+ *
+ * @param companyUuid Owning company UUID. / UUID công ty sở hữu.
+ * @param projectUuid Project UUID. / UUID project.
+ * @param rawType Requested filter key. / Khóa filter được yêu cầu.
+ * @param client Prisma-like client or transaction. / Client Prisma hoặc transaction.
+ * @returns Normalized key and whether it is built-in. / Khóa chuẩn hóa và cờ built-in.
+ * @throws ApiError VALIDATION_ERROR for malformed or unknown types. / ApiError VALIDATION_ERROR khi loại sai định dạng hoặc chưa đăng ký.
+ */
+export async function assertDocumentTypeAllowedForFilter(
+  companyUuid: string,
+  projectUuid: string,
+  rawType: unknown,
+  client: DocumentTypeDbClient = prisma,
+): Promise<DocumentTypeWriteValidationResult> {
+  const key = normalizeDocumentTypeKey(rawType);
+  if (key === "report") return { key, builtIn: false };
+  return validateDocumentTypeKeyForProject(companyUuid, projectUuid, rawType, client, true);
 }
 
 // ===== CRUD =====
