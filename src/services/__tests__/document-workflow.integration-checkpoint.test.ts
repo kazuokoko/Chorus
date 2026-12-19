@@ -198,8 +198,6 @@ async function seedFixture(
       name: `${label} Project`,
       createdByUuid: user.uuid,
       visibility: "public",
-      documentFirstEnabled: true,
-      defaultWorkflowType: "document_first",
     },
   });
 

@@ -14,9 +14,7 @@ const mocks = vi.hoisted(() => {
   const state = {
     authAccess: { project: { uuid: "project-1" } as { uuid: string } | null, level: "editor" as string },
     canAccess: true,
-    project: { uuid: "project-1", documentFirstEnabled: true } as
-      | { uuid: string; documentFirstEnabled?: boolean }
-      | null,
+    project: { uuid: "project-1" } as { uuid: string } | null,
     agent: {
       uuid: "agent-1",
       roles: ["developer"],
@@ -154,7 +152,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.state.authAccess = { project: { uuid: projectUuid }, level: "editor" };
   mocks.state.canAccess = true;
-  mocks.state.project = { uuid: projectUuid, documentFirstEnabled: true };
+  mocks.state.project = { uuid: projectUuid };
   mocks.state.agent = {
     uuid: agentUuid,
     roles: ["developer"],
@@ -220,8 +218,8 @@ describe("document workflow start policy", () => {
     expect(prismaMock.document.findFirst).not.toHaveBeenCalled();
   });
 
-  it("starts even when the legacy documentFirstEnabled column is false (gate removed)", async () => {
-    mocks.state.project = { uuid: projectUuid, documentFirstEnabled: false };
+  it("starts without any project-level workflow flag (permission-based policy)", async () => {
+    mocks.state.project = { uuid: projectUuid };
     const run = await startDocumentWorkflowRun(startParams());
     expect(run.uuid).toBe("run-1");
     expect(prismaMock.project.findFirst).toHaveBeenCalledWith({

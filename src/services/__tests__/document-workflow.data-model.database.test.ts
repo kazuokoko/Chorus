@@ -136,14 +136,22 @@ describe("document-first workflow data model against isolated in-memory PostgreS
 
   // ===== Additive defaults on legacy rows (no rewrite of existing data) =====
 
-  it("defaults Document.sourceType/sourceMetadata and Project workflow fields on legacy rows", async () => {
+  it("defaults Document.sourceType/sourceMetadata on legacy rows and drops legacy Project workflow columns", async () => {
     const doc = await db.document.findUnique({ where: { uuid: legacyDocumentUuid } });
     expect(doc!.sourceType).toBe("internal");
     expect(doc!.sourceMetadata).toBeNull();
 
     const project = await db.project.findUnique({ where: { uuid: projectUuid } });
-    expect(project!.defaultWorkflowType).toBe("idea_first");
-    expect(project!.documentFirstEnabled).toBe(false);
+    expect(project).not.toBeNull();
+    expect(project).not.toHaveProperty("defaultWorkflowType");
+    expect(project).not.toHaveProperty("documentFirstEnabled");
+
+    const droppedColumns = await database.query<{ column_name: string }>(`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_name = 'Project'
+        AND column_name IN ('defaultWorkflowType', 'documentFirstEnabled')
+    `);
+    expect(droppedColumns.rows).toEqual([]);
   });
 
   // ===== Active-run uniqueness: service guard + partial unique index =====

@@ -135,8 +135,6 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
   });
 
   async function seedFixture(label: string, overrides: {
-    documentFirstEnabled?: boolean;
-    defaultWorkflowType?: string;
     visibility?: string;
   } = {}): Promise<Fixture> {
     const suffix = randomUUID();
@@ -164,8 +162,6 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
         name: `${label} Project`,
         createdByUuid: user.uuid,
         visibility: overrides.visibility ?? "public",
-        documentFirstEnabled: overrides.documentFirstEnabled ?? true,
-        defaultWorkflowType: overrides.defaultWorkflowType ?? "document_first",
       },
     });
     return {
@@ -2037,7 +2033,6 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
         companyUuid: fx.companyUuid,
         name: "Extra Project",
         createdByUuid: fx.userUuid,
-        documentFirstEnabled: true,
       },
     });
     const extraDoc = await createDoc(
@@ -2323,13 +2318,10 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
   });
 
   it("ignores unknown legacy project workflow keys on update (measured: no validation, no persistence)", async () => {
-    const fx = await seedFixture("Settings", {
-      documentFirstEnabled: true,
-      defaultWorkflowType: "document_first",
-    });
+    const fx = await seedFixture("Settings");
 
     // Legacy workflow keys are unknown fields at the service layer: they do
-    // not error, are not persisted, and do not affect effective config;
+    // not error, are not persisted, and the columns no longer exist on Project;
     // name/description still apply.
     const legacyPayload = {
       name: "Renamed Project",
@@ -2347,8 +2339,9 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
     expect(updated).not.toHaveProperty("defaultWorkflowType");
 
     const row = await db.project.findUniqueOrThrow({ where: { uuid: fx.projectUuid } });
-    expect(row.documentFirstEnabled).toBe(true);
-    expect(row.defaultWorkflowType).toBe("document_first");
+    expect(row).toMatchObject({ name: "Renamed Project" });
+    expect(row).not.toHaveProperty("documentFirstEnabled");
+    expect(row).not.toHaveProperty("defaultWorkflowType");
 
     // An unknown-key-only payload is a no-op (no mutation).
     const legacyOnlyPayload = { documentFirstEnabled: false, defaultWorkflowType: "document_first" } as unknown as Parameters<typeof projectService.updateProject>[2];
@@ -2362,11 +2355,8 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
     expect(unchanged).not.toHaveProperty("documentFirstEnabled");
   });
 
-  it("starts and advances a run on a project whose legacy documentFirstEnabled is false", async () => {
-    const fx = await seedFixture("GateRemoved", {
-      documentFirstEnabled: false,
-      defaultWorkflowType: "idea_first",
-    });
+  it("starts and advances a run without any legacy project workflow configuration", async () => {
+    const fx = await seedFixture("GateRemoved");
     const doc = await createDoc(fx, "Gate removed doc", "prd");
 
     const run = await startRun(fx, doc.uuid);

@@ -326,15 +326,6 @@ model Project {
   documentWorkflowRuns DocumentWorkflowRun[]
   projectDocumentTypes ProjectDocumentType[]
 
-  // DEPRECATED (kept for backwards compatibility — do not drop in this phase;
-  // no new migration). Document-first is always available according to the
-  // caller's existing permissions; workflow preselect is remembered per user
-  // in the UI. These legacy columns are accepted-and-ignored on API/MCP input
-  // and are no longer read as an effective gate or default.
-  // / Deprecated: giữ cột để tương thích ngược, không còn đọc làm gate/config.
-  defaultWorkflowType  String  @default("idea_first") // deprecated: idea_first | document_first
-  documentFirstEnabled Boolean @default(false) // deprecated: always-on by permission
-
   @@index([companyUuid])
   @@index([groupUuid])
   @@index([companyUuid, visibility])
