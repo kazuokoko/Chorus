@@ -1618,13 +1618,13 @@ logical agent without emitting a duplicate `assigned` Activity.
 
 ### chorus_pm_start_document_workflow
 
-**Description**: Start a document-first workflow run on a Document. Document-first is always available according to existing permissions (the legacy project-level `documentFirstEnabled` capability gate is removed). If `assigneeUuid` is omitted with `assigneeType: "agent"`, the run assignee defaults to the calling agent. Human assignees (`assigneeType: "user"`) are rejected in v1 — the MCP schema accepts only `agent` or `agent_instance`. `document_and_code` requires an online execution target with a resolved host+cwd (an explicit ready `agent_instance` or a project-fixed cwd target); `document_only` may be created while the assignee is offline (the wake is recorded/queued and the UI shows waiting/offline).
+**Description**: Start a document-first workflow run on a Document. Document-first is always available according to existing permissions (there is no project-level workflow flag or default). If `assigneeUuid` is omitted with `assigneeType: "agent"`, the run assignee defaults to the calling agent. Human assignees (`assigneeType: "user"`) are rejected in v1 — the MCP schema accepts only `agent` or `agent_instance`. `document_and_code` requires an online execution target with a resolved host+cwd (an explicit ready `agent_instance` or a project-fixed cwd target); `document_only` may be created while the assignee is offline (the wake is recorded/queued and the UI shows waiting/offline).
 
 **Required Permission**: `document:write`
 
 **Runtime checks**:
 - Caller must have project **`editor`** access (project access guard) and `document:write` capability (registration gate).
-- Project must exist in the same company; no project-level enable flag is required (the legacy `documentFirstEnabled`/`defaultWorkflowType` payload fields are deprecated and accepted-and-ignored for backward compatibility).
+- Project must exist in the same company; no project-level enable flag or workflow default is required — availability is determined by existing permissions.
 - Assignee resolution: `agent_instance` is resolved to its owning `agent`; the owning agent must have all required orchestrator capabilities (`document:read`, `document:write`, `proposal:read`, `proposal:write`, `task:read`, `task:write`, `project:read`) and project `editor` access, or the call is rejected with 403.
 - Duplicate active run guard: at most one non-terminal run per `(project, document)` is allowed (service row lock + partial unique index), enforced as 409 `An active document workflow run already exists for this document`. When `inputDocumentUuids[]` is supplied (multi-document bundle), the scope + active-run guard is enforced for **every** attached document before the run is created (no partial start); an active attached document rejects with a 409 naming the document title/UUID.
 - `document_and_code` start policy: the execution target must be `availability=ready` and expose non-null `host` and `cwd`; `unconfigured` online-first is not sufficient. Resolved `cwdSource`/`cwdHost`/`runtimeCwd` are persisted on the run (`registered_instance` or `project_fixed`).
@@ -1640,8 +1640,6 @@ logical agent without emitting a duplicate `assigned` Activity.
 | assigneeType | enum | No | `agent` (default) \| `agent_instance`. `user` is not accepted in v1. |
 | assigneeUuid | string | Conditional | Agent or agent_instance UUID. Defaults to the calling agent for `assigneeType: "agent"`; required for `agent_instance`. |
 | repoScanConfig | object | No | Optional repo scan config (`include`/`exclude`/`depth`/`cwdHint`); hint only, metadata is attested later by the agent. |
-| documentFirstEnabled | any | No | Deprecated; accepted and ignored for backward compatibility (no validation error, not a gate). |
-| defaultWorkflowType | any | No | Deprecated; accepted and ignored for backward compatibility (no validation error, not a gate). |
 
 **Example**:
 ```json
@@ -2296,12 +2294,10 @@ Tools gated by one of the `*:admin` permissions or `project:write`. Available to
 | description | string | No | Project description |
 | groupUuid | string | No | Project group to assign the project to |
 | visibility | `"public"` \| `"private"` | No | Project visibility (default `"public"`). Private projects are visible only to members |
-| documentFirstEnabled | any | No | Deprecated; accepted and ignored for backward compatibility (document-first is always available by permission). |
-| defaultWorkflowType | any | No | Deprecated; accepted and ignored for backward compatibility (workflow preselect is remembered per user in UI). |
 
 The agent's **owner** is recorded as the project creator and becomes its `admin` member (for public and private projects). An agent without an owner cannot create a private project (returns an error).
 
-Legacy workflow configuration fields (`documentFirstEnabled`, `defaultWorkflowType`) are no longer effective: they are accepted in payloads and ignored so old clients never get validation errors.
+Project workflow configuration is not part of this tool: there is no per-project workflow flag or default, and document-first availability is determined by existing permissions (workflow preselect is remembered per user in the UI).
 
 **Output**: `{ uuid, name, groupUuid }`
 

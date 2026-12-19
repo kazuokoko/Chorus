@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Removed
+
+- **Breaking removal of legacy Project workflow fields**: `documentFirstEnabled` and `defaultWorkflowType` are removed from the Prisma schema, REST payload types, server-action/service input types, and MCP input schemas (`chorus_admin_create_project`, `chorus_pm_start_document_workflow`). Clients must stop sending both fields; the contract no longer advertises or recognizes them. Contract tests confirm old payloads are not rejected: MCP Zod strips the removed keys, while REST `POST`/`PATCH`, server actions, and services ignore them (HTTP 200, not forwarded or persisted).
+- **Destructive migration ordering and rollback**: migration `20261219090000_drop_project_legacy_workflow_fields` permanently drops both `Project` columns. Take a backup before deploy and stop **all** legacy instances on builds `≤ v0.26.2` (including `v0.26.0`, `v0.26.1`, `v0.26.2`) before running it — no rolling deploy. Rolling the application back to a legacy build requires re-adding `"defaultWorkflowType" TEXT NOT NULL DEFAULT 'idea_first'` and `"documentFirstEnabled" BOOLEAN NOT NULL DEFAULT false` first; dropped values can only be restored from backup. See [docs/deployment/document-first-workflow.md](docs/deployment/document-first-workflow.md).
+
+---
+
 ## [0.26.2] - 2026-12-19
 
 ### Fixed
