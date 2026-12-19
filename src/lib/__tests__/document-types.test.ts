@@ -120,24 +120,33 @@ describe("document-types catalog composition", () => {
   });
 
 
-  it("filter entries expose the full catalog and legacy types present in documents", () => {
+  it("filter entries only expose types present in documents, including disabled and legacy keys", () => {
     const entries = getDocumentTypeFilterEntries(
       [
         custom({ key: "enabled_type", enabled: true, sortOrder: 0 }),
         custom({ key: "disabled_type", enabled: false, sortOrder: 1 }),
       ],
-      { legacy_removed: 2, prd: 1 },
+      { legacy_removed: 2, prd: 1, disabled_type: 3 },
     );
     const keys = entries.map((entry) => entry.key);
     expect(keys).toEqual([
-      ...BUILT_IN_DOCUMENT_TYPE_ORDER,
-      "enabled_type",
+      "prd",
       "disabled_type",
       "legacy_removed",
     ]);
+    expect(keys).not.toContain("enabled_type");
+    expect(keys).not.toContain("spec");
     expect(entries.at(-1)).toEqual(
       expect.objectContaining({ key: "legacy_removed", fallback: true }),
     );
+  });
+
+  it("filter entries include an enabled custom type only after it has documents", () => {
+    const types = [custom({ key: "enabled_type", enabled: true, sortOrder: 0 })];
+    expect(getDocumentTypeFilterEntries(types, {}).map((entry) => entry.key)).toEqual([]);
+    expect(getDocumentTypeFilterEntries(types, { enabled_type: 1 }).map((entry) => entry.key)).toEqual([
+      "enabled_type",
+    ]);
   });
 
   it("sorts custom types deterministically", () => {

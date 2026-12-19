@@ -4,7 +4,7 @@ description: Final ship-time review of a Feature's aggregate code change — the
 license: AGPL-3.0
 metadata:
   author: chorus
-  version: "0.26.1"
+  version: "0.26.2"
   category: project-management
   mcp_server: chorus
 ---
