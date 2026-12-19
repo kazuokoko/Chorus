@@ -347,7 +347,7 @@ describe("importExternalDocument, createDocumentFromProposal and filter validati
     ).rejects.toThrow(/not registered for this project/i);
   });
 
-  it("filter validation allows report/built-ins/enabled custom and rejects disabled/unknown/malformed", async () => {
+  it("filter validation allows report/built-ins/enabled or disabled custom and rejects unknown/malformed", async () => {
     mockPrisma.projectDocumentType.findMany.mockResolvedValue([
       customRow({ key: "integration_req", enabled: true }),
       customRow({ uuid: "type-2", key: "runbook", enabled: false }),
@@ -361,7 +361,7 @@ describe("importExternalDocument, createDocumentFromProposal and filter validati
       .resolves.toMatchObject({ key: "integration_req", builtIn: false });
 
     await expect(assertDocumentTypeAllowedForFilter(companyUuid, projectUuid, "runbook"))
-      .rejects.toThrow(/disabled for this project/i);
+      .resolves.toMatchObject({ key: "runbook", builtIn: false });
     await expect(assertDocumentTypeAllowedForFilter(companyUuid, projectUuid, "missing_type"))
       .rejects.toThrow(/not registered for this project/i);
     await expect(assertDocumentTypeAllowedForFilter(companyUuid, projectUuid, "Bad Key!"))

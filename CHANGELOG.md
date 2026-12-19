@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.26.1] - 2026-12-19
+
+### Fixed
+
+- **Project document type integration**: document creation, import, and proposal draft type pickers now expose the complete manual-authorship catalog — every non-`report` built-in plus every enabled project custom type. Project document filter tabs show the full registered taxonomy even when a type currently has zero documents, while unknown legacy keys appear only when existing documents still use them. Filtering can target disabled custom types so historical documents remain discoverable; creation and type changes still require enabled registered types.
+- **Agent document classification**: MCP documentation and every plugin skill port now direct agents to call `chorus_get_document_types` and use each type's `purpose` before filing documents, instead of assuming the fixed built-in taxonomy. MCP type inputs remain dynamic strings validated against the project registry.
+
+### Plugin
+
+- **Versions**: Upgrade all seven plugins and four coordinated npm packages to `0.26.1`.
+
+---
+
 ## [0.26.0] - 2026-12-19
 
 ### Changed

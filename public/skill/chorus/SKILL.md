@@ -4,7 +4,7 @@ description: Chorus AI Agent collaboration platform — overview, common tools, 
 license: AGPL-3.0
 metadata:
   author: chorus
-  version: "0.17.6"
+  version: "0.17.7"
   category: project-management
   mcp_server: chorus
 ---
@@ -234,7 +234,8 @@ Results can be filtered by project(s) using optional HTTP headers in your MCP co
 
 | Tool | Purpose |
 |------|---------|
-| `chorus_get_documents` | List project documents (filterable by type: prd, tech_design, adr, spec, guide, report) |
+| `chorus_get_document_types` | List the project document-type catalog (built-ins plus enabled custom types by default), including label/purpose metadata used to classify documents correctly |
+| `chorus_get_documents` | List project documents (`type` filter accepts a built-in or registered custom type key from `chorus_get_document_types`; disabled custom types remain filterable for existing documents, and `report` filters system-authored reports) |
 | `chorus_get_document` | Get a single document's content |
 
 ### Reports

@@ -272,7 +272,7 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
       description: "Get compact Document summaries for a project. Use chorus_get_document for full content.",
       inputSchema: z.object({
         projectUuid: z.string().describe("Project UUID"),
-        type: z.string().optional().describe("Filter by document type: a built-in type (including system-authored 'report') or an enabled custom type from chorus_get_document_types"),
+        type: z.string().optional().describe("Filter by document type: a built-in type (including system-authored 'report') or a registered custom type from chorus_get_document_types; disabled custom types remain filterable for existing documents"),
         page: collectionPageSchema,
         pageSize: collectionPageSizeSchema,
       }),
