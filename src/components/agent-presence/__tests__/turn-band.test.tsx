@@ -483,10 +483,10 @@ describe("TurnBand — per-turn token usage badge (daemon-token-usage)", () => {
 });
 
 const operationLabels = [
-  ["en", "Create Idea", "Research", "Queued", "Running", "Ended", "Interrupted", "Merged"],
-  ["zh", "创建 Idea", "调研"],
-  ["ja", "Idea を作成", "リサーチ"],
-  ["ko", "Idea 생성", "리서치"],
+  ["en", "Create Feature", "Research", "Queued", "Running", "Ended", "Interrupted", "Merged"],
+  ["zh", "创建功能", "调研"],
+  ["ja", "機能を作成", "リサーチ"],
+  ["ko", "기능 생성", "리서치"],
 ];
 describe("canonical operation bands", () => {
   it.each(operationLabels)("%s labels preserve real messages and hide compatibility prompts", (locale, creationLabel, researchLabel) => {
@@ -513,7 +513,7 @@ describe("canonical operation bands", () => {
       { turn: turn({ uuid: "research", seq: 3, trigger: "research_requested", status: "merged", promptText: "RESEARCH SYSTEM PROMPT" }), linkedExecution: null },
     ]} />);
     fireEvent.click(screen.getByRole("button", { name: /merged.*events/i }));
-    expect(screen.getByText("Create Idea")).toBeTruthy();
+    expect(screen.getByText("Create Feature")).toBeTruthy();
     expect(screen.getByText("Research")).toBeTruthy();
     expect(screen.queryByText("CREATION SYSTEM PROMPT")).toBeNull();
     expect(screen.queryByText("RESEARCH SYSTEM PROMPT")).toBeNull();

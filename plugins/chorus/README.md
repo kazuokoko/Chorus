@@ -126,7 +126,7 @@ Full design rationale and binary-level schema research: `docs/codex-plugin-plan.
 | `$proposal` | Draft PRD + task DAG, submit for approval |
 | `$develop` | Claim tasks, implement, report work, submit for verification (includes multi-worker patterns) |
 | `$review` | Admin: approve/reject proposals, verify tasks (includes reviewer-agent spawning) |
-| `$quick-dev` | Skip Idea→Proposal flow for small tasks |
+| `$quick-dev` | Skip Feature→Proposal flow for small tasks |
 | `$yolo` | Full-auto AI-DLC pipeline from natural-language prompt to done |
 
 ## Subagents

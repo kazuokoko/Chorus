@@ -1,10 +1,10 @@
 // src/services/start-development.service.ts
 // The `start_development` stage-advance event: a human clicks 「开始开发」on an
-// Idea whose proposal is approved and whose tasks aren't finished, and the
-// Idea's assigned daemon agent is woken (session-origin-pinned, dedicated
+// Feature whose proposal is approved and whose tasks aren't finished, and the
+// Feature's assigned daemon agent is woken (session-origin-pinned, dedicated
 // `start_development` trigger) to claim and execute ALL remaining tasks.
 //
-// The event is wake-only: it performs NO Idea state transition — the derived
+// The event is wake-only: it performs NO Feature state transition — the derived
 // status already renders the execute stage. Its offline policy is
 // `require_online` (elaboration decision Q5): a human clicking "start
 // development" expects development to start now or a clear agent-offline
@@ -39,11 +39,11 @@ const START_DEVELOPMENT_STAGE: StageAdvanceDefinition = {
     if (idea.assigneeType !== "agent" && idea.assigneeType !== "agent_instance") {
       throw new StageAdvanceError(
         "ASSIGNEE_NOT_AGENT",
-        "The Idea's assignee is not an agent — there is no daemon to wake"
+        "The Feature's assignee is not an agent — there is no daemon to wake"
       );
     }
 
-    // An approved proposal that contains this Idea (same query shape as
+    // An approved proposal that contains this Feature (same query shape as
     // getIdeaWithDerivedStatus). Newest first in case several exist.
     const approvedProposal = await prisma.proposal.findFirst({
       where: {
@@ -58,7 +58,7 @@ const START_DEVELOPMENT_STAGE: StageAdvanceDefinition = {
     if (!approvedProposal) {
       throw new StageAdvanceError(
         "PRECONDITION_FAILED",
-        "The Idea has no approved proposal",
+        "The Feature has no approved proposal",
         START_DEVELOPMENT_REASONS.NO_APPROVED_PROPOSAL
       );
     }

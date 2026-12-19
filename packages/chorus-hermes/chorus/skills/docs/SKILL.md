@@ -4,7 +4,7 @@ description: Chorus documentation router for Hermes Agent — consult the live C
 license: AGPL-3.0
 metadata:
   author: chorus
-  version: "0.25.0"
+  version: "0.26.0"
   category: project-management
   mcp_server: chorus
 ---
@@ -21,7 +21,7 @@ It is **not** a workflow skill: it does not drive the AI-DLC pipeline. For that,
 
 Use this skill whenever the user asks a **product-usage** question about Chorus, such as:
 
-- **UI workflow** — how the Idea → Proposal → Task → Verify pipeline works in the web app, what a control does, how statuses flow.
+- **UI workflow** — how the Feature → Proposal → Task → Verify pipeline works in the web app, what a control does, how statuses flow.
 - **Agent setup** — creating an API key, permissions and role presets, connecting an agent.
 - **Plugin setup** — installing/configuring the Chorus plugin for your coding agent (on Hermes: the pinned `chorus` + `chorus-mcp` plugin directories, the native `mcp_servers.chorus` entry, `terminal.cwd`, and `hermes gateway` — see `skill_view("chorus:chorus")`).
 - **API / MCP** — the REST API, the MCP tool surface, authentication, real-time events.

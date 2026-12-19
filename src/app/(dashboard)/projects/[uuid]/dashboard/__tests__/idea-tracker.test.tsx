@@ -3,7 +3,7 @@
 // Component-level tests for IdeaTracker — the wiring the pure-helper tests
 // can't reach. Two regressions are guarded here:
 //
-//  1. Frozen-emptiness bug: the header "New Idea" button is suppressed while
+//  1. Frozen-emptiness bug: the header "Start A Feature" button is suppressed while
 //     the project is empty (the list shows its own centered CTA). The parent's
 //     emptiness must track the *live* list, not the one-time SSR snapshot —
 //     otherwise creating the first idea from the empty CTA leaves a populated
@@ -142,7 +142,7 @@ describe("IdeaTracker — emptiness tracks the live list (regression #1)", () =>
     }));
     render(<IdeaTracker {...baseProps} initialTrackerData={source === "header" ? flatTracker : emptyTracker} />);
     const user = userEvent.setup();
-    const opener = screen.getByRole("button", { name: "New Idea" });
+    const opener = screen.getByRole("button", { name: "Start A Feature" });
     await user.click(opener);
     const submit = screen.getByRole("button", { name: "Finish submission" });
     if (source === "replaced-empty") {
@@ -151,12 +151,12 @@ describe("IdeaTracker — emptiness tracks the live list (regression #1)", () =>
     submit.focus();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "New Idea" })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Start A Feature" })));
     if (source !== "replaced-empty") expect(document.activeElement).toBe(opener);
   });
 
-  it("reveals the header New Idea button after the first idea arrives via realtime refresh", async () => {
-    // Empty project: header New Idea is hidden, the list shows its own CTA.
+  it("reveals the header Start A Feature button after the first idea arrives via realtime refresh", async () => {
+    // Empty project: header Start A Feature is hidden, the list shows its own CTA.
     const fetchMock = vi.fn().mockResolvedValue({
       json: async () => ({ success: true, data: flatTracker }),
     });
@@ -165,7 +165,7 @@ describe("IdeaTracker — emptiness tracks the live list (regression #1)", () =>
     render(<IdeaTracker {...baseProps} initialTrackerData={emptyTracker} />);
 
     // Empty state: the list's centered CTA is shown; no populated groups yet.
-    expect(screen.getByText("No ideas yet")).toBeTruthy();
+    expect(screen.getByText("No features yet")).toBeTruthy();
     expect(screen.queryByTestId("status-group")).toBeNull();
 
     // A new idea is created elsewhere → SSE fires → the list refetches.
@@ -173,12 +173,12 @@ describe("IdeaTracker — emptiness tracks the live list (regression #1)", () =>
       await realtimeCallbacks.get("idea")?.();
     });
 
-    // The list is now populated AND a New Idea affordance is present again.
+    // The list is now populated AND a Start A Feature affordance is present again.
     await waitFor(() => {
       expect(screen.getByTestId("status-group")).toBeTruthy();
     });
-    expect(screen.queryByText("No ideas yet")).toBeNull();
-    expect(screen.getByRole("button", { name: "New Idea" })).toBeTruthy();
+    expect(screen.queryByText("No features yet")).toBeNull();
+    expect(screen.getByRole("button", { name: "Start A Feature" })).toBeTruthy();
   });
 });
 
@@ -215,7 +215,7 @@ describe("IdeaTracker — adaptive default & stored override (regression #2)", (
     expect(screen.queryByTestId("stats-view")).toBeNull();
   });
 
-  it("defaults to the flat Ideas list for a project without derivation", () => {
+  it("defaults to the flat Features list for a project without derivation", () => {
     render(<IdeaTracker {...baseProps} initialTrackerData={flatTracker} />);
     expect(screen.getByTestId("status-group")).toBeTruthy();
     expect(screen.queryByTestId("lineage-tree")).toBeNull();
@@ -225,39 +225,39 @@ describe("IdeaTracker — adaptive default & stored override (regression #2)", (
 describe("IdeaTracker — switch stays reachable at zero ideas", () => {
   it("renders all three view options even when the project is empty", () => {
     render(<IdeaTracker {...baseProps} initialTrackerData={emptyTracker} />);
-    expect(screen.getByRole("button", { name: /Ideas/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Features/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Lineage/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Stats/ })).toBeTruthy();
   });
 });
 
 describe("IdeaTracker — project Viewer mode", () => {
-  it("hides the header New Idea button for viewers", () => {
+  it("hides the header Start A Feature button for viewers", () => {
     render(
       <ProjectAccessProvider accessLevel="viewer">
         <IdeaTracker {...baseProps} initialTrackerData={flatTracker} />
       </ProjectAccessProvider>,
     );
     expect(screen.getByTestId("status-group")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "New Idea" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start A Feature" })).toBeNull();
   });
 
-  it("hides the empty-state New Idea CTA for viewers", () => {
+  it("hides the empty-state Start A Feature CTA for viewers", () => {
     render(
       <ProjectAccessProvider accessLevel="viewer">
         <IdeaTracker {...baseProps} initialTrackerData={emptyTracker} />
       </ProjectAccessProvider>,
     );
-    expect(screen.getByText("No ideas yet")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "New Idea" })).toBeNull();
+    expect(screen.getByText("No features yet")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start A Feature" })).toBeNull();
   });
 
-  it.each(["editor", "admin"] as const)("keeps New Idea for %s", (level) => {
+  it.each(["editor", "admin"] as const)("keeps Start A Feature for %s", (level) => {
     render(
       <ProjectAccessProvider accessLevel={level}>
         <IdeaTracker {...baseProps} initialTrackerData={flatTracker} />
       </ProjectAccessProvider>,
     );
-    expect(screen.getByRole("button", { name: "New Idea" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Start A Feature" })).toBeTruthy();
   });
 });

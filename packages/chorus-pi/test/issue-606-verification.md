@@ -74,7 +74,7 @@ fresh installation commands; temporary paths are not durable CI prerequisites.
 
 ## Real model-driven AI-DLC
 
-Each Pi parent created and elaborated an Idea, authored a local spec and
+Each Pi parent created and elaborated a Feature, authored a local spec and
 Proposal, dispatched a real proposal reviewer, approved the Proposal, dispatched
 the worker, collected its actual implementation and submission, dispatched a
 task reviewer, verified all criteria, dispatched the aggregate reviewer, and
@@ -86,11 +86,11 @@ workspace: reject non-strings, trim/collapse whitespace, lowercase, and handle
 empty input without external dependencies. Independent reruns gave native 5/5
 and adapter 4/4 passing tests. Authoritative local Chorus reads confirmed both
 tasks `done`, all four dev/admin criteria `passed`, and reports attached to the
-resolved Ideas.
+resolved Features.
 
 | Entity | Native host | Adapter host |
 | --- | --- | --- |
-| Idea | `0044c6fa-c399-4917-b10a-4fa8ec2bef3d` | `fc00db76-04d8-4ef6-93f1-361cba73d750` |
+| Feature | `0044c6fa-c399-4917-b10a-4fa8ec2bef3d` | `fc00db76-04d8-4ef6-93f1-361cba73d750` |
 | Proposal | `70f4a074-5618-4dc0-8ef7-32a770c580b2` | `7cc142e1-5f7b-4309-bbf2-7f9ebdabd293` |
 | Task | `7db07e2d-6ca8-4194-aaea-e07a59f09ca2` | `dec62e0e-4c35-4734-92b2-c58940dca282` |
 | Completion report | `44fa6909-c513-4db6-b160-56b3635affb1` | `20bbba4f-fbdc-4596-925b-fa79506ad352` |

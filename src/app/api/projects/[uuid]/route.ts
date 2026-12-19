@@ -45,8 +45,6 @@ export const GET = withErrorHandler(async (request: NextRequest, context: RouteC
     groupUuid: project.groupUuid,
     visibility: access.visibility,
     accessLevel: access.accessLevel,
-    documentFirstEnabled: project.documentFirstEnabled,
-    defaultWorkflowType: project.defaultWorkflowType,
     createdAt: project.createdAt.toISOString(),
     updatedAt: project.updatedAt.toISOString(),
     counts: {
@@ -82,15 +80,18 @@ export const PATCH = withErrorHandler(async (request: NextRequest, context: Rout
     description?: string;
     visibility?: unknown;
     confirmationToken?: string;
-    documentFirstEnabled?: boolean;
-    defaultWorkflowType?: string;
+    /**
+     * @deprecated Accepted-and-ignored for backward compatibility with old
+     * clients; document_first is always available by permission.
+     */
+    documentFirstEnabled?: unknown;
+    /** @deprecated Accepted-and-ignored for backward compatibility. */
+    defaultWorkflowType?: unknown;
   }>(request);
 
   const updateData: {
     name?: string;
     description?: string | null;
-    documentFirstEnabled?: boolean;
-    defaultWorkflowType?: string;
   } = {};
 
   if (body.name !== undefined) {
@@ -108,18 +109,11 @@ export const PATCH = withErrorHandler(async (request: NextRequest, context: Rout
     return errors.validationError({ visibility: "Visibility must be public or private" });
   }
 
-  if (body.documentFirstEnabled !== undefined) {
-    if (typeof body.documentFirstEnabled !== "boolean") {
-      return errors.validationError({ documentFirstEnabled: "documentFirstEnabled must be a boolean" });
-    }
-    updateData.documentFirstEnabled = body.documentFirstEnabled;
-  }
-  if (body.defaultWorkflowType !== undefined) {
-    if (body.defaultWorkflowType !== "idea_first" && body.defaultWorkflowType !== "document_first") {
-      return errors.validationError({ defaultWorkflowType: "defaultWorkflowType must be idea_first or document_first" });
-    }
-    updateData.defaultWorkflowType = body.defaultWorkflowType;
-  }
+  // Backward compatibility: `documentFirstEnabled` and `defaultWorkflowType`
+  // are accepted in the payload and intentionally ignored (no validation, no
+  // persistence) so old clients never receive 400/validation errors.
+  void body.documentFirstEnabled;
+  void body.defaultWorkflowType;
 
   // 404 for actors who cannot see the project, before any other decision.
   const current = await requireProjectAccess(auth, uuid, "viewer");
@@ -158,8 +152,6 @@ export const PATCH = withErrorHandler(async (request: NextRequest, context: Rout
     name: source.name,
     description: source.description,
     visibility,
-    documentFirstEnabled: (source as { documentFirstEnabled?: boolean }).documentFirstEnabled,
-    defaultWorkflowType: (source as { defaultWorkflowType?: string }).defaultWorkflowType,
     createdAt: source.createdAt.toISOString(),
     updatedAt: source.updatedAt.toISOString(),
   });

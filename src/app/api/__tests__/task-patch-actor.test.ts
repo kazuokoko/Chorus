@@ -121,10 +121,10 @@ describe("REST task PATCH ideaUuid", () => {
 
   it("maps service link-validation errors to 400", async () => {
     mocks.updateTask.mockRejectedValue(
-      new ApiError("BAD_REQUEST", "A task linked to a proposal cannot also link to an idea directly", 400),
+      new ApiError("BAD_REQUEST", "A task linked to a proposal cannot also link to a feature directly", 400),
     );
     const response = await patch({ ideaUuid: "idea-1" });
     expect(response.status).toBe(400);
-    expect((await response.json()).error.message).toContain("cannot also link to an idea");
+    expect((await response.json()).error.message).toContain("cannot also link to a feature");
   });
 });

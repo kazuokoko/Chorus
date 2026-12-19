@@ -1,5 +1,5 @@
 // src/app/api/ideas/[uuid]/move/preview/route.ts
-// Cross-project Idea cascade-move preview — non-mutating count of what would
+// Cross-project Feature cascade-move preview — non-mutating count of what would
 // be migrated. Drives the UI confirmation dialog (see openspec change
 // idea-cross-project-cascade-move §D4). Mirrors moveIdea's validation
 // (auth, target-project UUID format, same-project guard, multi-tenancy).
@@ -63,13 +63,13 @@ export const GET = withErrorHandler<{ uuid: string }>(
     // foreign idea (or a non-existent uuid) collapses to 404 here, never leaks.
     const idea = await getIdeaByUuid(auth.companyUuid, ideaUuid);
     if (!idea) {
-      return errors.notFound("Idea");
+      return errors.notFound("Feature");
     }
 
     // Mirror moveIdea's same-project guard so the UI confirmation dialog
     // can't ever be opened against the idea's current project.
     if (idea.projectUuid === targetProjectUuid) {
-      return errors.badRequest("Idea is already in the target project");
+      return errors.badRequest("Feature is already in the target project");
     }
 
     const targetDenied = await requireTargetProject(auth, targetProjectUuid, "viewer");

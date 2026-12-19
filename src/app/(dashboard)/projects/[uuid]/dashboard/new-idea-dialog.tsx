@@ -19,6 +19,15 @@
 //     built-in DaemonConnectCta fallback) — never hidden, never silent.
 //   - Derive-child mode (parentUuid set) is form-only: the template contract
 //     does not cover lineage, so the tabs are not rendered at all.
+//
+// Unified "Start A Feature" entry (idea-first | document-first):
+//   - The main creation dialog renders the outer workflow switcher with BOTH
+//     branches always enabled (no disabled state). Derive-child keeps the old
+//     form-only shape and hides the switcher.
+//   - The preselected branch is the user's last choice across projects
+//     (localStorage keyed by company + user); first-time default = Idea-first.
+//   - The Idea-first branch is the untouched Form + Conversation pane; the
+//     Document-first pane is mounted from ./document-first-pane.
 
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
@@ -40,12 +49,20 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { isImeComposing } from "@/lib/ime";
 import { authFetch } from "@/lib/auth-client";
 import { useAgentPresenceOptional } from "@/contexts/agent-presence-context";
+import { useOptionalAuth } from "@/contexts/auth-context";
 import {
   ConversationalEntry,
   ConversationalDispatchError,
   DaemonConnectCta,
 } from "@/components/agent-presence";
 import type { SessionView } from "@/services/daemon-session.service";
+import { DocumentFirstPane } from "./document-first-pane";
+import {
+  DEFAULT_WORKFLOW_CHOICE,
+  readWorkflowChoice,
+  storeWorkflowChoice,
+  type WorkflowChoice,
+} from "./workflow-choice-preference";
 
 interface NewIdeaDialogProps {
   open: boolean;
@@ -62,6 +79,10 @@ interface NewIdeaDialogProps {
    *  resolves the project name itself for the instruction template); kept in
    *  the props contract for existing call sites. */
   projectName?: string;
+  /** Optional identity overrides for the remember-last workflow choice. When
+   *  omitted, the dialog reads the current company/user from the auth context. */
+  companyUuid?: string | null;
+  userUuid?: string | null;
 }
 
 type EntryMode = "form" | "conversation";
@@ -74,6 +95,8 @@ export function NewIdeaDialog({
   onCreated,
   parentUuid,
   parentTitle,
+  companyUuid: companyUuidProp,
+  userUuid: userUuidProp,
   // `projectName` intentionally not destructured — the server resolves the
   // project name itself for the conversational instruction template.
 }: NewIdeaDialogProps) {
@@ -81,6 +104,29 @@ export function NewIdeaDialog({
   const tLineage = useTranslations("ideaTracker.lineage");
   const isDerive = !!parentUuid;
   const tCommon = useTranslations("common");
+  const auth = useOptionalAuth();
+  const companyUuid = companyUuidProp ?? auth?.company?.uuid ?? null;
+  const userUuid = userUuidProp ?? auth?.user?.uuid ?? null;
+  // Outer workflow switcher: Idea-first | Document-first, both always enabled.
+  const [workflow, setWorkflow] = useState<WorkflowChoice>(
+    DEFAULT_WORKFLOW_CHOICE,
+  );
+  // Preselect the user's last choice whenever the popup opens (or identity
+  // resolves). First-time / missing storage falls back to Idea-first.
+  useEffect(() => {
+    if (!open || isDerive) return;
+    setWorkflow(
+      readWorkflowChoice(companyUuid, userUuid) ?? DEFAULT_WORKFLOW_CHOICE,
+    );
+  }, [open, isDerive, companyUuid, userUuid]);
+
+  const selectWorkflow = (next: WorkflowChoice) => {
+    setWorkflow(next);
+    storeWorkflowChoice(next, companyUuid, userUuid);
+  };
+  const persistIdeaFirst = () => {
+    if (!isDerive) storeWorkflowChoice("idea_first", companyUuid, userUuid);
+  };
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [isContainer, setIsContainer] = useState(false);
@@ -138,6 +184,7 @@ export function NewIdeaDialog({
     const trimmedTitle = title.trim();
     if (!trimmedTitle) return;
 
+    persistIdeaFirst();
     setIsSubmitting(true);
     setError(null);
 
@@ -265,6 +312,7 @@ export function NewIdeaDialog({
     connectionUuid: string;
     userText: string;
   }): Promise<SessionView> => {
+    persistIdeaFirst();
     setIsDispatching(true);
     try {
       const res = await authFetch("/api/ideas/conversational", {
@@ -362,11 +410,24 @@ export function NewIdeaDialog({
     </div>
   );
 
+  const activeWorkflow: WorkflowChoice = isDerive
+    ? "idea_first"
+    : workflow;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[480px]" onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent
+        className={
+          activeWorkflow === "document_first"
+            ? "max-h-[92svh] overflow-y-auto sm:max-w-[640px]"
+            : "sm:max-w-[480px]"
+        }
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
-          <DialogTitle>{isDerive ? tLineage("deriveIdea") : t("newIdea.title")}</DialogTitle>
+          <DialogTitle>
+            {isDerive ? tLineage("deriveIdea") : t("startFeature.title")}
+          </DialogTitle>
           {isDerive && parentTitle && (
             <p className="text-[13px] text-muted-foreground">
               {tLineage("derivedFrom")} · {parentTitle}
@@ -374,41 +435,82 @@ export function NewIdeaDialog({
           )}
         </DialogHeader>
 
-        {showTabs && (
-          <>
-            <Tabs
-              value={effectiveMode}
-              onValueChange={(v) => setMode(v as EntryMode)}
+        {/* Outer workflow switcher — both branches always enabled. Hidden in
+            derive-child mode which stays form-only. */}
+        {!isDerive && (
+          <div className="space-y-1.5">
+            <p
+              id="start-feature-workflow-label"
+              className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground"
             >
-              <TabsList className="grid w-full grid-cols-2">
-                <TabsTrigger value="form">{t("newIdea.modeForm")}</TabsTrigger>
-                {/* Visible-but-disabled when no daemon is online (q6=b) — the
-                    affordance advertises the conversational path; the hint
-                    below explains why and how to enable it. */}
-                <TabsTrigger
-                  value="conversation"
-                  disabled={!daemonOnline && !hasProjectFixedTarget}
-                >
-                  {t("newIdea.modeConversation")}
+              {t("startFeature.workflowLabel")}
+            </p>
+            <Tabs
+              value={activeWorkflow}
+              onValueChange={(v) => selectWorkflow(v as WorkflowChoice)}
+            >
+              <TabsList
+                aria-labelledby="start-feature-workflow-label"
+                className="grid w-full grid-cols-2"
+              >
+                <TabsTrigger value="idea_first">
+                  {t("startFeature.workflows.ideaFirst")}
+                </TabsTrigger>
+                <TabsTrigger value="document_first">
+                  {t("startFeature.workflows.documentFirst")}
                 </TabsTrigger>
               </TabsList>
             </Tabs>
-            {/* The disabled switch is never silent: the startup guidance (with
-                the copyable command from the shared constant) renders inline,
-                collapsible-free — exactly the shared CTA the other daemon
-                empty states show. */}
-            {!daemonOnline && (
-              <div className="rounded-xl border border-[#EFEBE4] dark:border-[#2a2a2e] bg-[#FCFBF8] dark:bg-[#1e1d1b] px-3 py-2">
-                <p className="px-1 pt-1 text-[12px] font-medium text-muted-foreground">
-                  {t("newIdea.modeConversationOfflineHint")}
-                </p>
-                <DaemonConnectCta variant="compact" />
-              </div>
-            )}
-          </>
+          </div>
         )}
 
-        {effectiveMode === "form" ? formPane : conversationPane}
+        {activeWorkflow === "document_first" ? (
+          <DocumentFirstPane
+            projectUuid={projectUuid}
+            onSubmitted={() => {
+              if (!isDerive) storeWorkflowChoice("document_first", companyUuid, userUuid);
+              onOpenChange(false);
+            }}
+          />
+        ) : (
+          <>
+            {showTabs && (
+              <>
+                <Tabs
+                  value={effectiveMode}
+                  onValueChange={(v) => setMode(v as EntryMode)}
+                >
+                  <TabsList className="grid w-full grid-cols-2">
+                    <TabsTrigger value="form">{t("newIdea.modeForm")}</TabsTrigger>
+                    {/* Visible-but-disabled when no daemon is online (q6=b) — the
+                        affordance advertises the conversational path; the hint
+                        below explains why and how to enable it. */}
+                    <TabsTrigger
+                      value="conversation"
+                      disabled={!daemonOnline && !hasProjectFixedTarget}
+                    >
+                      {t("newIdea.modeConversation")}
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
+                {/* The disabled switch is never silent: the startup guidance (with
+                    the copyable command from the shared constant) renders inline,
+                    collapsible-free — exactly the shared CTA the other daemon
+                    empty states show. */}
+                {!daemonOnline && (
+                  <div className="rounded-xl border border-[#EFEBE4] dark:border-[#2a2a2e] bg-[#FCFBF8] dark:bg-[#1e1d1b] px-3 py-2">
+                    <p className="px-1 pt-1 text-[12px] font-medium text-muted-foreground">
+                      {t("newIdea.modeConversationOfflineHint")}
+                    </p>
+                    <DaemonConnectCta variant="compact" />
+                  </div>
+                )}
+              </>
+            )}
+
+            {effectiveMode === "form" ? formPane : conversationPane}
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

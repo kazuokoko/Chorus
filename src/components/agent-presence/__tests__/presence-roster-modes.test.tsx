@@ -184,7 +184,7 @@ describe("presence roster lenses", () => {
     expect(
       screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed"),
     ).toBe("true");
-    expect(screen.getByRole("button", { name: "Workgroups" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Agent teams" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Agent type" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Status" })).toBeTruthy();
     // Flat list: no section chrome in All mode.
@@ -252,13 +252,13 @@ describe("presence roster lenses", () => {
     ).toBeTruthy();
   });
 
-  it("Workgroups lens renders project sections with Ungrouped last", async () => {
+  it("Agent teams lens renders team sections with Ungrouped last", async () => {
     await openPopover({
       workgroups: {
-        a: [{ projectUuid: "p1", projectName: "Chorus" }],
+        a: [{ teamUuid: "p1", teamName: "Chorus" }],
       },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Workgroups" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agent teams" }));
     expect(
       await screen.findByRole("button", { name: "Hide Chorus" }),
     ).toBeTruthy();
@@ -270,10 +270,10 @@ describe("presence roster lenses", () => {
     expect(screen.getByText("Beta")).toBeTruthy();
   });
 
-  it("Workgroups failure is local: error + retry, other lenses still work", async () => {
+  it("Agent teams failure is local: error + retry, other lenses still work", async () => {
     await openPopover({ workgroupsOk: false });
-    fireEvent.click(screen.getByRole("button", { name: "Workgroups" }));
-    expect(await screen.findByText("Couldn't load workgroups.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Agent teams" }));
+    expect(await screen.findByText("Couldn't load agent teams.")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Retry/ })).toBeTruthy();
     // The trigger/roster are unaffected: switch lenses and both agents render.
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
@@ -328,7 +328,7 @@ describe("presence roster lenses", () => {
     await waitFor(() => expect(workgroupCalls()).toHaveLength(1));
 
     // Switching lenses reuses the cached fetch (no extra request).
-    fireEvent.click(screen.getByRole("button", { name: "Workgroups" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agent teams" }));
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
     expect(workgroupCalls()).toHaveLength(1);
   });

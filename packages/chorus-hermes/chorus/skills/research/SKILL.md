@@ -1,28 +1,28 @@
 ---
 name: research
-description: Bounded factual research (Hermes) for Chorus Idea clarification, Proposal design, or an explicit pre-development Tracker Research request. Returns evidence and unknowns to the calling workflow.
+description: Bounded factual research (Hermes) for Chorus Feature clarification, Proposal design, or an explicit pre-development Tracker Research request. Returns evidence and unknowns to the calling workflow.
 license: AGPL-3.0
 metadata:
   author: chorus
-  version: "0.25.0"
+  version: "0.26.0"
   category: project-management
   mcp_server: chorus
 ---
 
 # Lightweight Research Skill
 
-Answer a concrete factual question for Idea preparation, Proposal design, or an explicit pre-development Tracker Research action. Return evidence to the caller; the caller owns persistence and its existing lifecycle.
+Answer a concrete factual question for Feature preparation, Proposal design, or an explicit pre-development Tracker Research action. Return evidence to the caller; the caller owns persistence and its existing lifecycle.
 
 > **Host:** Load with `skill_view("chorus:research")`. Search with the built-in `web_search` and read pages with `web_extract` (or `curl` via `terminal`). When the caller saves results, it uses the native `mcp__chorus__chorus_*` tools (written as `chorus_*` below).
 
 ## Invocation contract
 
-The caller supplies the **stage and return boundary** (Idea initialization, Proposal preparation, or Tracker research-only), focused question, current content/specifications and existing sources, user intent (explicit request, automatic judgment, or explicit skip), and budget. These are instructions, not a new API schema or stored result object.
+The caller supplies the **stage and return boundary** (Feature initialization, Proposal preparation, or Tracker research-only), focused question, current content/specifications and existing sources, user intent (explicit request, automatic judgment, or explicit skip), and budget. These are instructions, not a new API schema or stored result object.
 
 - Explicit user skip takes precedence, including over `researchFirst: true`. Otherwise honor an explicit request; absent one, research only a verifiable gap that could change the description, clarification questions, or design. `researchFirst: false` or omission means automatic judgment, not disabled research.
 - Being able to write multiple-choice questions does not prove the facts are known. If only the user's goal or preference is missing, return to the caller's focusing/question flow; web evidence cannot choose it for them.
 - Read existing findings, instructions and conversation context first. Reuse relevant evidence. Run at most one investigation per stage preparation; do not repeat on a comment wake, stage re-entry, or a detour through brainstorm. Reference counts or an ended turn do not prove research happened or succeeded.
-- Proposal preparation checks only new factual gaps after Idea evidence is reused. A **new explicit request**, including a new Tracker click, can start a new bounded round; resuming the same request cannot. If context is insufficient to tell whether that request ran, resolve that from existing session history before searching again.
+- Proposal preparation checks only new factual gaps after Feature evidence is reused. A **new explicit request**, including a new Tracker click, can start a new bounded round; resuming the same request cannot. If context is insufficient to tell whether that request ran, resolve that from existing session history before searching again.
 
 ## Bounded investigation
 
@@ -46,8 +46,8 @@ Candidate URLs are not `ref:UUID` citations. The caller reuses/attaches real Ref
 
 ## Tracker research-only boundary
 
-An explicit Tracker Research instruction is a separate invocation from initialization. Before execution the caller rechecks authoritative current development eligibility across associated proposals/tasks and relevant theme descendants, including accepted `start_development` and task execution history. A derived building badge, open/assigned tasks, pending questions, or a yolo request alone is not proof of execution. If development has since started or the Idea is complete, report the stage change and stop without research or content edits. If eligibility cannot be established, report that limitation; do not assume it from a badge.
+An explicit Tracker Research instruction is a separate invocation from initialization. Before execution the caller rechecks authoritative current development eligibility across associated proposals/tasks and relevant theme descendants, including accepted `start_development` and task execution history. A derived building badge, open/assigned tasks, pending questions, or a yolo request alone is not proof of execution. If development has since started or the Feature is complete, report the stage change and stop without research or content edits. If eligibility cannot be established, report that limitation; do not assume it from a badge.
 
-The caller stays in the existing Idea-root conversation and handles this request once. After research, it reads the latest Idea body, merges useful findings while preserving user text, attaches/reuses real evidence, saves citations, and reports the outcome. **Then return.** Do not create/claim another Idea, start or reset elaboration, alter answers/resolution, submit or approve a Proposal, change tasks, or start development—even when this Idea has never been elaborated. For facts affecting an approved proposal, record the impact and needed revision in the Idea; do not edit locked drafts or expand approved scope. Existing lifecycle gates remain intact.
+The caller stays in the existing Feature-root conversation and handles this request once. After research, it reads the latest Feature body, merges useful findings while preserving user text, attaches/reuses real evidence, saves citations, and reports the outcome. **Then return.** Do not create/claim another Feature, start or reset elaboration, alter answers/resolution, submit or approve a Proposal, change tasks, or start development—even when this Feature has never been elaborated. For facts affecting an approved proposal, record the impact and needed revision in the Feature; do not edit locked drafts or expand approved scope. Existing lifecycle gates remain intact.
 
-Normal Idea initialization instead returns to its existing clarification/decomposition flow after optional research; Proposal preparation returns to its existing drafting and approval flow.
+Normal Feature initialization instead returns to its existing clarification/decomposition flow after optional research; Proposal preparation returns to its existing drafting and approval flow.

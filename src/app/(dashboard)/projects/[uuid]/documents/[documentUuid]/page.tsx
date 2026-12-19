@@ -32,7 +32,7 @@ export default async function DocumentDetailPage({ params }: PageProps) {
   const t = await getTranslations();
 
   // Access gate: unauthenticated → /login, no project access → 404
-  const { auth, accessLevel, project } = await requireProjectPageAccess(projectUuid);
+  const { auth, accessLevel } = await requireProjectPageAccess(projectUuid);
   const canEdit = accessLevel !== "viewer";
   const customTypes = await loadProjectCustomDocumentTypes(
     auth.companyUuid,
@@ -113,10 +113,10 @@ export default async function DocumentDetailPage({ params }: PageProps) {
           projectUuid={projectUuid}
           documentTitle={document.title}
           canDelete={canEdit && (auth.type === "user" || auth.type === "super_admin")}
-          canImplement={canEdit && project.documentFirstEnabled}
+          canImplement={canEdit}
           hasActiveRun={hasActiveRun}
           implementControl={
-            canEdit && project.documentFirstEnabled ? (
+            canEdit ? (
               <ImplementDocumentDialog
                 projectUuid={projectUuid}
                 documentUuid={documentUuid}

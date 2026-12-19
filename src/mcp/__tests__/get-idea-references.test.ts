@@ -105,7 +105,7 @@ describe("chorus_get_idea — inline references (V2)", () => {
     expect(parsed.references).toEqual([]);
   });
 
-  it("returns isError with 'Idea not found' and does not resolve references when the idea is absent", async () => {
+  it("returns isError with 'Feature not found' and does not resolve references when the idea is absent", async () => {
     mockIdeaService.getIdeaWithDerivedStatus.mockResolvedValue(null);
 
     const result = await toolHandlers["chorus_get_idea"]({ ideaUuid: "missing" });
@@ -113,7 +113,7 @@ describe("chorus_get_idea — inline references (V2)", () => {
     expect(result).toEqual(
       expect.objectContaining({
         isError: true,
-        content: [{ type: "text", text: "Idea not found" }],
+        content: [{ type: "text", text: "Feature not found" }],
       }),
     );
     expect(mockReferenceService.listReferences).not.toHaveBeenCalled();

@@ -4,7 +4,7 @@ description: Optional divergent-then-convergent dialogue for fuzzy ideas on Herm
 license: AGPL-3.0
 metadata:
   author: chorus
-  version: "0.25.0"
+  version: "0.26.0"
   category: project-management
   mcp_server: chorus
 ---
@@ -30,11 +30,11 @@ Every question in this skill is asked **one at a time**, through one of two chan
 - **Interactive mode — the human is in chat** (a Hermes CLI/TUI session where the human is typing to you): ask the question directly in the chat. Number it, list the options with letters (`a`, `b`, `c`…), mark your recommended option, and wait for the reply. Do not create an elaboration round per chat question — the synthesized round in Step 6 is the audit trail for interactive brainstorms.
 - **Gateway mode — Chorus woke you, or no human is in chat** (a `hermes gateway` turn triggered by a Chorus notification, in the session keyed `idea:<ideaUuid>`): each question becomes **one single-question elaboration round**:
   1. `chorus_pm_start_elaboration({ ideaUuid, depth: "minimal", questions: [ <exactly one question> ] })`. Prefix brainstorm question ids with `bs` (`bs1`, `bs2`, …) so the rounds are recognizable when you resume.
-  2. Post **one** pointer comment on the Idea with `chorus_add_comment` that @mentions the owner (`@[Name](user:<ownerUuid>)`, owner from the `## Checkin` the Chorus Hermes plugin injected, or `chorus_checkin`), e.g. `"@[Owner](user:<uuid>) Brainstorm question <n> is waiting in the elaboration panel: <one-line question>."` The comment only points at the round; it never carries a summary or transcript.
+  2. Post **one** pointer comment on the Feature with `chorus_add_comment` that @mentions the owner (`@[Name](user:<ownerUuid>)`, owner from the `## Checkin` the Chorus Hermes plugin injected, or `chorus_checkin`), e.g. `"@[Owner](user:<uuid>) Brainstorm question <n> is waiting in the elaboration panel: <one-line question>."` The comment only points at the round; it never carries a summary or transcript.
   3. **END THE TURN.** Do not poll. The gateway wakes you (same `idea:<ideaUuid>` session) when the round is answered or the owner replies.
   4. On wake, re-read `chorus_get_elaboration({ ideaUuid })` to recover the answers so far (context may have been compressed), then continue with the next single question.
 
-  Each gateway round counts toward the Idea's 10-round cap, and the caller still needs room for a follow-up structured round. Keep gateway brainstorms tight: few divergent questions, then the convergence question.
+  Each gateway round counts toward the Feature's 10-round cap, and the caller still needs room for a follow-up structured round. Keep gateway brainstorms tight: few divergent questions, then the convergence question.
 
 The Chorus UI adds a free-text "Other" to every round question automatically — do not add one yourself. In chat, the human may always answer in free text.
 
@@ -42,7 +42,7 @@ The Chorus UI adds a free-text "Other" to every round question automatically —
 
 ## Research boundary
 
-Reuse the calling Idea's findings and follow the shared research rules (`skill_view("chorus:research")`); switching into brainstorm does not grant a second investigation. If the goal needed focusing first, after the user selects a direction and before synthesis, apply the caller's optional research decision once with that focus. Return any findings alongside the synthesized round for the Idea caller to persist. Research does not choose the user's direction, remove the opt-in/selection gate, write files/comments, or resolve elaboration.
+Reuse the calling Feature's findings and follow the shared research rules (`skill_view("chorus:research")`); switching into brainstorm does not grant a second investigation. If the goal needed focusing first, after the user selects a direction and before synthesis, apply the caller's optional research decision once with that focus. Return any findings alongside the synthesized round for the Feature caller to persist. Research does not choose the user's direction, remove the opt-in/selection gate, write files/comments, or resolve elaboration.
 
 ## Hard rules
 

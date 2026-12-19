@@ -263,7 +263,7 @@ beforeEach(() => {
 
 const entityCalls: [string, Record<string, unknown>, string][] = [
   ["chorus_get_task", { taskUuid: "task-private" }, "Task not found"],
-  ["chorus_get_idea", { ideaUuid: "idea-private" }, "Idea not found"],
+  ["chorus_get_idea", { ideaUuid: "idea-private" }, "Feature not found"],
   ["chorus_get_document", { documentUuid: "document-private" }, "Document not found"],
   ["chorus_get_proposal", { proposalUuid: "proposal-private" }, "Proposal not found"],
   ["chorus_get_project", { projectUuid: "private" }, "Project not found"],
@@ -525,7 +525,7 @@ describe("MCP central project access", () => {
     ["chorus_pm_create_proposal", { projectUuid: "public", inputType: "idea", inputUuids: ["idea-private"], title: "New" }],
     ["chorus_pm_create_proposal", { projectUuid: "public", inputType: "document", inputUuids: ["document-private"], title: "New" }],
     ["chorus_pm_create_idea", { projectUuid: "public", parentUuid: "idea-private", title: "New" }],
-    // Direct Idea link (link-quick-task-to-idea): ideaUuid is an authorized entity field.
+    // Direct Feature link (link-quick-task-to-idea): ideaUuid is an authorized entity field.
     ["chorus_create_tasks", { projectUuid: "public", ideaUuid: "idea-private", tasks: [{ title: "New" }] }],
     ["chorus_update_task", { taskUuid: "task-public", ideaUuid: "idea-private" }],
     ["chorus_list_tasks", { projectUuid: "public", ideaUuid: "idea-private" }],
@@ -594,7 +594,7 @@ describe("MCP central project access", () => {
 
         expect(response.isError).not.toBe(true);
         expect(text).toContain('"uuid": "new-proposal"');
-        expect(text).toContain('Note: Idea is also referenced by existing Proposal(s): "Visible public proposal"');
+        expect(text).toContain('Note: Feature is also referenced by existing Proposal(s): "Visible public proposal"');
         expect(text).not.toContain("SECRET");
         expect(text).not.toContain("proposal-private");
         expect(text).not.toContain("proposal-foreign");
@@ -685,7 +685,7 @@ describe("MCP central project access", () => {
         const params = { proposalUuid: proposal.uuid };
         const denied = await handlers[name](params);
         expect(denied).toEqual({
-          content: [{ type: "text", text: `${inputType === "idea" ? "Idea" : "Document"} not found` }],
+          content: [{ type: "text", text: `${inputType === "idea" ? "Feature" : "Document"} not found` }],
           isError: true,
         });
         const privateSource = fixture.rows[inputType].find((row) => row.uuid === `${inputType}-private`)!;

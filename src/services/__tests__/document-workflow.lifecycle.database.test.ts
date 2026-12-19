@@ -1900,7 +1900,7 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
         depth: "minimal",
         questions: [questions[0]] as never,
       }),
-    ).rejects.toThrow(/Idea not found/i);
+    ).rejects.toThrow(/Feature not found/i);
 
     await expect(
       elaborationService.answerElaboration({
@@ -1927,7 +1927,7 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
         actorType: "user",
         answers: [],
       }),
-    ).rejects.toThrow(/Idea not found/i);
+    ).rejects.toThrow(/Feature not found/i);
 
     await expect(
       elaborationService.skipElaboration({
@@ -1937,7 +1937,7 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
         actorType: "user",
         reason: "x",
       }),
-    ).rejects.toThrow(/Idea not found/i);
+    ).rejects.toThrow(/Feature not found/i);
 
     await expect(
       elaborationService.getElaboration({
@@ -1955,7 +1955,7 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
       elaborationService.getElaboration({
         companyUuid: fx.companyUuid,
       }),
-    ).rejects.toThrow(/Idea not found/i);
+    ).rejects.toThrow(/Feature not found/i);
 
     const delegated = await elaborationService.getElaboration({
       companyUuid: fx.companyUuid,
@@ -2322,50 +2322,86 @@ describe("document-first workflow lifecycle against isolated in-memory PostgreSQ
     });
   });
 
-  it("enforces the project workflow-settings invariant across DB writes", async () => {
+  it("accepts and ignores deprecated project workflow-settings fields on update", async () => {
     const fx = await seedFixture("Settings", {
       documentFirstEnabled: true,
       defaultWorkflowType: "document_first",
     });
 
-    await expect(
-      projectService.updateProject(
-        fx.companyUuid,
-        fx.projectUuid,
-        { documentFirstEnabled: false, defaultWorkflowType: "document_first" },
-        fx.authUser,
-      ),
-    ).rejects.toThrow(/documentFirstEnabled is false/i);
-
-    const disabled = await projectService.updateProject(
+    // Legacy workflow fields are accepted without validation errors but are
+    // never persisted or read as effective config; name/description still apply.
+    const updated = await projectService.updateProject(
       fx.companyUuid,
       fx.projectUuid,
-      { documentFirstEnabled: false },
+      {
+        name: "Renamed Project",
+        documentFirstEnabled: false,
+        defaultWorkflowType: "idea_first",
+      },
       fx.authUser,
     );
-    expect(disabled).toMatchObject({
+    expect(updated).toMatchObject({ name: "Renamed Project" });
+    expect(updated).not.toHaveProperty("documentFirstEnabled");
+    expect(updated).not.toHaveProperty("defaultWorkflowType");
+
+    const row = await db.project.findUniqueOrThrow({ where: { uuid: fx.projectUuid } });
+    expect(row.documentFirstEnabled).toBe(true);
+    expect(row.defaultWorkflowType).toBe("document_first");
+
+    // A payload containing only deprecated fields is a no-op (no mutation).
+    const unchanged = await projectService.updateProject(
+      fx.companyUuid,
+      fx.projectUuid,
+      { documentFirstEnabled: false, defaultWorkflowType: "document_first" },
+      fx.authUser,
+    );
+    expect(unchanged).toMatchObject({ name: "Renamed Project" });
+    expect(unchanged).not.toHaveProperty("documentFirstEnabled");
+  });
+
+  it("starts and advances a run on a project whose legacy documentFirstEnabled is false", async () => {
+    const fx = await seedFixture("GateRemoved", {
       documentFirstEnabled: false,
       defaultWorkflowType: "idea_first",
     });
+    const doc = await createDoc(fx, "Gate removed doc", "prd");
 
-    await expect(
-      projectService.updateProject(
-        fx.companyUuid,
-        fx.projectUuid,
-        { defaultWorkflowType: "document_first" },
-        fx.authUser,
-      ),
-    ).rejects.toThrow(/documentFirstEnabled is false/i);
+    const run = await startRun(fx, doc.uuid);
+    expect(run.status).toBe("surveying");
 
-    const enabled = await projectService.updateProject(
-      fx.companyUuid,
-      fx.projectUuid,
-      { documentFirstEnabled: true, defaultWorkflowType: "document_first" },
-      fx.authUser,
-    );
-    expect(enabled).toMatchObject({
-      documentFirstEnabled: true,
-      defaultWorkflowType: "document_first",
+    const submitted = await normalizeAndSubmitSurvey(fx, doc.uuid, run.uuid);
+    expect(submitted.status).toBe("survey_review");
+  });
+
+  it("supports a multi-doc bundle and enforces active-run guard for every attached document without partial start", async () => {
+    const fx = await seedFixture("MultiDoc");
+    const primary = await createDoc(fx, "Seed primary", "spec", "# Seed");
+    const attached = await createDoc(fx, "Attached doc", "prd", "# Attached");
+    const third = await createDoc(fx, "Third doc", "prd", "# Third");
+
+    // Primary + attached bundle starts and persists the deduped extra UUIDs.
+    const run = await startRun(fx, primary.uuid, {
+      inputDocumentUuids: [attached.uuid, attached.uuid, primary.uuid],
     });
+    expect(run.inputDocumentUuids).toEqual([attached.uuid]);
+    expect(
+      await db.documentWorkflowRun.findUniqueOrThrow({ where: { uuid: run.uuid } }),
+    ).toMatchObject({ inputDocumentUuids: [attached.uuid] });
+
+    // An active attached document rejects clearly per document and creates no run.
+    await expect(
+      startRun(fx, third.uuid, { inputDocumentUuids: [attached.uuid] }),
+    ).rejects.toThrow(/active document workflow run already exists for document "Attached doc"/i);
+    expect(
+      await db.documentWorkflowRun.count({ where: { documentUuid: third.uuid } }),
+    ).toBe(0);
+
+    // Missing / cross-project attached document rejects without creating a run.
+    await expect(
+      startRun(fx, third.uuid, { inputDocumentUuids: ["missing-doc"] }),
+    ).rejects.toThrow(/Input document not found: missing-doc/i);
+    expect(
+      await db.documentWorkflowRun.count({ where: { documentUuid: third.uuid } }),
+    ).toBe(0);
   });
 });

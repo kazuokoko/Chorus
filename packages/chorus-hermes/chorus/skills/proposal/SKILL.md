@@ -4,7 +4,7 @@ description: Chorus Proposal workflow on Hermes — create proposals with docume
 license: AGPL-3.0
 metadata:
   author: chorus
-  version: "0.25.0"
+  version: "0.26.0"
   category: project-management
   mcp_server: chorus
 ---
@@ -17,7 +17,7 @@ This skill covers the **Planning** stage of the AI-DLC workflow: creating Propos
 
 ## Overview
 
-After an Idea's elaboration is resolved (see the idea skill, `skill_view("chorus:idea")`), the PM Agent creates a Proposal — a container that holds document drafts and task drafts. On Admin approval, these drafts materialize into real Documents and Tasks.
+After a Feature's elaboration is resolved (see the idea skill, `skill_view("chorus:idea")`), the PM Agent creates a Proposal — a container that holds document drafts and task drafts. On Admin approval, these drafts materialize into real Documents and Tasks.
 
 ```
 Elaboration resolved --> Create Proposal --> Add drafts --> Validate --> Submit --> Reviewer --> Admin review
@@ -69,11 +69,11 @@ Elaboration resolved --> Create Proposal --> Add drafts --> Validate --> Submit 
 
 ### Step 0: Reuse Evidence and Check New Factual Gaps
 
-Read the confirmed input Idea(s) or Documents, current specifications, References and recent context before drafting. Reuse existing findings first; invoke the research skill (`skill_view("chorus:research")`, shared rules) only for a new factual design gap or explicit user request, subject to explicit skip. Supply the Proposal stage, focused question, existing evidence and budget. Do not automatically repeat Idea research, including on a resumed planning wake; this route also applies to form/MCP-created inputs without a research flag.
+Read the confirmed input Feature(s) or Documents, current specifications, References and recent context before drafting. Reuse existing findings first; invoke the research skill (`skill_view("chorus:research")`, shared rules) only for a new factual design gap or explicit user request, subject to explicit skip. Supply the Proposal stage, focused question, existing evidence and budget. Do not automatically repeat Feature research, including on a resumed planning wake; this route also applies to form/MCP-created inputs without a research flag.
 
 If the Proposal does not exist yet, retain candidate source URLs/titles/types in the current context, then include them in `references[]` on the Step 1 `chorus_pm_create_proposal` call when possible. Read `chorus_get_proposal` afterward to obtain actual `references[].uuid`; inline creation returns the container UUID, not individual evidence UUIDs. If it already exists, reuse its evidence or attach new sources via `chorus_add_reference` and take the returned reference `uuid`. Only then write citations such as `[1](ref:<actual-reference-uuid>)` beside supported statements in the design/specifications. Never invent UUIDs or substitute the Proposal UUID.
 
-In OpenSpec/spec-lite modes, resolve the existing spec mode and locator as below, update authoritative local files with findings and real citations, then mirror file bytes using `chorus mcp call … --arg-file content=<file>` via `terminal` (or, when `chorus` is not on `PATH`, the native MCP tool with `content` set to the exact file contents read via `read_file`). No hand-typed MCP document `content`; spec-lite's durable `spec.md` remains local-only. Free-form mode keeps its normal draft-saving path. Empty/partial results preserve unknowns and continue preparation. Research does not submit, approve, or bypass revision restrictions; pending/approved proposals retain their existing revision gates. A Tracker research-only instruction returns through the Idea route instead of entering this drafting workflow.
+In OpenSpec/spec-lite modes, resolve the existing spec mode and locator as below, update authoritative local files with findings and real citations, then mirror file bytes using `chorus mcp call … --arg-file content=<file>` via `terminal` (or, when `chorus` is not on `PATH`, the native MCP tool with `content` set to the exact file contents read via `read_file`). No hand-typed MCP document `content`; spec-lite's durable `spec.md` remains local-only. Free-form mode keeps its normal draft-saving path. Empty/partial results preserve unknowns and continue preparation. Research does not submit, approve, or bypass revision restrictions; pending/approved proposals retain their existing revision gates. A Tracker research-only instruction returns through the Feature route instead of entering this drafting workflow.
 
 ### Step 1: Create an Empty Proposal
 
@@ -85,13 +85,13 @@ In OpenSpec/spec-lite modes, resolve the existing spec mode and locator as below
 chorus_pm_create_proposal({
   projectUuid: "<project-uuid>",
   title: "Implement <feature name>",
-  description: "Analysis and implementation plan for Idea #xxx",
+  description: "Analysis and implementation plan for Feature #xxx",
   inputType: "idea",
   inputUuids: ["<idea-uuid>"]
 })
 ```
 
-**Multiple Ideas:** You can combine multiple ideas into one proposal by passing multiple UUIDs in `inputUuids`.
+**Multiple Features:** You can combine multiple ideas into one proposal by passing multiple UUIDs in `inputUuids`.
 
 > **A theme cannot be a proposal input** — `chorus_pm_create_proposal` rejects any input idea with `isContainer = true`. Derive a child idea from the theme and write the proposal on the child instead. (See the theme-ideas section of the idea skill, `skill_view("chorus:idea")`.)
 
@@ -316,7 +316,7 @@ After submission, the `chorus-proposal-reviewer` (Step 5.5) posts a VERDICT comm
 When the Admin approves:
 - Document drafts become real Documents
 - Task drafts become real Tasks (status: `open`, ready for developers)
-- The Idea's displayed status is automatically derived from Proposal and Task progress -- no manual update needed
+- The Feature's displayed status is automatically derived from Proposal and Task progress -- no manual update needed
 
 ### Step 8: Manage Task Dependencies (Optional)
 
@@ -445,5 +445,5 @@ Each task should correspond to an **independently runnable and testable function
 
 - After submission, an Admin will review using the review skill (`skill_view("chorus:review")`)
 - After approval, Developers claim tasks using the develop skill (`skill_view("chorus:develop")`)
-- For Idea elaboration, see `skill_view("chorus:idea")`
+- For Feature elaboration, see `skill_view("chorus:idea")`
 - For platform overview, see `skill_view("chorus:chorus")`

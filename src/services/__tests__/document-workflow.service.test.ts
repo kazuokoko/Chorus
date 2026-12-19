@@ -144,8 +144,11 @@ describe("hasActiveRun", () => {
       where: {
         companyUuid,
         projectUuid,
-        documentUuid,
         status: { in: [...ACTIVE_RUN_STATUSES] },
+        OR: [
+          { documentUuid },
+          { inputDocumentUuids: { has: documentUuid } },
+        ],
       },
       select: { uuid: true },
     });
@@ -205,7 +208,14 @@ describe("startDocumentWorkflowRun", () => {
     });
     expect(mockTx.documentWorkflowRun.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ companyUuid, projectUuid, documentUuid }),
+        where: expect.objectContaining({
+          companyUuid,
+          projectUuid,
+          OR: [
+            { documentUuid },
+            { inputDocumentUuids: { has: documentUuid } },
+          ],
+        }),
       }),
     );
     expect(mockTx.documentVersion.create).toHaveBeenCalledWith(

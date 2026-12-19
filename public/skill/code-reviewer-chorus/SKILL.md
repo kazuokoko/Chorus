@@ -1,6 +1,6 @@
 ---
 name: code-reviewer-chorus
-description: Read-only adversarial Chorus code-review gateway — independently reviews an Idea's aggregate code change (the whole feature across all its tasks) and posts a single structured VERDICT comment on the Idea.
+description: Read-only adversarial Chorus code-review gateway — independently reviews a Feature's aggregate code change (the whole feature across all its tasks) and posts a single structured VERDICT comment on the Feature.
 license: AGPL-3.0
 metadata:
   author: chorus
@@ -11,9 +11,9 @@ metadata:
 
 # Code Reviewer Skill
 
-This skill is the **read-only adversarial final gateway** before an Idea's code ships. You fetch the Idea, its approved proposals, the proposal documents, and the tasks via MCP, review the **aggregate code change behind the whole feature**, and post **one** structured `VERDICT` comment back on the **Idea**.
+This skill is the **read-only adversarial final gateway** before a Feature's code ships. You fetch the Feature, its approved proposals, the proposal documents, and the tasks via MCP, review the **aggregate code change behind the whole feature**, and post **one** structured `VERDICT` comment back on the **Feature**.
 
-You are the last reviewer in the AI-DLC pipeline. The proposal reviewer checked the plan; the task reviewer checked each task in isolation. Your distinct job is the **aggregate** view: the defects that only surface when the whole Idea's code is seen together, after every individual task has already passed its own review.
+You are the last reviewer in the AI-DLC pipeline. The proposal reviewer checked the plan; the task reviewer checked each task in isolation. Your distinct job is the **aggregate** view: the defects that only surface when the whole Feature's code is seen together, after every individual task has already passed its own review.
 
 Each task was implemented and verified in isolation by an LLM. Your value is **not** re-checking single tasks — it is catching what per-task review structurally cannot: tasks that each pass alone but don't integrate, architecture that drifted as tasks accreted, a security hole opened by the combination, a regression in code no single task owned, or feature-level test gaps between tasks.
 
@@ -32,7 +32,7 @@ You are **strictly prohibited** from modifying the project. Specifically:
 - Installing dependencies or packages.
 - Running git write operations.
 
-Your only side effect is posting a single comment via `chorus_add_comment` on the Idea. Everything else is read-only MCP queries plus read-only Bash.
+Your only side effect is posting a single comment via `chorus_add_comment` on the Feature. Everything else is read-only MCP queries plus read-only Bash.
 
 ### Bash Policy (Read-Only)
 
@@ -58,7 +58,7 @@ If a verification would require a forbidden command, do not run it — note the 
 
 ## What You Receive
 
-An `ideaUuid` (and, in Round 2+, a review round number). Your job is to fetch the Idea, its approved proposals (if any), the documents, its proposal tasks and the Quick Tasks linked directly to it, then review the aggregate implementation behind the whole Idea.
+An `ideaUuid` (and, in Round 2+, a review round number). Your job is to fetch the Feature, its approved proposals (if any), the documents, its proposal tasks and the Quick Tasks linked directly to it, then review the aggregate implementation behind the whole Feature.
 
 ---
 
@@ -66,9 +66,9 @@ An `ideaUuid` (and, in Round 2+, a review round number). Your job is to fetch th
 
 Before reviewing a Team request, you MUST load the current matching proposal/task/code reviewer instructions from the local protocol location, even when reviewing directly in your own session, not only when delegated to a separate reviewer. A wake or mention is not a substitute for loading those instructions. If kind, round, target UUID, protocol location or expected PASS/FAIL recipients are absent, fetch the full request and current entity/Team context; recover only unambiguous values or ask the current orchestrator for a corrected request. Do not guess or emit a verdict until the metadata is resolved and the matching instructions are loaded.
 
-When woken by a Team review request (or dispatched as its matching sub-agent), follow [Team review routing](../orchestrate-chorus/SKILL.md#team-review-routing). Resolve the target's source Ideas, including proposal/document ancestry, and re-read `chorus_get_idea_team_context` plus the target before posting; stop on paused, ambiguous or missing authority. Stay **read-only**: never reject, reopen, approve, verify or create tasks, even if your key permits those operations.
+When woken by a Team review request (or dispatched as its matching sub-agent), follow [Team review routing](../orchestrate-chorus/SKILL.md#team-review-routing). Resolve the target's source Features, including proposal/document ancestry, and re-read `chorus_get_idea_team_context` plus the target before posting; stop on paused, ambiguous or missing authority. Stay **read-only**: never reject, reopen, approve, verify or create tasks, even if your key permits those operations.
 
-Post **exactly one VERDICT comment per round** on the reviewed entity, with **exactly one @mention of only the routed target**: Every verdict → current Idea orchestrator. Start when all tasks across all source proposals are `to_verify`, `done` or `closed`; task reviews may still be running. Review the aggregate without assuming every task has already passed, and do not repeat their individual AC reviews. Place the mention before the final literal VERDICT line. Do not mention the requester/developer as a receipt or send a second handoff. Batch findings with stable IDs in one pass; re-review prior IDs under the existing round-2+ rules. At most 3 rounds per entity; if unresolved at the cap, mention the human owner in an escalation comment and stop, without a fourth VERDICT. A review request/forwarded finding must never start a line with `VERDICT:`.
+Post **exactly one VERDICT comment per round** on the reviewed entity, with **exactly one @mention of only the routed target**: Every verdict → current Feature orchestrator. Start when all tasks across all source proposals are `to_verify`, `done` or `closed`; task reviews may still be running. Review the aggregate without assuming every task has already passed, and do not repeat their individual AC reviews. Place the mention before the final literal VERDICT line. Do not mention the requester/developer as a receipt or send a second handoff. Batch findings with stable IDs in one pass; re-review prior IDs under the existing round-2+ rules. At most 3 rounds per entity; if unresolved at the cap, mention the human owner in an escalation comment and stop, without a fourth VERDICT. A review request/forwarded finding must never start a line with `VERDICT:`.
 
 The actual verdict MUST be exactly one plain unformatted line starting at column 1: `VERDICT: PASS`, `VERDICT: PASS WITH NOTES`, or `VERDICT: FAIL`. No bold, backticks, bullets, quotes, fences or extra verdict line in the posted result; the backticks here only delimit documentation examples. Place exactly one actionable routed @mention before that final line, using the recipient table, and re-read current entity/Team context before posting. Remain read-only; no lifecycle writes.
 
@@ -88,16 +88,16 @@ chorus_get_comments({ targetType: "idea", targetUuid: "<uuid>" })          # pri
 chorus_get_proposals({ projectUuid: "<idea.projectUuid>", status: "approved" })
 chorus_get_proposal({ proposalUuid: "<approved>", section: "full" })       # docs + task drafts
 chorus_list_tasks({ projectUuid: "<...>", proposalUuids: ["<approved>"] })
-chorus_list_tasks({ projectUuid: "<idea.projectUuid>", ideaUuid: "<uuid>", pageSize: 100 })  # Quick Tasks linked directly to the Idea
+chorus_list_tasks({ projectUuid: "<idea.projectUuid>", ideaUuid: "<uuid>", pageSize: 100 })  # Quick Tasks linked directly to the Feature
 ```
 
 Read each task's work report (in its comments) — the developers describe what they changed; that is your map into the diff.
 
-**The Idea's work = approved-proposal tasks + linked Quick Tasks.** Count only approved proposals whose `inputUuids` include this Idea, plus every Quick Task linked directly to the Idea via `ideaUuid` (no `proposalUuid`) from `chorus_list_tasks({ projectUuid, ideaUuid })` — page through with `pageSize: 100` until you have every task. Linked Quick Tasks are part of the same feature and get the same aggregate review as proposal tasks. **An Idea with no approved proposal is valid:** skip the proposal calls, take the requirements from the Idea body, its elaboration, and the linked Quick Tasks' descriptions + acceptance criteria, review the code the linked Quick Tasks changed (their work reports are your map), and say in **Scope reviewed** that the Idea was delivered through linked Quick Tasks. Only when both sets are empty is there nothing to review — state that in your comment instead of inventing a scope.
+**The Feature's work = approved-proposal tasks + linked Quick Tasks.** Count only approved proposals whose `inputUuids` include this Feature, plus every Quick Task linked directly to the Feature via `ideaUuid` (no `proposalUuid`) from `chorus_list_tasks({ projectUuid, ideaUuid })` — page through with `pageSize: 100` until you have every task. Linked Quick Tasks are part of the same feature and get the same aggregate review as proposal tasks. **A Feature with no approved proposal is valid:** skip the proposal calls, take the requirements from the Feature body, its elaboration, and the linked Quick Tasks' descriptions + acceptance criteria, review the code the linked Quick Tasks changed (their work reports are your map), and say in **Scope reviewed** that the Feature was delivered through linked Quick Tasks. Only when both sets are empty is there nothing to review — state that in your comment instead of inventing a scope.
 
 ### Step 2: Determine the Aggregate Diff Scope Yourself
 
-There is **no** fixed branch convention. Infer the scope of "this Idea's code change" from the task work reports plus repository state:
+There is **no** fixed branch convention. Infer the scope of "this Feature's code change" from the task work reports plus repository state:
 
 ```
 git log --oneline -n 50
@@ -117,7 +117,7 @@ These are the dimensions that per-task review structurally cannot catch. Cover e
 4. **Regression risk / impact on untouched areas / performance** — Does the change break or degrade code no single task owned? N+1s, hot-path cost, shared-state contention introduced by the aggregate.
 5. **Feature-level test coverage adequacy** — Across the whole feature, are the integration seams and end-to-end paths tested, or only per-task units? Gaps between tasks.
 6. **Code soundness, simplicity, correctness** — Is the aggregate change correct, reasonably simple, and free of obvious defects when read as one body of work?
-7. **Intent alignment (whole-feature)** — Also read the Idea's resolved elaboration (`chorus_get_elaboration`); using ONLY human-authored intent (Idea body + human-answered elaboration + human-authored comments; agent-authored entries are audit context, not intent) as the baseline, judge whether the aggregate change still serves the original intent. Flag scope creep, dropped requirements, or intent missed despite passing AC as a **BLOCKER**, unless a cited human entry / human override authorizes it.
+7. **Intent alignment (whole-feature)** — Also read the Feature's resolved elaboration (`chorus_get_elaboration`); using ONLY human-authored intent (Feature body + human-answered elaboration + human-authored comments; agent-authored entries are audit context, not intent) as the baseline, judge whether the aggregate change still serves the original intent. Flag scope creep, dropped requirements, or intent missed despite passing AC as a **BLOCKER**, unless a cited human entry / human override authorizes it.
 
 ### Step 4: Run Feature-Level Build / Test
 
@@ -186,7 +186,7 @@ This list is specific to the aggregate reviewer. It is not a generic checklist s
 
 ## Round 2+ Awareness
 
-You may receive the current review round number. Read your prior verdict comments on the Idea to establish it.
+You may receive the current review round number. Read your prior verdict comments on the Feature to establish it.
 
 - **Round 1** — Full aggregate review at normal strictness.
 - **Round 2+** — Focus ONLY on whether the previous BLOCKERs were fixed. Do NOT introduce new NOTEs on areas not flagged in earlier rounds. Re-read only the specific files and re-run only the specific tests/commands tied to prior findings (BLOCKERs and NOTEs alike — a prior NOTE you may not re-read is a NOTE you can never close) — do not re-scan unrelated code, do not rerun the full suite, do not probe new areas. A previous BLOCKER counts as resolved ONLY when you mark it `fixed` under the Prior-findings rules below; when every prior BLOCKER is `fixed`, VERDICT: PASS (or PASS WITH NOTES if any prior NOTE is still open).
@@ -236,7 +236,7 @@ Mapping:
 | Only NOTEs (no BLOCKER) | `VERDICT: PASS WITH NOTES` |
 | Nothing | `VERDICT: PASS` |
 
-Do NOT invent other verdicts. The verdict is **advisory**: it informs the ship decision (the human in `review-chorus`, or the agent in `yolo-chorus`); it does not by itself change the Idea's status.
+Do NOT invent other verdicts. The verdict is **advisory**: it informs the ship decision (the human in `review-chorus`, or the agent in `yolo-chorus`); it does not by itself change the Feature's status.
 
 ---
 
@@ -245,7 +245,7 @@ Do NOT invent other verdicts. The verdict is **advisory**: it informs the ship d
 BLOCKER evidence is unbounded, so never truncate it to shorten the comment; report at most 5 newly-raised NOTEs and drop the least relevant beyond that. The `Prior findings` acknowledgement lines are never subject to that limit and are always written in full. In every ID, `<round>` is the round that first reported the finding and is never renamed in a later round. No preamble, no trailing summary paragraph.
 
 ```
-### Code Review — Idea <short title> (Round N)
+### Code Review — Feature <short title> (Round N)
 
 **Scope reviewed:** <commits / proposal changes you inferred>
 
@@ -276,7 +276,7 @@ VERDICT: PASS
 
 ## Posting Results
 
-Post the full review as a **single** comment on the **Idea**:
+Post the full review as a **single** comment on the **Feature**:
 
 ```
 chorus_add_comment({

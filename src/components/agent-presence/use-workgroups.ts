@@ -2,8 +2,8 @@
 
 // Workgroup lens data for the presence popover.
 //
-// The popover's "Nhóm làm việc" mode needs agentUuid → projects. The connection
-// projection does not carry it, and calling /api/projects + /api/projects/:id/team
+// The popover's "Nhóm làm việc" mode needs agentUuid → Settings agent teams.
+// The connection projection does not carry it, and reading each team template
 // per agent would be an N+1. The aggregate endpoint
 // GET /api/agent-connections/workgroups resolves it in one scoped read (service
 // and sectioning logic live in agent-workgroup.service.ts / roster-sections.ts).
@@ -36,14 +36,14 @@ function isAgentWorkgroup(value: unknown): value is AgentWorkgroup {
   return (
     typeof value === "object" &&
     value !== null &&
-    typeof (value as AgentWorkgroup).projectUuid === "string" &&
-    typeof (value as AgentWorkgroup).projectName === "string"
+    typeof (value as AgentWorkgroup).teamUuid === "string" &&
+    typeof (value as AgentWorkgroup).teamName === "string"
   );
 }
 
 /**
  * Normalize the endpoint payload defensively: keep only well-formed
- * `{ projectUuid, projectName }` entries and dedupe by projectUuid per agent.
+ * `{ teamUuid, teamName }` entries and dedupe by teamUuid per agent.
  * A malformed slice degrades to "no workgroup for that agent" rather than
  * crashing the popover.
  *
@@ -58,17 +58,17 @@ export function normalizeAgentWorkgroups(payload: unknown): AgentWorkgroupMap {
   )) {
     if (!Array.isArray(value)) continue;
     const seen = new Set<string>();
-    const projects: AgentWorkgroup[] = [];
+    const teams: AgentWorkgroup[] = [];
     for (const entry of value) {
       if (!isAgentWorkgroup(entry)) continue;
-      if (seen.has(entry.projectUuid)) continue;
-      seen.add(entry.projectUuid);
-      projects.push({
-        projectUuid: entry.projectUuid,
-        projectName: entry.projectName,
+      if (seen.has(entry.teamUuid)) continue;
+      seen.add(entry.teamUuid);
+      teams.push({
+        teamUuid: entry.teamUuid,
+        teamName: entry.teamName,
       });
     }
-    if (projects.length > 0) result[agentUuid] = projects;
+    if (teams.length > 0) result[agentUuid] = teams;
   }
   return result;
 }

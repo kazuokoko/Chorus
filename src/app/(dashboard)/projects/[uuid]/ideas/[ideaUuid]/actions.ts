@@ -26,7 +26,7 @@ export async function claimIdeaAction(ideaUuid: string) {
     // Validate idea exists and belongs to this company
     const idea = await getIdeaByUuid(auth.companyUuid, ideaUuid);
     if (!idea) {
-      return { success: false, error: "Idea not found" };
+      return { success: false, error: "Feature not found" };
     }
 
     await assignIdea({
@@ -82,7 +82,7 @@ export async function claimIdeaToAgentAction(
   try {
     const idea = await getIdeaByUuid(auth.companyUuid, ideaUuid);
     if (!idea) {
-      return { success: false, error: "Idea not found" };
+      return { success: false, error: "Feature not found" };
     }
 
     const target = await resolveProjectAgentCwdTarget({
@@ -167,7 +167,7 @@ export async function reassignIdeaInstanceNoWakeAction(
   try {
     const idea = await getIdeaByUuid(auth.companyUuid, ideaUuid);
     if (!idea) {
-      return { success: false, error: "Idea not found" };
+      return { success: false, error: "Feature not found" };
     }
 
     // Promote to agent_instance via the non-waking service primitive. A foreign
@@ -209,7 +209,7 @@ export async function claimIdeaToUserAction(ideaUuid: string, userUuid: string) 
   try {
     const idea = await getIdeaByUuid(auth.companyUuid, ideaUuid);
     if (!idea) {
-      return { success: false, error: "Idea not found" };
+      return { success: false, error: "Feature not found" };
     }
 
     await assignIdea({
@@ -243,7 +243,7 @@ export async function releaseIdeaAction(ideaUuid: string) {
   try {
     const idea = await getIdeaByUuid(auth.companyUuid, ideaUuid);
     if (!idea) {
-      return { success: false, error: "Idea not found" };
+      return { success: false, error: "Feature not found" };
     }
 
     await releaseIdea(idea.uuid);

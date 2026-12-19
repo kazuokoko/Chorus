@@ -52,6 +52,13 @@ function move(onConfirm = vi.fn().mockResolvedValue(undefined), onOpenChange = v
 }
 
 describe("group access dialogs", () => {
+  it("does not render workflow settings in group management", async () => {
+    manage();
+    await screen.findByDisplayValue("Group");
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText(/workflow/i)).toBeNull();
+  });
+
   it("lets ordinary Public-group editors edit settings without member or visibility authority", async () => {
     manage();
     const input = await screen.findByDisplayValue("Group");

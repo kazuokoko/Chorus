@@ -75,7 +75,7 @@ function presetChecked(preset: PresetKey): Permission[] {
 }
 
 // Radix Checkbox renders as a button with role="checkbox". We key on the
-// aria-label (e.g. "Idea Read") which the picker builds per cell.
+// aria-label (e.g. "Feature Read") which the picker builds per cell.
 function cellCheckbox(resource: string, action: string): HTMLElement {
   return screen.getByRole("checkbox", {
     name: new RegExp(`^${resource}\\s+${action}$`, "i"),
@@ -138,7 +138,7 @@ describe("AgentPermissionPicker", () => {
 
     // Admin column is interactive even on pm preset — users can freely extend
     // a preset with extra bits without switching to Custom first.
-    for (const resource of ["Idea", "Proposal", "Document", "Task", "Project"]) {
+    for (const resource of ["Feature", "Proposal", "Document", "Task", "Project"]) {
       const cb = cellCheckbox(resource, "Admin");
       expect((cb as HTMLButtonElement).disabled).toBe(false);
       expect(cb.getAttribute("data-state")).toBe("unchecked");
@@ -157,7 +157,7 @@ describe("AgentPermissionPicker", () => {
     expect(checkedCount()).toBe(6);
 
     // Spot-check the expected set.
-    expect(cellCheckbox("Idea", "Read").getAttribute("data-state")).toBe(
+    expect(cellCheckbox("Feature", "Read").getAttribute("data-state")).toBe(
       "checked",
     );
     expect(cellCheckbox("Proposal", "Read").getAttribute("data-state")).toBe(
@@ -177,7 +177,7 @@ describe("AgentPermissionPicker", () => {
     );
 
     // And unchecked cells really are unchecked.
-    expect(cellCheckbox("Idea", "Write").getAttribute("data-state")).toBe(
+    expect(cellCheckbox("Feature", "Write").getAttribute("data-state")).toBe(
       "unchecked",
     );
     expect(cellCheckbox("Proposal", "Write").getAttribute("data-state")).toBe(
@@ -185,7 +185,7 @@ describe("AgentPermissionPicker", () => {
     );
 
     // Admin column is interactive on any preset — users can freely extend.
-    expect((cellCheckbox("Idea", "Admin") as HTMLButtonElement).disabled).toBe(
+    expect((cellCheckbox("Feature", "Admin") as HTMLButtonElement).disabled).toBe(
       false,
     );
   });

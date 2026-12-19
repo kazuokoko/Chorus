@@ -107,7 +107,13 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
     groupUuid?: string;
     visibility?: string;
     agentCwds?: Array<{ agentUuid: string; validationRequestUuid: string }>;
+    /** @deprecated Accepted-and-ignored for backward compatibility (workflow gate removed). */
+    documentFirstEnabled?: unknown;
+    /** @deprecated Accepted-and-ignored for backward compatibility (workflow gate removed). */
+    defaultWorkflowType?: unknown;
   }>(request);
+  // Backward compatibility: legacy workflow fields are accepted and ignored;
+  // they never gate or configure document-first creation.
 
   if (body.visibility !== undefined && !isProjectVisibility(body.visibility)) {
     return errors.validationError({ visibility: "Must be 'public' or 'private'" });

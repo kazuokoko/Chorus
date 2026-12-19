@@ -30,11 +30,11 @@ const agentAuth = { type: "agent", companyUuid, actorUuid, ownerUuid, permission
 
 const sampleWorkgroups = {
   "agent-aaaa-aaaa-aaaa-aaaaaaaaaaaa": [
-    { projectUuid: "project-1111-1111-1111-111111111111", projectName: "Alpha project" },
-    { projectUuid: "project-2222-2222-2222-222222222222", projectName: "Zeta" },
+    { teamUuid: "project-1111-1111-1111-111111111111", teamName: "Alpha project" },
+    { teamUuid: "project-2222-2222-2222-222222222222", teamName: "Zeta" },
   ],
   "agent-bbbb-bbbb-bbbb-bbbbbbbbbbbb": [
-    { projectUuid: "project-1111-1111-1111-111111111111", projectName: "Alpha project" },
+    { teamUuid: "project-1111-1111-1111-111111111111", teamName: "Alpha project" },
   ],
 };
 

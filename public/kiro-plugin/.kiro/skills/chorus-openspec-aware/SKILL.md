@@ -4,7 +4,7 @@ description: OpenSpec-mode authoring for Chorus PM workflows in Kiro CLI. The de
 license: AGPL-3.0
 metadata:
   author: chorus
-  version: "0.25.0"
+  version: "0.26.0"
   category: project-management
   mcp_server: chorus
 ---
@@ -113,7 +113,7 @@ Every wrapper call must check three signals: wrapper exit code, `"error":` in bo
 `openspec/changes/<slug>/` is the local change folder. The slug must be:
 
 - kebab-case (`add-export-csv`, not `addExportCsv` or `add_export_csv`),
-- derived from the source Idea title,
+- derived from the source Feature title,
 - unique within `openspec/changes/`.
 
 Record it for later steps:

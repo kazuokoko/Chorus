@@ -25,7 +25,7 @@ const routingRules = [
   "never start a line with `VERDICT:`",
   "all tasks across every proposal",
   "in parallel with task reviews",
-  "avoid a duplicate whole-Idea review",
+  "avoid a duplicate whole-Feature review",
   "current-round PASS / PASS WITH NOTES",
   "one comment @mentioning the human owner to request approval",
   "does **not** approve",
@@ -36,7 +36,7 @@ const routingRules = [
   "stop automation",
   "No acknowledgement mentions",
   "call `chorus_request_review({ targetType, targetUuid, reviewerUuid, round })` once",
-  "`targetType` is `proposal`, `task` or `idea` (the whole-Idea code review)",
+  "`targetType` is `proposal`, `task` or `idea` (the whole-Feature code review)",
   "posts the `Team review request — <kind>, round N` comment",
   "exactly one reviewer @mention",
   "wakes only that reviewer in its review session",
@@ -71,9 +71,9 @@ describe("Claude Code and standalone Team review documentation", () => {
     it(`${surface.dir} documents the complete routing protocol`, () => {
       const text = protocol(read(skill("orchestrate")));
       expect(missing(text)).toEqual([]);
-      expect(text).toContain("| Proposal | Current Idea orchestrator | Product delegate (`productAgentUuid`), else orchestrator |");
-      expect(text).toContain("| Task | Current Idea orchestrator (to verify) | Task developer (logical assignee, not instance UUID) |");
-      expect(text).toContain("| Whole Idea | Current Idea orchestrator | Current Idea orchestrator |");
+      expect(text).toContain("| Proposal | Current Feature orchestrator | Product delegate (`productAgentUuid`), else orchestrator |");
+      expect(text).toContain("| Task | Current Feature orchestrator (to verify) | Task developer (logical assignee, not instance UUID) |");
+      expect(text).toContain("| Whole Feature | Current Feature orchestrator | Current Feature orchestrator |");
       expect(text).toContain("not individual task verification");
       expect(text).toContain("paused");
       const links = [...text.matchAll(/\[(proposal|task|code) reviewer protocol\]\(([^)]+)\)/g)];

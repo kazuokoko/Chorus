@@ -1,5 +1,5 @@
 // src/app/api/ideas/[uuid]/parent/route.ts
-// Set or clear an Idea's lineage parent (single-parent forest, weak relation).
+// Set or clear a Feature's lineage parent (single-parent forest, weak relation).
 
 import { NextRequest } from "next/server";
 import { withErrorHandler, parseBody } from "@/lib/api-handler";
@@ -34,7 +34,7 @@ export const PATCH = withErrorHandler<{ uuid: string }>(
     try {
       await requireEntityAccess(auth, "idea", uuid, "editor");
     } catch (e) {
-      if (e instanceof ProjectNotFoundError) return errors.badRequest("Idea not found");
+      if (e instanceof ProjectNotFoundError) return errors.badRequest("Feature not found");
       throw e;
     }
     if (body.parentUuid) {

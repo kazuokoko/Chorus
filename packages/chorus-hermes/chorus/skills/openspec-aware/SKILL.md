@@ -4,7 +4,7 @@ description: OpenSpec-mode authoring for Chorus PM workflows in Hermes. The defa
 license: AGPL-3.0
 metadata:
   author: chorus
-  version: "0.25.0"
+  version: "0.26.0"
   category: project-management
   mcp_server: chorus
 ---
@@ -105,7 +105,7 @@ Every `chorus mcp call` must check three signals: exit code, `"error":` in body,
 `openspec/changes/<slug>/` is the local change folder. The slug must be:
 
 - kebab-case (`add-export-csv`, not `addExportCsv` or `add_export_csv`),
-- derived from the source Idea title,
+- derived from the source Feature title,
 - unique within `openspec/changes/`.
 
 Record it for later steps:

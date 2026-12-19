@@ -311,7 +311,7 @@ function useSectionLabel(): (section: RosterSection) => string {
   return (section) => {
     switch (section.kind) {
       case "workgroup":
-        return section.projectName ?? "";
+        return section.teamName ?? "";
       case "status":
         return section.status === "online"
           ? t("sectionOnline")

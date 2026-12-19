@@ -197,6 +197,9 @@ describe("project-agent cwd request service", () => {
       projectUuid: "project-1",
       name: "Updated",
       description: null,
+      // Deprecated workflow fields are accepted-and-ignored.
+      documentFirstEnabled: false,
+      defaultWorkflowType: "document_first",
       agentCwds: {
         upserts: [{
           agentUuid: "agent-1",

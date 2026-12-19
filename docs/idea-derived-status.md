@@ -1,10 +1,10 @@
-# Idea Derived Status State Machine
+# Feature Derived Status State Machine
 
-The Idea Tracker displays ideas with a **derived presentation** computed from multiple entity states across the Idea → Proposal → Task lifecycle. This document defines the mapping from internal state to user-facing display.
+The Feature Tracker displays ideas with a **derived presentation** computed from multiple entity states across the Feature → Proposal → Task lifecycle. This document defines the mapping from internal state to user-facing display.
 
-## Idea Native Status
+## Feature Native Status
 
-An Idea's own status only tracks the elaboration phase. Everything downstream (proposal, tasks) is derived.
+A Feature's own status only tracks the elaboration phase. Everything downstream (proposal, tasks) is derived.
 
 | Status | Meaning | Transition |
 |---|---|---|
@@ -12,22 +12,22 @@ An Idea's own status only tracks the elaboration phase. Everything downstream (p
 | `elaborating` | Elaboration in progress | → `elaborated` (auto, when elaboration resolves) |
 | `elaborated` | **Terminal.** Elaboration complete; idea is ready for proposal. | *(no further transitions)* |
 
-**Removed statuses**: `proposal_created`, `completed`, and `closed` are eliminated. These were remnants of an older design where Idea tracked the full lifecycle. Now, once elaboration is done the Idea is "finished" — all subsequent progress is inferred from downstream Proposal and Task entities.
+**Removed statuses**: `proposal_created`, `completed`, and `closed` are eliminated. These were remnants of an older design where Feature tracked the full lifecycle. Now, once elaboration is done the Feature is "finished" — all subsequent progress is inferred from downstream Proposal and Task entities.
 
-**Removed MCP tool**: `chorus_update_idea_status` is removed. All Idea status transitions are side-effects of other operations (claim → `elaborating`, elaboration resolves → `elaborated`). No agent should set Idea status directly.
+**Removed MCP tool**: `chorus_update_idea_status` is removed. All Feature status transitions are side-effects of other operations (claim → `elaborating`, elaboration resolves → `elaborated`). No agent should set Feature status directly.
 
 ## Source Fields (Internal)
 
 | Field | Table | Values |
 |---|---|---|
-| Idea Status | `Idea.status` | `open`, `elaborating`, `elaborated` |
-| Elaboration Status | `Idea.elaborationStatus` | `null`, `validating`, `pending_answers`, `resolved` |
+| Feature Status | `Feature.status` | `open`, `elaborating`, `elaborated` |
+| Elaboration Status | `Feature.elaborationStatus` | `null`, `validating`, `pending_answers`, `resolved` |
 | Proposal Status | `Proposal.status` | `draft`, `pending`, `approved`, `rejected`, `closed` |
 | Task Status | `Task.status` | `open`, `assigned`, `in_progress`, `to_verify`, `done`, `closed` |
 
 ## Full Mapping (11 internal states → 4 groups + 9 badge labels)
 
-| # | Idea Status | Elab Status | Proposal | Tasks | → Group | → Badge |
+| # | Feature Status | Elab Status | Proposal | Tasks | → Group | → Badge |
 |---|---|---|---|---|---|---|
 | 1 | `open` | — | — | — | **To Do** | `open` |
 | 2 | `elaborating` | `null`/`validating`/`resolved` | — | — | **In Progress** | `researching` |
@@ -56,9 +56,9 @@ For `elaborated` ideas, the derived status is evaluated in this order (first mat
 
 ### Key Design Decisions
 
-1. **Idea status is elaboration-scoped** — The Idea's own `status` field only covers `open → elaborating → elaborated`. All post-elaboration progress (planning, building, verifying, done) is derived from Proposal and Task states. This eliminates the dual-source-of-truth bug where `completed` was set before tasks finished.
+1. **Feature status is elaboration-scoped** — The Feature's own `status` field only covers `open → elaborating → elaborated`. All post-elaboration progress (planning, building, verifying, done) is derived from Proposal and Task states. This eliminates the dual-source-of-truth bug where `completed` was set before tasks finished.
 
-2. **No direct status manipulation** — All Idea status transitions are side-effects of other operations. There is no MCP tool or API to set Idea status directly. This prevents agents from incorrectly marking an idea as done.
+2. **No direct status manipulation** — All Feature status transitions are side-effects of other operations. There is no MCP tool or API to set Feature status directly. This prevents agents from incorrectly marking an idea as done.
 
 3. **`verify_work` triggers on any `to_verify`** — Row #7 triggers as soon as any task reaches `to_verify`, even if other tasks are still `in_progress`. This surfaces work for human review as early as possible.
 

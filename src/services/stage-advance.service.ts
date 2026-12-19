@@ -1,9 +1,9 @@
 // src/services/stage-advance.service.ts
 // Generic "human one-click stage-advance" framework.
 //
-// A stage-advance event is a human-initiated action on an Idea that (optionally
+// A stage-advance event is a human-initiated action on a Feature that (optionally
 // after a state transition) emits an activity whose sole purpose is to wake the
-// Idea's assigned daemon agent to drive the next AI-DLC stage. The pattern was
+// Feature's assigned daemon agent to drive the next AI-DLC stage. The pattern was
 // proved out by the Verify Elaborate button (`elaboration_verified`); this
 // module extracts the shared upstream half so every stage button runs one code
 // path: actor gate → company-scoped idea lookup → per-stage precondition →
@@ -61,7 +61,7 @@ export class StageAdvanceError extends Error {
   }
 }
 
-// The Idea row every stage sees. Kept to the fields the shared pipeline and
+// The Feature row every stage sees. Kept to the fields the shared pipeline and
 // the existing stage preconditions need; widen deliberately if a future stage
 // needs more.
 export interface StageAdvanceIdea {
@@ -96,7 +96,7 @@ export interface StageAdvanceDefinition {
   // "queue": the event succeeds regardless of daemon liveness — the wake is
   //   recovered by the reconnect notification-backfill (elaboration_verified).
   // "require_online": the event is wake-only and refuses to fire into the
-  //   void — the Idea's assignee agent must have an effectively-online daemon
+  //   void — the Feature's assignee agent must have an effectively-online daemon
   //   connection at call time (start_development).
   offlinePolicy: "queue" | "require_online";
 }
@@ -144,12 +144,12 @@ export async function executeStageAdvance(
     );
   }
 
-  // 2. Company-scoped lookup — a cross-company Idea reads as not-found, never
+  // 2. Company-scoped lookup — a cross-company Feature reads as not-found, never
   // disclosed.
   const idea = await prisma.idea.findFirst({
     where: { uuid: ideaUuid, companyUuid },
   });
-  if (!idea) throw new StageAdvanceError("IDEA_NOT_FOUND", "Idea not found");
+  if (!idea) throw new StageAdvanceError("IDEA_NOT_FOUND", "Feature not found");
 
   const ctx: StageAdvanceContext = {
     companyUuid,
@@ -224,12 +224,12 @@ export async function executeStageAdvance(
       if (ctx.idea.assigneeType === "agent_instance") {
         throw new StageAdvanceError(
           "INSTANCE_OFFLINE",
-          "The Idea is pinned to a daemon instance that no longer exists"
+          "The Feature is pinned to a daemon instance that no longer exists"
         );
       }
       throw new StageAdvanceError(
         "ASSIGNEE_NOT_AGENT",
-        "The Idea's assignee is not an agent — there is no daemon to wake"
+        "The Feature's assignee is not an agent — there is no daemon to wake"
       );
     }
 
@@ -248,7 +248,7 @@ export async function executeStageAdvance(
     ) {
       throw new StageAdvanceError(
         "INSTANCE_OFFLINE",
-        "The Idea is pinned to a daemon instance that has no online connection",
+        "The Feature is pinned to a daemon instance that has no online connection",
       );
     }
     if (

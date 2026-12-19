@@ -111,10 +111,10 @@ export async function moveIdeaPreviewAction(ideaUuid: string, targetProjectUuid:
     // for a no-op move.
     const idea = await getIdeaByUuid(auth.companyUuid, ideaUuid);
     if (!idea) {
-      return { success: false as const, error: "Idea not found" };
+      return { success: false as const, error: "Feature not found" };
     }
     if (idea.projectUuid === targetProjectUuid) {
-      return { success: false as const, error: "Idea is already in the target project" };
+      return { success: false as const, error: "Feature is already in the target project" };
     }
 
     const result = await moveIdeaPreview(auth.companyUuid, ideaUuid, targetProjectUuid);
@@ -171,7 +171,7 @@ export async function getTasksForProposalAction(
   return { success: true as const, data: tasks };
 }
 
-// Quick Tasks linked directly to the Idea (Task.ideaUuid) — shown alongside the
+// Quick Tasks linked directly to the Feature (Task.ideaUuid) — shown alongside the
 // approved proposals' tasks in the idea panel (link-quick-task-to-idea D8).
 export async function getTasksForIdeaAction(
   projectUuid: string,
@@ -195,10 +195,10 @@ export async function getTasksForIdeaAction(
   return { success: true as const, data: tasks };
 }
 
-// Aggregate `type="report"` Documents across an Idea's approved Proposals.
+// Aggregate `type="report"` Documents across a Feature's approved Proposals.
 // Server-side aggregation avoids the client doing N round-trips, and keeps
-// the Idea-level "reports" surface consistent regardless of how many
-// approved Proposals an Idea has.
+// the Feature-level "reports" surface consistent regardless of how many
+// approved Proposals a Feature has.
 export async function getReportsForIdeaAction(
   projectUuid: string,
   ideaUuid: string,
@@ -248,7 +248,7 @@ export async function getProjectsAndGroupsAction() {
   return { success: true as const, data: { projects, groups } };
 }
 
-// ===== Idea Lineage (single-parent forest) =====
+// ===== Feature Lineage (single-parent forest) =====
 
 // Set or clear an idea's lineage parent. parentUuid:null detaches.
 // Cycle / same-project / not-found validation lives in the service.
