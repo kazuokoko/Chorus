@@ -347,6 +347,31 @@ describe("ensureCompanyDefaultTemplate", () => {
     expect(result.uuid).toBe(templateUuid);
     expect(mockPrisma.workflowTemplate.create).not.toHaveBeenCalled();
   });
+
+  it("re-reads the winning default template after a unique-index race", async () => {
+    const winner = { uuid: templateUuid, companyUuid, isDefault: true };
+    mockPrisma.workflowTemplate.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(winner);
+    mockPrisma.$transaction.mockRejectedValueOnce(
+      Object.assign(new Error("unique constraint failed"), { code: "P2002" }),
+    );
+
+    const result = await ensureCompanyDefaultTemplate(companyUuid);
+
+    expect(result).toBe(winner);
+    expect(mockPrisma.workflowTemplate.create).not.toHaveBeenCalled();
+  });
+
+  it("rethrows unique-template errors when no default winner is visible", async () => {
+    const error = Object.assign(new Error("unique constraint failed"), { code: "P2002" });
+    mockPrisma.workflowTemplate.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null);
+    mockPrisma.$transaction.mockRejectedValueOnce(error);
+
+    await expect(ensureCompanyDefaultTemplate(companyUuid)).rejects.toBe(error);
+  });
 });
 
 describe("ensureProjectWorkflowConfig", () => {

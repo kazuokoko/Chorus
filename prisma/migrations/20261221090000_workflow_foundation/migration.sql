@@ -130,6 +130,7 @@ ALTER TABLE "Task" ADD COLUMN "workflowStatusUuid" TEXT;
 -- CreateIndex
 CREATE UNIQUE INDEX "WorkflowTemplate_uuid_key" ON "WorkflowTemplate"("uuid");
 CREATE INDEX "WorkflowTemplate_companyUuid_idx" ON "WorkflowTemplate"("companyUuid");
+CREATE UNIQUE INDEX "WorkflowTemplate_companyUuid_isDefault_key" ON "WorkflowTemplate"("companyUuid") WHERE "isDefault" = true;
 
 -- CreateIndex
 CREATE UNIQUE INDEX "WorkflowStatus_uuid_key" ON "WorkflowStatus"("uuid");

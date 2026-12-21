@@ -23,6 +23,15 @@ import { prisma } from "@/lib/prisma";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
 
+function isUniqueConstraintError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "P2002"
+  );
+}
+
 // ===== Constants =====
 
 export const WORKFLOW_SCOPE_TYPES = ["template", "project"] as const;
@@ -332,7 +341,8 @@ export async function ensureCompanyDefaultTemplate(
   });
   if (existing) return existing;
 
-  return db.$transaction(async (tx: Db) => {
+  try {
+    return await db.$transaction(async (tx: Db) => {
     // Re-check inside the transaction to stay idempotent under concurrency.
     const inside = await tx.workflowTemplate.findFirst({
       where: { companyUuid, isDefault: true },
@@ -390,7 +400,16 @@ export async function ensureCompanyDefaultTemplate(
     }
 
     return template;
-  });
+    });
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      const winner = await db.workflowTemplate.findFirst({
+        where: { companyUuid, isDefault: true },
+      });
+      if (winner) return winner;
+    }
+    throw error;
+  }
 }
 
 /**
