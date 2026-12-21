@@ -13,3 +13,4 @@ export * as assignmentService from "./assignment.service";
 export * as elaborationService from "./elaboration.service";
 export * as referenceArtifactService from "./reference-artifact.service";
 export * as workflowService from "./workflow.service";
+export * as workflowTemplateService from "./workflow-template.service";

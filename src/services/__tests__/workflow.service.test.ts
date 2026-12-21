@@ -31,6 +31,7 @@ const mockPrisma = vi.hoisted(() => {
     task: {
       findMany: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
     },
     $transaction: vi.fn(),
   };
@@ -106,6 +107,7 @@ function seedTemplateTransitions(statuses: ReturnType<typeof seedTemplateStatuse
 beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) => fn(mockPrisma));
+  mockPrisma.task.updateMany.mockResolvedValue({ count: 0 });
 });
 
 // ===== Pure invariant validation =====
@@ -526,6 +528,17 @@ describe("materializeProjectOverride", () => {
     expect(mockPrisma.workflowStatusAgentBinding.update).toHaveBeenCalledWith({
       where: { uuid: "binding-1" },
       data: { statusUuid: "copy-status-0" },
+    });
+
+    // Tasks are re-keyed onto the project-scoped copies in the same
+    // transaction; override projects must not retain template status references.
+    expect(mockPrisma.task.updateMany).toHaveBeenCalledWith({
+      where: { companyUuid, projectUuid, workflowStatusUuid: templateStatuses[0].uuid },
+      data: { workflowStatusUuid: "copy-status-0" },
+    });
+    expect(mockPrisma.task.updateMany).toHaveBeenCalledWith({
+      where: { companyUuid, projectUuid, workflowStatusUuid: templateStatuses[1].uuid },
+      data: { workflowStatusUuid: "copy-status-1" },
     });
 
     // Provenance: mode flips to override with captured template revision.

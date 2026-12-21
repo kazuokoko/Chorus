@@ -120,6 +120,9 @@ const NON_PROJECT_ROUTES: Record<string, string> = {
   "src/app/api/projects/route.ts": "project list (listings task) + create (creator auto-admin, access core)",
   "src/app/api/search/route.ts": "multi-project — service-layer filtering (listings task)",
   "src/app/api/session/route.ts": "auth session",
+  "src/app/api/settings/workflow-template/route.ts": "workspace workflow template — tenant-scoped, human workspace-admin mutation gate, no project authority",
+  "src/app/api/settings/workflow-template/statuses/[statusUuid]/route.ts": "workspace workflow template status — tenant-scoped, human workspace-admin mutation gate, no project authority",
+  "src/app/api/settings/workflow-template/statuses/[statusUuid]/archive/route.ts": "workspace workflow template status archive — tenant-scoped, human workspace-admin mutation gate, no project authority",
   "src/app/api/sessions/[uuid]/route.ts": "agent session (owner-scoped)",
 };
 
