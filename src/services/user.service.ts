@@ -4,9 +4,31 @@
 
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/lib/api-handler";
+import { hasLocalCredential, hasTrustedOidcIdentity, isSyntheticOidcSub } from "@/services/credential-primitives";
 
-function rejectManagedAccount(user: { authType?: string; status?: string; deletedAt?: Date | null } | null) {
-  if (user && (user.authType === "local" || user.deletedAt || (user.status && user.status !== "active"))) {
+function rejectIneligibleOidcAccount(user: { oidcSub?: string | null; authType?: string; status?: string; deletedAt?: Date | null } | null) {
+  if (user && (!hasTrustedOidcIdentity(user) || user.deletedAt || (user.status && user.status !== "active"))) {
+    throw new ApiError("UNAUTHORIZED", "Invalid credentials", 401);
+  }
+}
+
+function rejectEmailLinkTarget(user: { oidcSub?: string | null; authType?: string; status?: string; deletedAt?: Date | null } | null) {
+  if (!user) return;
+  const isLocalOnly =
+    user.authType === "local" ||
+    (typeof user.oidcSub === "string" && user.oidcSub.startsWith("local_"));
+  if (isLocalOnly || user.deletedAt || (user.status && user.status !== "active")) {
+    throw new ApiError("UNAUTHORIZED", "Invalid credentials", 401);
+  }
+}
+
+function rejectManagedDefaultAccount(user: { authType?: string; localCredentialEnabled?: boolean; status?: string; deletedAt?: Date | null } | null) {
+  if (
+    user &&
+    (hasLocalCredential({ authType: user.authType ?? "oidc", localCredentialEnabled: Boolean(user.localCredentialEnabled) }) ||
+      user.deletedAt ||
+      (user.status && user.status !== "active"))
+  ) {
     throw new ApiError("UNAUTHORIZED", "Invalid credentials", 401);
   }
 }
@@ -46,8 +68,16 @@ async function syncOidcName(userId: number, companyUuid: string, name: string | 
 // Find or create user by OIDC subject
 export async function findOrCreateUserByOidc(input: OidcUserInput) {
   const { oidcSub, email, name, companyUuid } = input;
-  const companyState = await prisma.company.findFirst({ where: { uuid: companyUuid }, select: { localAuthEnabled: true } });
-  if (!companyState || companyState.localAuthEnabled) throw new ApiError("UNAUTHORIZED", "Invalid credentials", 401);
+  if (!oidcSub || isSyntheticOidcSub(oidcSub) || oidcSub.startsWith("default_")) {
+    throw new ApiError("UNAUTHORIZED", "Invalid credentials", 401);
+  }
+  const companyState = await prisma.company.findFirst({
+    where: { uuid: companyUuid },
+    select: { oidcEnabled: true, localAuthEnabled: true },
+  });
+  if (!companyState || !companyState.oidcEnabled) {
+    throw new ApiError("UNAUTHORIZED", "Invalid credentials", 401);
+  }
 
   // First try to find existing user by OIDC subject in this company
   const user = await prisma.user.findFirst({
@@ -76,7 +106,7 @@ export async function findOrCreateUserByOidc(input: OidcUserInput) {
   });
 
   if (user) {
-    rejectManagedAccount(user);
+    rejectIneligibleOidcAccount(user);
     // Update user info if changed
     if (user.email !== email) {
       await prisma.user.update({
@@ -114,7 +144,7 @@ export async function findOrCreateUserByOidc(input: OidcUserInput) {
   });
 
   if (existingByEmail) {
-    rejectManagedAccount(existingByEmail);
+    rejectEmailLinkTarget(existingByEmail);
     // Link OIDC subject to existing user
     await prisma.user.update({
       where: { id: existingByEmail.id },
@@ -209,7 +239,7 @@ export async function findOrCreateDefaultUser(email: string) {
   }
 
   const existing = await prisma.user.findFirst({ where: { companyUuid: company.uuid, OR: [{ email: { equals: email, mode: "insensitive" } }, { oidcSub: `default_${email.toLowerCase()}` }] } });
-  rejectManagedAccount(existing);
+  rejectManagedDefaultAccount(existing);
   const oidcSub = `default_${email.toLowerCase()}`;
   const userSelect = {
     id: true,

@@ -59,7 +59,34 @@ describe("POST /api/auth/identify local discovery", () => {
     mockLocalMatches.mockResolvedValue([{ company: { uuid: 'local-a', name: 'Local A' } }]);
     const res = await POST(makeRequest({ identifier: ' ALICE ' }), emptyCtx);
     expect((await res.json()).data).toEqual({ type: 'local', company: { uuid: 'local-a', name: 'Local A' } });
-    expect(mockLocalMatches).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ username: 'alice', authType: 'local', deletedAt: null, status: { not: 'deleted' }, company: { localAuthEnabled: true, oidcEnabled: false } }), select: { company: { select: { uuid: true, name: true } } } }));
+    expect(mockLocalMatches).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ username: 'alice', OR: [{ authType: 'local' }, { localCredentialEnabled: true }], deletedAt: null, status: { not: 'deleted' }, company: { localAuthEnabled: true } }), select: { company: { select: { uuid: true, name: true } } } }));
+    expect(mockGetCandidateCompaniesForEmail).not.toHaveBeenCalled();
+  });
+  it("returns distinct OIDC and local choices for the same mixed company without leaking account details", async () => {
+    mockGetCandidateCompaniesForEmail.mockResolvedValue([companyA]);
+    mockLocalMatches.mockResolvedValue([{ company: { uuid: companyA.uuid, name: companyA.name } }]);
+    const res = await POST(makeRequest({ identifier: 'alice@acme.com' }), emptyCtx);
+    const data = (await res.json()).data;
+    expect(res.status).toBe(200);
+    expect(data).toEqual({
+      type: 'multi_role',
+      roles: [
+        { kind: 'oidc', company: companyA },
+        { kind: 'local', company: { uuid: companyA.uuid, name: companyA.name } },
+      ],
+    });
+    expect(JSON.stringify(data)).not.toMatch(/workspaceAdmin|sessionVersion|status|password|passwordChangeRequiredAt|userUuid/);
+  });
+  it("offers only OIDC in a mixed company for an email without a local credential", async () => {
+    mockGetCandidateCompaniesForEmail.mockResolvedValue([companyA]);
+    mockLocalMatches.mockResolvedValue([]);
+    const res = await POST(makeRequest({ identifier: 'oidc-only@acme.com' }), emptyCtx);
+    expect((await res.json()).data).toEqual({ type: 'oidc', company: companyA });
+  });
+  it("offers only local in a mixed company when discovering by username", async () => {
+    mockLocalMatches.mockResolvedValue([{ company: { uuid: companyA.uuid, name: companyA.name } }]);
+    const res = await POST(makeRequest({ identifier: 'alice-mixed' }), emptyCtx);
+    expect((await res.json()).data).toEqual({ type: 'local', company: { uuid: companyA.uuid, name: companyA.name } });
     expect(mockGetCandidateCompaniesForEmail).not.toHaveBeenCalled();
   });
   it("deduplicates local matches and combines them with all existing email login paths", async () => {

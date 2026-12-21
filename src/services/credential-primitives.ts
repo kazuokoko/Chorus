@@ -183,3 +183,93 @@ export function isSyntheticOidcSub(oidcSub: string): boolean {
 export function generateLocalSyntheticOidcSub(): string {
   return `local_${randomUUID()}`;
 }
+
+// True when the user has a trusted external OIDC subject (neither a synthetic
+// local/pre-provision placeholder nor a dev default-auth subject). Falls back
+// to `authType !== "local"` when callers select partial user rows without oidcSub.
+export function hasTrustedOidcIdentity(
+  user: { oidcSub?: string | null; authType?: string },
+): boolean {
+  if (typeof user.oidcSub === "string" && user.oidcSub.length > 0) {
+    return !isSyntheticOidcSub(user.oidcSub) && !user.oidcSub.startsWith("default_");
+  }
+  return user.authType !== "local";
+}
+
+// Central owner-eligibility check shared by API-key validation and SSE lease
+// renewal. Owners must be active, undeleted, and in the same company. Pure-local
+// owners require company localAuthEnabled; mixed owners remain eligible while
+// either localAuthEnabled or oidcEnabled is active.
+export function isOwnerAccountEligible(
+  owner: {
+    companyUuid: string;
+    deletedAt: Date | null;
+    status: string;
+    authType: string;
+    localCredentialEnabled?: boolean;
+    oidcSub?: string | null;
+    company: { localAuthEnabled: boolean; oidcEnabled: boolean };
+  } | null,
+  companyUuid: string,
+): boolean {
+  if (!owner || owner.companyUuid !== companyUuid || owner.deletedAt || owner.status !== "active") {
+    return false;
+  }
+  const local = hasLocalCredential({
+    authType: owner.authType,
+    localCredentialEnabled: Boolean(owner.localCredentialEnabled),
+  });
+  if (!local) return true;
+  const hasRealOidc =
+    typeof owner.oidcSub === "string" &&
+    owner.oidcSub.length > 0 &&
+    !isSyntheticOidcSub(owner.oidcSub) &&
+    !owner.oidcSub.startsWith("default_");
+  if (hasRealOidc) {
+    return owner.company.localAuthEnabled || owner.company.oidcEnabled;
+  }
+  return owner.company.localAuthEnabled;
+}
+
+// --- Forced rotation & password-change completion ----------------------------
+
+// Mark a local-credential user for forced password rotation inside a locked
+// company transaction: sets passwordChangeRequiredAt, increments sessionVersion
+// (invalidating all normal sessions), and revokes outstanding credential tokens.
+// Callers must publish `publishAccountAccessChanged` after the transaction commits.
+export async function forceLocalPasswordRotation(
+  tx: CredentialTx,
+  user: Pick<User, "uuid" | "companyUuid" | "authType" | "localCredentialEnabled" | "status" | "deletedAt" | "passwordHash">,
+) {
+  if (!hasLocalCredential(user) || user.deletedAt || user.status !== "active" || !user.passwordHash) {
+    throw invalidCredentialInput("Forced password rotation requires an active user with a local password");
+  }
+  const updated = await incrementUserSessionVersion(tx, user.uuid, {
+    passwordChangeRequiredAt: new Date(),
+  });
+  await revokeUserCredentialTokens(tx, user.companyUuid, user.uuid);
+  return updated;
+}
+
+// Complete a local password change (self-service or forced rotation) inside a
+// locked company transaction: validates & hashes the new password using the
+// shared bcrypt policy, clears passwordChangeRequiredAt, increments
+// sessionVersion (invalidating older normal and restricted sessions), and
+// revokes outstanding credential tokens.
+export async function completeLocalPasswordChange(
+  tx: CredentialTx,
+  user: Pick<User, "uuid" | "companyUuid" | "authType" | "localCredentialEnabled" | "status" | "deletedAt" | "passwordHash">,
+  newPassword: string,
+) {
+  if (!hasLocalCredential(user) || user.deletedAt || user.status !== "active" || !user.passwordHash) {
+    throw invalidCredentialInput("Password change requires an active user with a local password");
+  }
+  validateLocalPassword(newPassword);
+  const passwordHash = await hashLocalPassword(newPassword);
+  const updated = await incrementUserSessionVersion(tx, user.uuid, {
+    passwordHash,
+    passwordChangeRequiredAt: null,
+  });
+  await revokeUserCredentialTokens(tx, user.companyUuid, user.uuid);
+  return updated;
+}
