@@ -11,6 +11,9 @@
 //   ACCOUNT_MGMT_TEST_DATABASE_URL     disposable DB URL (localhost, port not 5433/5435)
 //   ACCOUNT_MGMT_TEST_ADMIN_EMAIL      Superadmin email (SUPER_ADMIN_EMAIL)
 //   ACCOUNT_MGMT_TEST_ADMIN_PASSWORD   Superadmin password matching the env bcrypt hash
+// This script is a CLI verification harness: its console PASS/summary output
+// IS its evidence stream, so no-console is intentionally disabled file-wide.
+/* eslint-disable no-console */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import pg from "pg";
@@ -187,7 +190,7 @@ try {
   check("non-Superadmin member rejected on admin account routes (401 unauthenticated-as-Superadmin)", (await api(`/api/admin/companies/${a.company.uuid}/accounts/users`, { cookie: fullLogin.cookie })).status === 401);
   check("anonymous caller rejected on admin account routes (401)", (await api(`/api/admin/companies/${a.company.uuid}/accounts/users`)).status === 401);
   check("cross-company account access denied (404)", (await api(`/api/admin/companies/${a.company.uuid}/accounts/users/${oidcAccount.json.data.user.uuid}`, { method: "PATCH", cookie: adminCookie, body: { name: "nope" } })).status === 404);
-  check("deleted-account detail lookup denied (404 path check later)", true);
+
   const invCreated = await api(`/api/admin/companies/${a.company.uuid}/accounts/users`, { method: "POST", cookie: adminCookie, body: { authType: "local", username: `inv-${suffix}`, email: `inv-${suffix}@e2e.local` } });
   check("invited account provisioned for direct-activation test", invCreated.status === 200);
   const invitedUuid = (await api(`/api/admin/companies/${a.company.uuid}/accounts/users?kind=local&pageSize=50`, { cookie: adminCookie })).json.data.find((u) => u.username === `inv-${suffix}`).uuid;
@@ -228,7 +231,8 @@ try {
   const foreignAgent = await api(`/api/admin/companies/${b.company.uuid}/accounts/agents`, { method: "POST", cookie: adminCookie, body: { name: `foreign-${suffix}`, ownerUuid: rootA.uuid } });
   check("agent owner from another company denied (400)", foreignAgent.status === 400);
   const keyIssue = await api(`/api/admin/companies/${a.company.uuid}/accounts/api-keys`, { method: "POST", cookie: adminCookie, body: { agentUuid, name: `acm-key-${suffix}` } });
-  check("Superadmin issues API key (raw shown once)", keyIssue.status === 200 && /^[A-Za-z0-9_-]{20,}$/.test(keyIssue.json.data.key) && keyIssue.json.data.prefix);
+  // Project key format (src/lib/api-key.ts): "cho_" + 43-char base64url body.
+  check("Superadmin issues API key (raw shown once, cho_ prefix)", keyIssue.status === 200 && /^cho_[A-Za-z0-9_-]{43}$/.test(keyIssue.json.data.key) && keyIssue.json.data.prefix);
   check("key issuance carries no-store + no-referrer", keyIssue.noStore && keyIssue.noReferrer);
   const rawKey = keyIssue.json.data.key;
   const keyList = await api(`/api/admin/companies/${a.company.uuid}/accounts/api-keys?agentUuid=${agentUuid}`, { cookie: adminCookie });
@@ -254,7 +258,7 @@ try {
   check("agent created under ordinary (non-admin) owner", ownerAgent.status === 200);
   const ownerAgentUuid = ownerAgent.json.data.uuid;
   const ownerKey = await api(`/api/admin/companies/${a.company.uuid}/accounts/api-keys`, { method: "POST", cookie: adminCookie, body: { agentUuid: ownerAgentUuid, name: `owner-key-${suffix}` } });
-  check("API key issued for owner agent", ownerKey.status === 200 && /^[A-Za-z0-9_-]{20,}$/.test(ownerKey.json.data.key));
+  check("API key issued for owner agent", ownerKey.status === 200 && /^cho_[A-Za-z0-9_-]{43}$/.test(ownerKey.json.data.key));
   check("owner-agent key authenticates while owner is active", (await api("/api/projects", { key: ownerKey.json.data.key })).status === 200);
   check("agent owner disabled via account PATCH", (await api(`/api/admin/companies/${a.company.uuid}/accounts/users/${ownerUuid}`, { method: "PATCH", cookie: adminCookie, body: { status: "disabled" } })).status === 200);
   check("owner-disabled agent key denied on REST (401)", (await api("/api/projects", { key: ownerKey.json.data.key })).status === 401);

@@ -38,6 +38,9 @@ const adminPassword = process.env.ACCOUNT_MGMT_TEST_ADMIN_PASSWORD;
 assert(adminEmail && adminPassword, "Explicit test administrator credentials required");
 mkdirSync(screenshotDir, { recursive: true });
 
+// This script is a CLI verification harness: its console PASS/SHOT/summary
+// output IS its evidence stream, so no-console is intentionally disabled file-wide.
+/* eslint-disable no-console */
 const require = createRequire(import.meta.url);
 const playwrightModule = process.env.ACCOUNT_MGMT_PLAYWRIGHT_MODULE || process.env.CHORUS_SECURITY_PLAYWRIGHT_MODULE || "playwright";
 let playwright;
@@ -232,8 +235,9 @@ try {
       }
       async function shot(page, label, mask = []) {
         await settleTheme(page);
-        await page.screenshot({ path: join(screenshotDir, `acm-${label}-${lang}-${theme}.png`), fullPage: true, mask });
+        // Leak-check BEFORE writing the file so a secret never lands on disk.
         await assertNoSecrets(page, label);
+        await page.screenshot({ path: join(screenshotDir, `acm-${label}-${lang}-${theme}.png`), fullPage: true, mask });
         shotCount++;
         console.log(`SHOT acm-${label}-${lang}-${theme}.png`);
       }
