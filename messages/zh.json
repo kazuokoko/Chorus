@@ -426,6 +426,175 @@
       "stateChanged": "邀请已改变或管理员已激活。请关闭对话框并刷新后重试。",
       "revoked": "邀请已撤销，现在可以邀请替代管理员。",
       "issued": "邀请已生成，请复制链接并仅发送给指定管理员。"
+    },
+    "accountManagement": {
+      "tabs": {
+        "users": "用户",
+        "agents": "智能体",
+        "apiKeys": "API 密钥"
+      },
+      "common": {
+        "loading": "加载中…",
+        "saving": "保存中…",
+        "working": "处理中…",
+        "cancel": "取消",
+        "confirm": "确认",
+        "yes": "是",
+        "no": "否",
+        "create": "创建",
+        "save": "保存",
+        "previous": "上一页",
+        "next": "下一页",
+        "pageIndicator": "第 {page} 页，共 {total} 页"
+      },
+      "errors": {
+        "network": "网络错误，请重试。"
+      },
+      "credentialLink": {
+        "title": "凭据链接",
+        "description": "请将此{purpose}链接发送给用户。该链接只能使用一次并会自动过期。",
+        "purposeInvite": "邀请",
+        "purposeReset": "密码重置",
+        "inputLabel": "链接",
+        "copy": "复制链接",
+        "expiresAt": "过期时间：{time}",
+        "invalidLink": "服务器返回的凭据链接无效。",
+        "copySuccess": "链接已复制到剪贴板。",
+        "copyFailed": "无法自动复制，请选中链接后手动复制。"
+      },
+      "authMode": {
+        "title": "认证模式",
+        "description": "控制本公司成员的登录方式。本地认证与 OIDC 认证可独立启用。",
+        "localLabel": "本地认证",
+        "localHint": "允许使用由 Chorus 管理的邮箱/密码账户登录。",
+        "oidcLabel": "OIDC 认证",
+        "oidcHint": "允许通过外部 OIDC 提供商登录。",
+        "issuerLabel": "OIDC 颁发者 URL",
+        "clientIdLabel": "OIDC 客户端 ID",
+        "saveConfig": "保存 OIDC 配置",
+        "saved": "设置已保存。"
+      },
+      "users": {
+        "title": "用户",
+        "create": "邀请用户",
+        "createDialogTitle": "创建账户",
+        "createDialogDescription": "为本公司创建本地账户或预置 OIDC 账户。",
+        "empty": "未找到用户。",
+        "noName": "（未命名）",
+        "authTypeLabel": "账户类型",
+        "usernameLabel": "用户名",
+        "emailLabel": "邮箱",
+        "nameLabel": "显示名称",
+        "workspaceAdminLabel": "工作区管理员",
+        "oidcPreprovisionHint": "OIDC 账户将在首次登录时自动激活，无需设置密码。",
+        "oidcProfileOnlyHint": "OIDC 账户的用户名和邮箱由身份提供商管理。",
+        "editDialogTitle": "编辑 {name}",
+        "editDialogDescription": "更新此账户的资料字段。",
+        "removeTitle": "移除账户",
+        "removeDescription": "确定要永久移除账户 {name} 吗？此操作无法撤销。",
+        "passwordChangeRequired": "需要更改密码",
+        "filters": {
+          "kind": "类型",
+          "status": "状态",
+          "allKinds": "全部类型",
+          "local": "本地",
+          "oidc": "OIDC",
+          "allStatuses": "全部状态",
+          "invited": "已邀请",
+          "active": "活跃",
+          "disabled": "已停用"
+        },
+        "statuses": {
+          "invited": "已邀请",
+          "active": "活跃",
+          "disabled": "已停用",
+          "deleted": "已删除"
+        },
+        "columns": {
+          "name": "名称",
+          "username": "用户名",
+          "email": "邮箱",
+          "kind": "类型",
+          "status": "状态",
+          "workspaceAdmin": "工作区管理员",
+          "createdAt": "创建时间",
+          "actions": "操作"
+        },
+        "actions": {
+          "edit": "编辑",
+          "invite": "发送邀请",
+          "resetPassword": "重置密码",
+          "forcePasswordChange": "强制更改密码",
+          "enable": "启用",
+          "disable": "停用",
+          "remove": "移除"
+        }
+      },
+      "agents": {
+        "title": "智能体",
+        "create": "创建智能体",
+        "empty": "未找到智能体。",
+        "createDialogTitle": "创建智能体",
+        "editDialogTitle": "编辑 {name}",
+        "dialogDescription": "配置智能体的资料、所有者、角色和权限。",
+        "nameLabel": "名称",
+        "ownerLabel": "所有者",
+        "noOwner": "（无所有者）",
+        "personaLabel": "人格设定",
+        "systemPromptLabel": "系统提示词",
+        "deleteTitle": "删除智能体",
+        "deleteDescription": "确定要永久删除智能体 {name} 吗？此操作无法撤销。",
+        "columns": {
+          "name": "名称",
+          "roles": "角色",
+          "owner": "所有者",
+          "lastActive": "最后活跃",
+          "createdAt": "创建时间",
+          "actions": "操作"
+        },
+        "actions": {
+          "edit": "编辑",
+          "delete": "删除"
+        }
+      },
+      "apiKeys": {
+        "title": "API 密钥",
+        "create": "签发密钥",
+        "createDialogTitle": "签发 API 密钥",
+        "createDialogDescription": "为智能体签发新的 API 密钥。原始密钥仅在签发时显示一次。",
+        "agentLabel": "智能体",
+        "nameLabel": "名称",
+        "expiresAtLabel": "过期时间",
+        "expiresHint": "留空表示密钥永不过期。",
+        "empty": "未找到 API 密钥。",
+        "filters": {
+          "agent": "智能体",
+          "allAgents": "全部智能体"
+        },
+        "columns": {
+          "prefix": "前缀",
+          "name": "名称",
+          "agent": "智能体",
+          "lastUsed": "最后使用",
+          "expiresAt": "过期时间",
+          "createdAt": "创建时间"
+        },
+        "actions": {
+          "edit": "编辑",
+          "revoke": "吊销"
+        },
+        "editDialogTitle": "编辑密钥 {name}",
+        "editDialogDescription": "更新密钥名称和过期时间。密钥材料绝不会显示。",
+        "revealTitle": "API 密钥已签发",
+        "revealDescription": "请立即复制密钥 — 它将不再显示。",
+        "revealKeyLabel": "原始密钥",
+        "copyKey": "复制密钥",
+        "copySuccess": "密钥已复制到剪贴板。",
+        "copyFailed": "无法自动复制，请选中密钥后手动复制。",
+        "revealClose": "完成",
+        "revokeTitle": "吊销 API 密钥",
+        "revokeDescription": "确定要吊销智能体 {agentName} 的密钥 {name} 吗？使用该密钥的请求将立即失败。"
+      }
     }
   },
   "dashboard": {
