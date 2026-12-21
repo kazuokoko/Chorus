@@ -21,12 +21,10 @@ export const POST = withErrorHandler<{ statusUuid: string }>(
     const { statusUuid } = await context.params;
     let migrationTargetUuid: string | null = null;
     if (request.headers.get("content-type")?.includes("application/json")) {
-      try {
-        const body = await parseBody<{ migrationTargetUuid?: string }>(request);
-        migrationTargetUuid = body.migrationTargetUuid ?? null;
-      } catch {
-        migrationTargetUuid = null;
-      }
+      // Malformed JSON must surface the normal 400 bad-body contract from
+      // parseBody rather than silently degrading to "no migration target".
+      const body = await parseBody<{ migrationTargetUuid?: string }>(request);
+      migrationTargetUuid = body.migrationTargetUuid ?? null;
     }
 
     try {

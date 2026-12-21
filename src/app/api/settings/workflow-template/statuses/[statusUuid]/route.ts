@@ -24,12 +24,11 @@ export const DELETE = withErrorHandler<{ statusUuid: string }>(
     const url = new URL(request.url);
     let migrationTargetUuid = url.searchParams.get("migrationTargetUuid");
     if (!migrationTargetUuid && request.headers.get("content-type")?.includes("application/json")) {
-      try {
-        const body = await parseBody<{ migrationTargetUuid?: string }>(request);
-        migrationTargetUuid = body.migrationTargetUuid ?? null;
-      } catch {
-        migrationTargetUuid = null;
-      }
+      // Malformed JSON must surface the normal 400 bad-body contract from
+      // parseBody rather than silently degrading to "no migration target"
+      // (which could block or misroute an in-use deletion).
+      const body = await parseBody<{ migrationTargetUuid?: string }>(request);
+      migrationTargetUuid = body.migrationTargetUuid ?? null;
     }
 
     try {

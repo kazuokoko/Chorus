@@ -80,6 +80,12 @@ describe("WorkflowTemplateSettings", () => {
       if (url === "/api/settings/workflow-template") {
         return jsonResponse({ success: true, data: templateDetail });
       }
+      if (url === "/api/auth/me") {
+        return jsonResponse({
+          success: true,
+          data: { user: { workspaceAdmin: true }, company: {} },
+        });
+      }
       return jsonResponse({ success: true, data: {} });
     });
     Element.prototype.hasPointerCapture = Element.prototype.hasPointerCapture ?? vi.fn();
@@ -101,6 +107,10 @@ describe("WorkflowTemplateSettings", () => {
     expect(screen.getByText("todo → in_progress")).toBeInTheDocument();
     expect(screen.getByText("Agent allowed")).toBeInTheDocument();
     expect(screen.getByText("Save template")).toBeInTheDocument();
+    const swatch = document.querySelector(".wf-status-swatch") as HTMLElement | null;
+    expect(swatch).not.toBeNull();
+    expect(swatch?.style.getPropertyValue("--swatch")).toBe("#6B7280");
+    expect(swatch?.style.getPropertyValue("--swatch-dark")).not.toBe("");
   });
 
   it("renders localized Chinese copy", async () => {
@@ -118,6 +128,23 @@ describe("WorkflowTemplateSettings", () => {
     render(<WorkflowTemplateSettings canManage={false} />);
     expect(await screen.findByText("Workflow template")).toBeInTheDocument();
     expect(screen.queryByText("Save template")).not.toBeInTheDocument();
+    expect(screen.queryByText("Add status")).not.toBeInTheDocument();
+  });
+
+  it("hides management controls for a non-admin workspace user even when canManage is true", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/auth/me") {
+        return jsonResponse({
+          success: true,
+          data: { user: { workspaceAdmin: false }, company: {} },
+        });
+      }
+      return jsonResponse({ success: true, data: templateDetail });
+    });
+    render(<WorkflowTemplateSettings canManage />);
+    expect(await screen.findByText("Workflow template")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Save template")).not.toBeInTheDocument());
     expect(screen.queryByText("Add status")).not.toBeInTheDocument();
   });
 

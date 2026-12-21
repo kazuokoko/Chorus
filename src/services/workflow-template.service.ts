@@ -43,6 +43,53 @@ export class TemplateStatusInUseError extends Error {
   }
 }
 
+// ===== Inherit-scope resolution =====
+
+/**
+ * Projects in mode=override own project-scoped copies and must NEVER be
+ * mutated by company-template operations. Every project without an override
+ * config row is effectively inheriting: wave-1 lazy resolution
+ * (ensureProjectWorkflowConfig) materializes missing configs in inherit
+ * mode, so absence of an override row means the project reads the live
+ * template. Usage discovery, task migration, binding migration and audit
+ * grouping are therefore scoped to projects NOT in this override set.
+ */
+export async function listOverrideProjectUuids(companyUuid: string, db: Db): Promise<string[]> {
+  const rows = await db.projectWorkflowConfig.findMany({
+    where: { companyUuid, mode: "override" },
+    select: { projectUuid: true },
+  });
+  return rows.map((r: { projectUuid: string }) => r.projectUuid);
+}
+
+// ===== Migration target compatibility =====
+
+/**
+ * Migration moves tasks between workflow statuses without touching
+ * Task.status (the core lifecycle plane is synchronized by the transition
+ * engine, which is a separate task). To keep the two planes from diverging,
+ * a migration target must be lifecycle-compatible with the source: same
+ * lifecycleCategory and same enterCoreStatus. Moving a task across
+ * categories (e.g. in_progress -> done) would silently re-classify its
+ * board state while its core lifecycle still says in_progress, so such
+ * targets are rejected.
+ */
+export function assertLifecycleCompatibleTarget(
+  source: { key?: string; lifecycleCategory: string; enterCoreStatus?: string | null },
+  target: { key?: string; lifecycleCategory: string; enterCoreStatus?: string | null },
+): void {
+  if (
+    source.lifecycleCategory !== target.lifecycleCategory ||
+    (source.enterCoreStatus ?? null) !== (target.enterCoreStatus ?? null)
+  ) {
+    throw new WorkflowValidationError(
+      "incompatible_migration_target",
+      `Migration target must be lifecycle-compatible with the source status (same lifecycleCategory and enterCoreStatus): ` +
+        `"${source.key ?? "source"}" (${source.lifecycleCategory}) cannot migrate to "${target.key ?? "target"}" (${target.lifecycleCategory})`,
+    );
+  }
+}
+
 // ===== Input types =====
 
 export interface TemplateStatusInput {
@@ -202,10 +249,17 @@ async function countStatusUsage(
   tx: Db,
   companyUuid: string,
   statusUuid: string,
+  overrideProjectUuids: string[],
 ): Promise<{ total: number; perProject: UsageRow[] }> {
   const grouped = await tx.task.groupBy({
     by: ["projectUuid"],
-    where: { companyUuid, workflowStatusUuid: statusUuid },
+    where: {
+      companyUuid,
+      workflowStatusUuid: statusUuid,
+      // Only effectively-inheriting projects read template status rows;
+      // override projects must never be mutated by template operations.
+      projectUuid: { notIn: overrideProjectUuids },
+    },
     _count: { _all: true },
   });
   const perProject: UsageRow[] = grouped.map((g: { projectUuid: string; _count: { _all: number } }) => ({
@@ -234,13 +288,27 @@ async function migrateStatusUsage(
     toKey: string;
     actorType: string;
     actorUuid: string;
+    overrideProjectUuids: string[];
+    // Post-commit publish callbacks for the audited activity rows are
+    // collected here and invoked by the caller AFTER the transaction commits
+    // (listeners read through the global client, so firing them inside the
+    // transaction would race the commit).
+    publishQueue: Array<() => void>;
   },
 ): Promise<MigrationSummary | null> {
-  const usage = await countStatusUsage(tx, companyUuid, params.fromStatusUuid);
+  const usage = await countStatusUsage(
+    tx, companyUuid, params.fromStatusUuid, params.overrideProjectUuids,
+  );
 
-  // Remap bindings keying the template status UUID (inheriting projects).
+  // Remap bindings keying the template status UUID (inheriting projects only —
+  // override-project bindings point at project-scoped copies and are never
+  // touched by template operations).
   const bindings = await tx.workflowStatusAgentBinding.findMany({
-    where: { companyUuid, statusUuid: params.fromStatusUuid },
+    where: {
+      companyUuid,
+      statusUuid: params.fromStatusUuid,
+      projectUuid: { notIn: params.overrideProjectUuids },
+    },
   });
   let bindingsRemapped = 0;
   let bindingsDropped = 0;
@@ -266,7 +334,6 @@ async function migrateStatusUsage(
 
   if (usage.total === 0 && bindings.length === 0) return null;
 
-  const publishes: Array<() => void> = [];
   for (const row of usage.perProject) {
     const result = await tx.task.updateMany({
       where: { companyUuid, projectUuid: row.projectUuid, workflowStatusUuid: params.fromStatusUuid },
@@ -288,7 +355,7 @@ async function migrateStatusUsage(
         tasksMigrated: count,
       },
     });
-    publishes.push(audited.publish);
+    params.publishQueue.push(audited.publish);
   }
 
   return {
@@ -329,11 +396,13 @@ export async function updateCompanyDefaultTemplate(
   }
 
   const migrations: MigrationSummary[] = [];
+  const publishQueue: Array<() => void> = [];
 
   // Lazy materialization manages its own transaction; run it before ours.
   const ensured = await ensureCompanyDefaultTemplate(companyUuid, actor.actorUuid, db);
 
   const result = await db.$transaction(async (tx: Db) => {
+    const overrideProjectUuids = await listOverrideProjectUuids(companyUuid, tx);
     const template = await tx.workflowTemplate.findFirst({
       where: { companyUuid, uuid: ensured.uuid },
     });
@@ -448,7 +517,7 @@ export async function updateCompanyDefaultTemplate(
 
     // Resolve migrations for removed statuses and apply them.
     for (const row of removed) {
-      const usage = await countStatusUsage(tx, companyUuid, row.uuid);
+      const usage = await countStatusUsage(tx, companyUuid, row.uuid, overrideProjectUuids);
       const targetRef = input.statusMigrations?.[row.uuid] ?? input.statusMigrations?.[row.key];
       if (usage.total > 0 && !targetRef) {
         throw new TemplateStatusInUseError(row.uuid, row.key, usage.total, usage.perProject.length);
@@ -462,6 +531,16 @@ export async function updateCompanyDefaultTemplate(
             `Migration target for status "${row.key}" is not part of the saved template`,
           );
         }
+        const targetInput = input.statuses.find(
+          (s) => uuidByKey.get(validateWorkflowKey(s.key)) === targetUuid,
+        );
+        if (targetInput) {
+          assertLifecycleCompatibleTarget(row, {
+            key: validateWorkflowKey(targetInput.key),
+            lifecycleCategory: targetInput.lifecycleCategory,
+            enterCoreStatus: targetInput.enterCoreStatus ?? null,
+          });
+        }
         const summary = await migrateStatusUsage(tx, companyUuid, {
           fromStatusUuid: row.uuid,
           fromKey: row.key,
@@ -469,13 +548,19 @@ export async function updateCompanyDefaultTemplate(
           toKey: finalStatuses.find((s) => s.uuid === targetUuid)?.key ?? targetRef,
           actorType: actor.actorType,
           actorUuid: actor.actorUuid,
+          overrideProjectUuids,
+          publishQueue,
         });
         if (summary) migrations.push(summary);
       } else {
-        // Unused: still drop dangling bindings so no project rows key a
-        // vanished template status.
+        // Unused: still drop dangling bindings in inheriting projects so no
+        // rows key a vanished template status. Override projects untouched.
         await tx.workflowStatusAgentBinding.deleteMany({
-          where: { companyUuid, statusUuid: row.uuid },
+          where: {
+            companyUuid,
+            statusUuid: row.uuid,
+            projectUuid: { notIn: overrideProjectUuids },
+          },
         });
       }
       // Edges touching the removed status vanish with the graph rewrite.
@@ -516,6 +601,9 @@ export async function updateCompanyDefaultTemplate(
 
     return { template: updatedTemplate };
   });
+
+  // Publish audited migration activities exactly once, after commit.
+  for (const publish of publishQueue) publish();
 
   const detail = await getCompanyDefaultTemplateDetail(companyUuid, db);
   return { ...detail, template: result.template, migrations };
@@ -588,10 +676,12 @@ export async function archiveTemplateStatus(
   db: Db = prisma,
 ) {
   let migration: MigrationSummary | null = null;
+  const publishQueue: Array<() => void> = [];
 
   const template = await ensureCompanyDefaultTemplate(companyUuid, null, db);
 
   const result = await db.$transaction(async (tx: Db) => {
+    const overrideProjectUuids = await listOverrideProjectUuids(companyUuid, tx);
     const status = await resolveTemplateStatus(companyUuid, statusUuid, template.uuid, tx);
     if (status.archivedAt) {
       throw new WorkflowValidationError("status_already_archived", "Workflow status is already archived");
@@ -604,7 +694,7 @@ export async function archiveTemplateStatus(
       where: { companyUuid, scopeType: "template", scopeUuid: template.uuid },
     });
 
-    const usage = await countStatusUsage(tx, companyUuid, status.uuid);
+    const usage = await countStatusUsage(tx, companyUuid, status.uuid, overrideProjectUuids);
     if (usage.total > 0 && !options.migrationTargetUuid) {
       throw new TemplateStatusInUseError(status.uuid, status.key, usage.total, usage.perProject.length);
     }
@@ -613,6 +703,7 @@ export async function archiveTemplateStatus(
       const target = await resolveMigrationTarget(
         tx, companyUuid, template.uuid, status.uuid, options.migrationTargetUuid,
       );
+      assertLifecycleCompatibleTarget(status, target);
       migration = await migrateStatusUsage(tx, companyUuid, {
         fromStatusUuid: status.uuid,
         fromKey: status.key,
@@ -620,10 +711,16 @@ export async function archiveTemplateStatus(
         toKey: target.key,
         actorType: actor.actorType,
         actorUuid: actor.actorUuid,
+        overrideProjectUuids,
+        publishQueue,
       });
     } else {
       await tx.workflowStatusAgentBinding.deleteMany({
-        where: { companyUuid, statusUuid: status.uuid },
+        where: {
+          companyUuid,
+          statusUuid: status.uuid,
+          projectUuid: { notIn: overrideProjectUuids },
+        },
       });
     }
 
@@ -651,6 +748,9 @@ export async function archiveTemplateStatus(
     return { status: archived, template: updatedTemplate };
   });
 
+  // Publish audited migration activities exactly once, after commit.
+  for (const publish of publishQueue) publish();
+
   return { ...result, migration };
 }
 
@@ -667,10 +767,12 @@ export async function deleteTemplateStatus(
   db: Db = prisma,
 ) {
   let migration: MigrationSummary | null = null;
+  const publishQueue: Array<() => void> = [];
 
   const template = await ensureCompanyDefaultTemplate(companyUuid, null, db);
 
   const result = await db.$transaction(async (tx: Db) => {
+    const overrideProjectUuids = await listOverrideProjectUuids(companyUuid, tx);
     const status = await resolveTemplateStatus(companyUuid, statusUuid, template.uuid, tx);
 
     const activeStatuses = await tx.workflowStatus.findMany({
@@ -680,7 +782,7 @@ export async function deleteTemplateStatus(
       where: { companyUuid, scopeType: "template", scopeUuid: template.uuid },
     });
 
-    const usage = await countStatusUsage(tx, companyUuid, status.uuid);
+    const usage = await countStatusUsage(tx, companyUuid, status.uuid, overrideProjectUuids);
     if (usage.total > 0 && !options.migrationTargetUuid) {
       throw new TemplateStatusInUseError(status.uuid, status.key, usage.total, usage.perProject.length);
     }
@@ -689,6 +791,7 @@ export async function deleteTemplateStatus(
       const target = await resolveMigrationTarget(
         tx, companyUuid, template.uuid, status.uuid, options.migrationTargetUuid,
       );
+      assertLifecycleCompatibleTarget(status, target);
       migration = await migrateStatusUsage(tx, companyUuid, {
         fromStatusUuid: status.uuid,
         fromKey: status.key,
@@ -696,10 +799,16 @@ export async function deleteTemplateStatus(
         toKey: target.key,
         actorType: actor.actorType,
         actorUuid: actor.actorUuid,
+        overrideProjectUuids,
+        publishQueue,
       });
     } else {
       await tx.workflowStatusAgentBinding.deleteMany({
-        where: { companyUuid, statusUuid: status.uuid },
+        where: {
+          companyUuid,
+          statusUuid: status.uuid,
+          projectUuid: { notIn: overrideProjectUuids },
+        },
       });
     }
 
@@ -720,6 +829,9 @@ export async function deleteTemplateStatus(
     });
     return { deleted: true, template: updatedTemplate };
   });
+
+  // Publish audited migration activities exactly once, after commit.
+  for (const publish of publishQueue) publish();
 
   return { ...result, migration };
 }

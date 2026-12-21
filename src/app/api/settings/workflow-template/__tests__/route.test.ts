@@ -60,7 +60,8 @@ import { WorkflowValidationError } from "@/services/workflow.service";
 const companyUuid = "company-0000-0000-0000-000000000001";
 const statusUuid = "11111111-1111-4111-8111-111111111111";
 
-const user = (): AuthContext => ({ type: "user", companyUuid, actorUuid: "user-1" });
+const user = (workspaceAdmin = true): AuthContext =>
+  ({ type: "user", companyUuid, actorUuid: "user-1", workspaceAdmin }) as AuthContext;
 const agent = (permissions: string[]): AuthContext =>
   ({ type: "agent", companyUuid, actorUuid: "agent-1", permissions }) as AuthContext;
 
@@ -76,6 +77,14 @@ function makeRequest(url: string, init?: { method?: string; body?: unknown }): N
     ...(init?.body !== undefined
       ? { body: JSON.stringify(init.body), headers: { "content-type": "application/json" } }
       : {}),
+  });
+}
+
+function makeMalformedJsonRequest(url: string, method: "POST" | "DELETE"): NextRequest {
+  return new NextRequest(new URL(url, "http://localhost:3000"), {
+    method,
+    body: "{",
+    headers: { "content-type": "application/json" },
   });
 }
 
@@ -145,18 +154,28 @@ describe("PUT /api/settings/workflow-template", () => {
     expect(res.status).toBe(403);
   });
 
-  it("allows agents with project:admin", async () => {
+  it("rejects agents even with project:admin because configuration is human-only in v1", async () => {
     authState.current = agent(["project:admin"]);
     const res = await putTemplate(makeRequest("/api/settings/workflow-template", { method: "PUT", body: payload }), makeContext());
-    expect(res.status).toBe(200);
-    expect(svc.update).toHaveBeenCalledWith(
-      companyUuid,
-      payload,
-      expect.objectContaining({ actorType: "agent", actorUuid: "agent-1" }),
-    );
+    expect(res.status).toBe(403);
+    expect(svc.update).not.toHaveBeenCalled();
   });
 
-  it("allows workspace users", async () => {
+  it("rejects agents even with the document/workspace-settings write bit", async () => {
+    authState.current = agent(["document:write"]);
+    const res = await putTemplate(makeRequest("/api/settings/workflow-template", { method: "PUT", body: payload }), makeContext());
+    expect(res.status).toBe(403);
+    expect(svc.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects workspace users without workspace-admin authority", async () => {
+    authState.current = user(false);
+    const res = await putTemplate(makeRequest("/api/settings/workflow-template", { method: "PUT", body: payload }), makeContext());
+    expect(res.status).toBe(403);
+    expect(svc.update).not.toHaveBeenCalled();
+  });
+
+  it("allows human workspace administrators", async () => {
     const res = await putTemplate(makeRequest("/api/settings/workflow-template", { method: "PUT", body: payload }), makeContext());
     expect(res.status).toBe(200);
     expect(svc.update).toHaveBeenCalledWith(
@@ -184,7 +203,7 @@ describe("PUT /api/settings/workflow-template", () => {
 });
 
 describe("POST /api/settings/workflow-template/statuses/[statusUuid]/archive", () => {
-  it("rejects agents without project:admin", async () => {
+  it("rejects project-editor agents without workspace-template authority", async () => {
     authState.current = agent(["project:write"]);
     const res = await archiveStatus(makeRequest(`/api/settings/workflow-template/statuses/${statusUuid}/archive`, { method: "POST", body: {} }), makeStatusContext());
     expect(res.status).toBe(403);
@@ -219,6 +238,17 @@ describe("POST /api/settings/workflow-template/statuses/[statusUuid]/archive", (
     );
   });
 
+  it("returns 400 for malformed JSON instead of treating it as no migration target", async () => {
+    const res = await archiveStatus(
+      makeMalformedJsonRequest(`/api/settings/workflow-template/statuses/${statusUuid}/archive`, "POST"),
+      makeStatusContext(),
+    );
+    const body = await res.json();
+    expect(res.status).toBe(400);
+    expect(body.error.code).toBe("BAD_REQUEST");
+    expect(svc.archive).not.toHaveBeenCalled();
+  });
+
   it("maps in-use to 409", async () => {
     svc.archive.mockRejectedValue(new TemplateStatusInUseError(statusUuid, "in_progress", 2, 1));
     const res = await archiveStatus(makeRequest(`/api/settings/workflow-template/statuses/${statusUuid}/archive`, { method: "POST", body: {} }), makeStatusContext());
@@ -227,7 +257,7 @@ describe("POST /api/settings/workflow-template/statuses/[statusUuid]/archive", (
 });
 
 describe("DELETE /api/settings/workflow-template/statuses/[statusUuid]", () => {
-  it("rejects agents without project:admin", async () => {
+  it("rejects project-editor agents without workspace-template authority", async () => {
     authState.current = agent(["project:write", "task:write"]);
     const res = await deleteStatus(makeRequest(`/api/settings/workflow-template/statuses/${statusUuid}`, { method: "DELETE" }), makeStatusContext());
     expect(res.status).toBe(403);
@@ -259,6 +289,17 @@ describe("DELETE /api/settings/workflow-template/statuses/[statusUuid]", () => {
       { migrationTargetUuid: "target-9" },
       expect.anything(),
     );
+  });
+
+  it("returns 400 for malformed JSON instead of treating it as no migration target", async () => {
+    const res = await deleteStatus(
+      makeMalformedJsonRequest(`/api/settings/workflow-template/statuses/${statusUuid}`, "DELETE"),
+      makeStatusContext(),
+    );
+    const body = await res.json();
+    expect(res.status).toBe(400);
+    expect(body.error.code).toBe("BAD_REQUEST");
+    expect(svc.remove).not.toHaveBeenCalled();
   });
 
   it("maps in-use to 409 with details", async () => {

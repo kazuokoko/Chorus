@@ -1,10 +1,11 @@
 // src/app/api/settings/workflow-template/route.ts
 // Workspace settings API — company default workflow template.
 // GET: any workspace member (users always; agents need project:read).
-// PUT: workspace-settings administration rules — users manage workspace
-// settings directly; agents require the project:admin permission bit, so
-// project editors (project:write) cannot mutate the company template even
-// though they may edit project-level overrides.
+// PUT: workspace-settings administration rules — mutation is limited to
+// human workspace administrators. Workflow configuration is human-only in v1,
+// so agents never receive company-template mutation authority from project or
+// document permission bits; project editors may edit project overrides but not
+// the company template.
 
 import type { NextRequest } from "next/server";
 import { parseBody, withErrorHandler } from "@/lib/api-handler";

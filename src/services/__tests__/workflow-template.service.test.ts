@@ -27,6 +27,9 @@ const mockPrisma = vi.hoisted(() => {
       delete: vi.fn(),
       deleteMany: vi.fn(),
     },
+    projectWorkflowConfig: {
+      findMany: vi.fn(),
+    },
     task: {
       groupBy: vi.fn(),
       updateMany: vi.fn(),
@@ -38,10 +41,21 @@ const mockPrisma = vi.hoisted(() => {
 });
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
-const activityMock = vi.hoisted(() => ({
-  createActivityInTx: vi.fn(async () => ({ activity: { uuid: "activity-1" }, publish: vi.fn() })),
+const activityMock = vi.hoisted(() => {
+  const state = {
+    publishes: [] as Array<ReturnType<typeof vi.fn>>,
+    createActivityInTx: vi.fn(),
+  };
+  state.createActivityInTx.mockImplementation(async () => {
+    const publish = vi.fn();
+    state.publishes.push(publish);
+    return { activity: { uuid: "activity-1" }, publish };
+  });
+  return state;
+});
+vi.mock("@/services/activity.service", () => ({
+  createActivityInTx: activityMock.createActivityInTx,
 }));
-vi.mock("@/services/activity.service", () => activityMock);
 
 import {
   TemplateStatusInUseError,
@@ -93,6 +107,7 @@ function basePayload(): {
     key: string;
     label: string;
     lifecycleCategory: string;
+    enterCoreStatus?: string | null;
     isInitial?: boolean;
     isTerminal?: boolean;
   }>;
@@ -116,8 +131,44 @@ function basePayload(): {
   };
 }
 
+/**
+ * Payload removing the seeded in_progress status while providing a
+ * lifecycle-compatible replacement. Migration targets must keep both the
+ * lifecycle category and enterCoreStatus aligned so the workflow plane cannot
+ * diverge from the core lifecycle plane.
+ */
+function payloadMigratingInProgressToDoing() {
+  const payload = basePayload();
+  payload.statuses = payload.statuses.filter((s) => s.key !== "in_progress");
+  payload.statuses.splice(1, 0, {
+    key: "doing",
+    label: "Doing",
+    lifecycleCategory: "in_progress",
+    enterCoreStatus: null,
+  });
+  payload.transitions = [
+    { key: "start", fromKey: "todo", toKey: "doing" },
+    { key: "submit", fromKey: "doing", toKey: "to_verify" },
+    { key: "verify", fromKey: "to_verify", toKey: "done" },
+    { key: "reopen", fromKey: "to_verify", toKey: "doing" },
+  ];
+  payload.statusMigrations = { "st-inprog": "doing" };
+  return payload;
+}
+
+function compatibleDoingStatus() {
+  return {
+    ...seedStatuses()[1],
+    uuid: "st-doing",
+    key: "doing",
+    label: "Doing",
+    isSystemSeeded: false,
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  activityMock.publishes.length = 0;
   mockPrisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) => fn(mockPrisma));
   mockPrisma.workflowTemplate.findFirst.mockResolvedValue(seedTemplate());
   mockPrisma.workflowTemplate.update.mockImplementation(async () => ({
@@ -138,6 +189,7 @@ beforeEach(() => {
     uuid: `created-tr-${data.key}`,
     ...data,
   }));
+  mockPrisma.projectWorkflowConfig.findMany.mockResolvedValue([]);
   mockPrisma.task.groupBy.mockResolvedValue([]);
   mockPrisma.task.updateMany.mockResolvedValue({ count: 0 });
   mockPrisma.workflowStatusAgentBinding.findMany.mockResolvedValue([]);
@@ -308,13 +360,7 @@ describe("updateCompanyDefaultTemplate", () => {
   });
 
   it("migrates in-use removed statuses with audited before/after across projects", async () => {
-    const payload = basePayload();
-    payload.statuses = payload.statuses.filter((s) => s.key !== "in_progress");
-    payload.transitions = [
-      { key: "submit", fromKey: "todo", toKey: "to_verify" },
-      { key: "verify", fromKey: "to_verify", toKey: "done" },
-    ];
-    payload.statusMigrations = { "st-inprog": "to_verify" } as never;
+    const payload = payloadMigratingInProgressToDoing();
     mockPrisma.task.groupBy.mockImplementation(async ({ where }) =>
       where.workflowStatusUuid === "st-inprog"
         ? [
@@ -329,7 +375,7 @@ describe("updateCompanyDefaultTemplate", () => {
     expect(mockPrisma.task.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ workflowStatusUuid: "st-inprog" }),
-        data: { workflowStatusUuid: "st-verify" },
+        data: { workflowStatusUuid: "created-doing" },
       }),
     );
     // One audited activity per affected project with before/after state.
@@ -339,11 +385,16 @@ describe("updateCompanyDefaultTemplate", () => {
     );
     for (const value of auditValues) {
       expect(value.before).toEqual({ statusUuid: "st-inprog", statusKey: "in_progress" });
-      expect(value.after).toEqual({ statusUuid: "st-verify", statusKey: "to_verify" });
+      expect(value.after).toEqual({ statusUuid: "created-doing", statusKey: "doing" });
     }
     expect(result.migrations).toHaveLength(1);
     expect(result.migrations[0].tasksMigrated).toBe(3);
     expect(result.migrations[0].projectsAffected).toBe(2);
+    // Audited activities are published exactly once each, after commit.
+    expect(activityMock.publishes.length).toBeGreaterThanOrEqual(2);
+    for (const publish of activityMock.publishes) {
+      expect(publish).toHaveBeenCalledTimes(1);
+    }
     // Exactly one revision bump even with migration work.
     const revisionCalls = mockPrisma.workflowTemplate.update.mock.calls.filter(
       ([args]) => args.data?.revision?.increment === 1,
@@ -352,19 +403,17 @@ describe("updateCompanyDefaultTemplate", () => {
   });
 
   it("remaps agent bindings to the migration target and drops collisions", async () => {
-    const payload = basePayload();
-    payload.statuses = payload.statuses.filter((s) => s.key !== "in_progress");
-    payload.transitions = [
-      { key: "submit", fromKey: "todo", toKey: "to_verify" },
-      { key: "verify", fromKey: "to_verify", toKey: "done" },
+    const payload = payloadMigratingInProgressToDoing();
+    mockPrisma.projectWorkflowConfig.findMany.mockResolvedValue([{ projectUuid: "proj-override" }]);
+    const bindingRows = [
+      { uuid: "binding-1", projectUuid: "proj-a", statusUuid: "st-inprog" },
+      { uuid: "binding-2", projectUuid: "proj-b", statusUuid: "st-inprog" },
+      { uuid: "binding-override", projectUuid: "proj-override", statusUuid: "st-inprog" },
     ];
-    payload.statusMigrations = { "st-inprog": "st-verify" } as never;
     mockPrisma.workflowStatusAgentBinding.findMany.mockImplementation(async ({ where }) => {
       if (where.statusUuid === "st-inprog") {
-        return [
-          { uuid: "binding-1", projectUuid: "proj-a", statusUuid: "st-inprog" },
-          { uuid: "binding-2", projectUuid: "proj-b", statusUuid: "st-inprog" },
-        ];
+        const excluded = where.projectUuid?.notIn ?? [];
+        return bindingRows.filter((row) => !excluded.includes(row.projectUuid));
       }
       return [];
     });
@@ -375,11 +424,83 @@ describe("updateCompanyDefaultTemplate", () => {
     await updateCompanyDefaultTemplate(companyUuid, payload, actor);
     expect(mockPrisma.workflowStatusAgentBinding.update).toHaveBeenCalledWith({
       where: { uuid: "binding-1" },
-      data: { statusUuid: "st-verify" },
+      data: { statusUuid: "created-doing" },
     });
     expect(mockPrisma.workflowStatusAgentBinding.delete).toHaveBeenCalledWith({
       where: { uuid: "binding-2" },
     });
+    // Override projects are outside the template-migration scope entirely.
+    expect(mockPrisma.workflowStatusAgentBinding.update).not.toHaveBeenCalledWith({
+      where: { uuid: "binding-override" },
+      data: expect.anything(),
+    });
+    expect(mockPrisma.workflowStatusAgentBinding.delete).not.toHaveBeenCalledWith({
+      where: { uuid: "binding-override" },
+    });
+  });
+
+  it("scopes usage discovery and task migration to inheriting projects only", async () => {
+    const payload = payloadMigratingInProgressToDoing();
+    mockPrisma.projectWorkflowConfig.findMany.mockResolvedValue([{ projectUuid: "proj-override" }]);
+    const usageRows = [
+      { projectUuid: "proj-inherit", _count: { _all: 2 } },
+      { projectUuid: "proj-override", _count: { _all: 5 } },
+    ];
+    mockPrisma.task.groupBy.mockImplementation(async ({ where }) => {
+      if (where.workflowStatusUuid !== "st-inprog") return [];
+      const excluded = where.projectUuid?.notIn ?? [];
+      return usageRows.filter((row) => !excluded.includes(row.projectUuid));
+    });
+    mockPrisma.task.updateMany.mockResolvedValue({ count: 2 });
+
+    const result = await updateCompanyDefaultTemplate(companyUuid, payload, actor);
+
+    expect(mockPrisma.projectWorkflowConfig.findMany).toHaveBeenCalledWith({
+      where: { companyUuid, mode: "override" },
+      select: { projectUuid: true },
+    });
+    expect(mockPrisma.task.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          projectUuid: { notIn: ["proj-override"] },
+        }),
+      }),
+    );
+    expect(mockPrisma.task.updateMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.task.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ projectUuid: "proj-inherit" }),
+      }),
+    );
+    expect(mockPrisma.task.updateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ projectUuid: "proj-override" }),
+      }),
+    );
+    expect(result.migrations[0]).toMatchObject({ tasksMigrated: 2, projectsAffected: 1 });
+  });
+
+  it("rejects a lifecycle-incompatible migration target during template save", async () => {
+    const payload = payloadMigratingInProgressToDoing();
+    payload.statusMigrations = { "st-inprog": "to_verify" };
+
+    await expect(updateCompanyDefaultTemplate(companyUuid, payload, actor)).rejects.toMatchObject({
+      code: "incompatible_migration_target",
+    });
+    expect(mockPrisma.task.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.workflowTemplate.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a same-category migration target when enterCoreStatus differs", async () => {
+    const payload = payloadMigratingInProgressToDoing();
+    const doing = payload.statuses.find((s) => s.key === "doing");
+    if (doing) doing.enterCoreStatus = "in_progress";
+
+    await expect(updateCompanyDefaultTemplate(companyUuid, payload, actor)).rejects.toMatchObject({
+      code: "incompatible_migration_target",
+    });
+    expect(mockPrisma.task.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.workflowTemplate.update).not.toHaveBeenCalled();
   });
 });
 
@@ -414,7 +535,7 @@ describe("archiveTemplateStatus", () => {
   it("archives an in-use status with a migration target and audits it", async () => {
     mockPrisma.workflowStatus.findFirst.mockImplementation(async ({ where }) => {
       if (where.uuid === "st-inprog") return seedStatuses()[1];
-      if (where.OR) return seedStatuses().find((s) => s.uuid === "st-verify") ?? null;
+      if (where.OR) return compatibleDoingStatus();
       return null;
     });
     mockPrisma.task.groupBy.mockResolvedValue([{ projectUuid: "proj-a", _count: { _all: 2 } }]);
@@ -423,11 +544,11 @@ describe("archiveTemplateStatus", () => {
     const result = await archiveTemplateStatus(
       companyUuid,
       "st-inprog",
-      { migrationTargetUuid: "st-verify" },
+      { migrationTargetUuid: "st-doing" },
       actor,
     );
     expect(mockPrisma.task.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { workflowStatusUuid: "st-verify" } }),
+      expect.objectContaining({ data: { workflowStatusUuid: "st-doing" } }),
     );
     expect(activityMock.createActivityInTx).toHaveBeenCalled();
     expect(result.migration?.tasksMigrated).toBe(2);
@@ -445,6 +566,45 @@ describe("archiveTemplateStatus", () => {
     await expect(
       archiveTemplateStatus(companyUuid, "st-inprog", { migrationTargetUuid: "missing" }, actor),
     ).rejects.toMatchObject({ code: "invalid_migration_target" });
+  });
+
+  it("rejects a lifecycle-incompatible archive migration target without mutating tasks", async () => {
+    mockPrisma.workflowStatus.findFirst.mockImplementation(async ({ where }) => {
+      if (where.uuid === "st-inprog") return seedStatuses()[1];
+      if (where.OR) return seedStatuses().find((s) => s.uuid === "st-verify") ?? null;
+      return null;
+    });
+    mockPrisma.task.groupBy.mockResolvedValue([{ projectUuid: "proj-a", _count: { _all: 1 } }]);
+
+    await expect(
+      archiveTemplateStatus(companyUuid, "st-inprog", { migrationTargetUuid: "st-verify" }, actor),
+    ).rejects.toMatchObject({ code: "incompatible_migration_target" });
+    expect(mockPrisma.task.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.workflowTemplate.update).not.toHaveBeenCalled();
+  });
+
+  it("ignores override-project usage when deciding whether archive is in use", async () => {
+    mockPrisma.workflowStatus.findFirst.mockResolvedValue(seedStatuses()[1]);
+    mockPrisma.projectWorkflowConfig.findMany.mockResolvedValue([{ projectUuid: "proj-override" }]);
+    mockPrisma.task.groupBy.mockImplementation(async ({ where }) => {
+      const excluded = where.projectUuid?.notIn ?? [];
+      return excluded.includes("proj-override")
+        ? []
+        : [{ projectUuid: "proj-override", _count: { _all: 4 } }];
+    });
+
+    await archiveTemplateStatus(companyUuid, "st-inprog", {}, actor);
+
+    expect(mockPrisma.workflowStatusAgentBinding.deleteMany).toHaveBeenCalledWith({
+      where: {
+        companyUuid,
+        statusUuid: "st-inprog",
+        projectUuid: { notIn: ["proj-override"] },
+      },
+    });
+    expect(mockPrisma.workflowStatus.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { uuid: "st-inprog" } }),
+    );
   });
 });
 
@@ -481,7 +641,7 @@ describe("deleteTemplateStatus", () => {
   it("migrates then deletes an in-use status when a target is supplied", async () => {
     mockPrisma.workflowStatus.findFirst.mockImplementation(async ({ where }) => {
       if (where.uuid === "st-inprog") return seedStatuses()[1];
-      if (where.OR) return seedStatuses().find((s) => s.uuid === "st-verify") ?? null;
+      if (where.OR) return compatibleDoingStatus();
       return null;
     });
     mockPrisma.task.groupBy.mockResolvedValue([{ projectUuid: "proj-a", _count: { _all: 1 } }]);
@@ -490,12 +650,27 @@ describe("deleteTemplateStatus", () => {
     const result = await deleteTemplateStatus(
       companyUuid,
       "st-inprog",
-      { migrationTargetUuid: "st-verify" },
+      { migrationTargetUuid: "st-doing" },
       actor,
     );
     expect(result.deleted).toBe(true);
-    expect(result.migration?.targetStatusKey).toBe("to_verify");
+    expect(result.migration?.targetStatusKey).toBe("doing");
     expect(mockPrisma.workflowStatus.delete).toHaveBeenCalledWith({ where: { uuid: "st-inprog" } });
+  });
+
+  it("rejects a lifecycle-incompatible delete migration target without mutating tasks", async () => {
+    mockPrisma.workflowStatus.findFirst.mockImplementation(async ({ where }) => {
+      if (where.uuid === "st-inprog") return seedStatuses()[1];
+      if (where.OR) return seedStatuses().find((s) => s.uuid === "st-verify") ?? null;
+      return null;
+    });
+    mockPrisma.task.groupBy.mockResolvedValue([{ projectUuid: "proj-a", _count: { _all: 1 } }]);
+
+    await expect(
+      deleteTemplateStatus(companyUuid, "st-inprog", { migrationTargetUuid: "st-verify" }, actor),
+    ).rejects.toMatchObject({ code: "incompatible_migration_target" });
+    expect(mockPrisma.task.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.workflowStatus.delete).not.toHaveBeenCalled();
   });
 
   it("rejects deletion when it would leave the graph without a terminal status", async () => {

@@ -647,6 +647,19 @@ export async function materializeProjectOverride(
       }
     }
 
+    // Remap existing tasks in the same atomic copy. While inheriting, tasks
+    // legitimately point at template status rows; once the project materializes
+    // an override those references must move to the project-scoped copies, or a
+    // later company-template migration/deletion could still reach into (or
+    // strand) an override project. Task.status is deliberately untouched — this
+    // is only a workflow-plane re-keying between equivalent statuses.
+    for (const [templateStatusUuid, projectStatusUuid] of statusMap) {
+      await tx.task.updateMany({
+        where: { companyUuid, projectUuid, workflowStatusUuid: templateStatusUuid },
+        data: { workflowStatusUuid: projectStatusUuid },
+      });
+    }
+
     const updated = await tx.projectWorkflowConfig.update({
       where: { projectUuid },
       data: {

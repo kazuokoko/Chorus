@@ -7,8 +7,9 @@
 // increments the template revision exactly once; inherit-mode projects pick
 // up the new revision while materialized overrides stay untouched.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useTranslations } from "next-intl";
+import { authFetch } from "@/lib/auth-client";
 import {
   ArrowDown,
   ArrowUp,
@@ -91,6 +92,29 @@ interface InUseConflict {
   usageCount: number;
 }
 
+/** Lighten a #rrggbb hex towards white by `amount` (0-1) for dark-theme use. */
+function liftHexForDark(hex: string, amount = 0.35): string {
+  const match = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!match) return hex;
+  const int = parseInt(match[1], 16);
+  const r = (int >> 16) & 0xff;
+  const g = (int >> 8) & 0xff;
+  const b = int & 0xff;
+  const lift = (c: number) => Math.round(c + (255 - c) * amount);
+  return `#${((1 << 24) + (lift(r) << 16) + (lift(g) << 8) + lift(b)).toString(16).slice(1)}`;
+}
+
+/** Data-driven status colors cannot use `dark:` classes (inline styles carry
+    no variants), so they are exposed as light/dark CSS custom properties and
+    swapped by the scoped `.wf-status-swatch` rule in globals.css. */
+function statusSwatchStyle(color: string | null): CSSProperties {
+  const base = color ?? "#6B7280";
+  return {
+    "--swatch": base,
+    "--swatch-dark": liftHexForDark(base),
+  } as CSSProperties;
+}
+
 const LIFECYCLE_CATEGORIES = ["todo", "in_progress", "verification", "done", "closed"] as const;
 const CORE_STATUSES = ["open", "assigned", "in_progress", "to_verify", "done", "closed"] as const;
 const AUTOMATION_POLICIES = ["inherit", "agent_allowed", "manual_only", "final_completion_allowed"] as const;
@@ -100,6 +124,9 @@ export function WorkflowTemplateSettings({ canManage }: WorkflowTemplateSettings
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  // Mutation controls fail closed until the current workspace identity proves
+  // workspace-admin authority; the server-side route remains authoritative.
+  const [workspaceAdmin, setWorkspaceAdmin] = useState(false);
   const [revision, setRevision] = useState(1);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -178,9 +205,27 @@ export function WorkflowTemplateSettings({ canManage }: WorkflowTemplateSettings
   };
 
   useEffect(() => {
+    let active = true;
+    void authFetch("/api/auth/me", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const body = await response.json();
+        if (active) setWorkspaceAdmin(body?.data?.user?.workspaceAdmin === true);
+      })
+      .catch(() => {
+        // Safe default is read-only; template mutation remains server-gated.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const effectiveCanManage = canManage && workspaceAdmin;
 
   const migrationCandidates = useMemo(() => {
     if (!inUseConflict) return [] as StatusRow[];
@@ -522,7 +567,7 @@ export function WorkflowTemplateSettings({ canManage }: WorkflowTemplateSettings
           <Input
             id="workflow-template-name"
             value={name}
-            disabled={!canManage}
+            disabled={!effectiveCanManage}
             onChange={(e) => setName(e.target.value)}
             className="text-[13px]"
           />
@@ -534,7 +579,7 @@ export function WorkflowTemplateSettings({ canManage }: WorkflowTemplateSettings
           <Input
             id="workflow-template-description"
             value={description}
-            disabled={!canManage}
+            disabled={!effectiveCanManage}
             onChange={(e) => setDescription(e.target.value)}
             className="text-[13px]"
           />
@@ -547,7 +592,7 @@ export function WorkflowTemplateSettings({ canManage }: WorkflowTemplateSettings
           <h3 className="text-sm font-medium text-foreground">
             {t("settings.workflowTemplate.statusesSection")}
           </h3>
-          {canManage && (
+          {effectiveCanManage && (
             <Button variant="outline" size="sm" className="h-8 gap-1 text-[12px]" onClick={openCreateStatus}>
               <Plus className="h-3.5 w-3.5" />
               {t("settings.workflowTemplate.addStatus")}
@@ -567,8 +612,8 @@ export function WorkflowTemplateSettings({ canManage }: WorkflowTemplateSettings
             >
               <div className="flex min-w-0 items-center gap-2.5">
                 <span
-                  className="h-3 w-3 flex-shrink-0 rounded-full border border-border"
-                  style={{ backgroundColor: row.color ?? undefined }}
+                  className="wf-status-swatch h-3 w-3 flex-shrink-0 rounded-full border border-border"
+                  style={statusSwatchStyle(row.color)}
                 />
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
@@ -590,7 +635,7 @@ export function WorkflowTemplateSettings({ canManage }: WorkflowTemplateSettings
                   </div>
                 </div>
               </div>
-              {canManage && (
+              {effectiveCanManage && (
                 <div className="flex flex-shrink-0 items-center gap-1">
                   <Button
                     variant="ghost"
@@ -654,7 +699,7 @@ export function WorkflowTemplateSettings({ canManage }: WorkflowTemplateSettings
           <h3 className="text-sm font-medium text-foreground">
             {t("settings.workflowTemplate.transitionsSection")}
           </h3>
-          {canManage && (
+          {effectiveCanManage && (
             <Button
               variant="outline"
               size="sm"
@@ -687,7 +732,7 @@ export function WorkflowTemplateSettings({ canManage }: WorkflowTemplateSettings
                     {t(`settings.workflowTemplate.policies.${tr.automationPolicy}`)}
                   </Badge>
                 </div>
-                {canManage && (
+                {effectiveCanManage && (
                   <div className="flex flex-shrink-0 items-center gap-1">
                     <Button
                       variant="ghost"
@@ -714,7 +759,7 @@ export function WorkflowTemplateSettings({ canManage }: WorkflowTemplateSettings
         )}
       </section>
 
-      {canManage && (
+      {effectiveCanManage && (
         <div className="flex justify-end">
           <Button disabled={saving} onClick={() => void handleSave()} className="bg-primary text-primary-foreground">
             {saving ? (
