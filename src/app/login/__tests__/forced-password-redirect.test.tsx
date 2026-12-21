@@ -33,6 +33,35 @@ vi.mock("next-intl", () => ({ useTranslations: (namespace?: string) => (key: str
 } }));
 import LoginPage from "@/app/login/page";
 
+/**
+ * Fixed-palette classes that would break theme semantics.
+ * AC-5: surfaces must style through semantic tokens (bg-background,
+ * text-foreground, bg-primary/10, ...) that resolve via CSS variables in
+ * both the light palette and the `.dark` palette — never hard-coded colors.
+ * Note: shared shadcn/ui base components (Input, Button) legitimately ship
+ * `dark:` variants in their own class strings (dark:bg-input/30,
+ * dark:aria-invalid:ring-destructive/40, ...), so whole-page HTML is only
+ * scanned for fixed palette colors; `dark:` overrides are checked on this
+ * task's own elements only (DARK_OVERRIDE_CLASS below).
+ * Lớp màu cố định phá vỡ ngữ nghĩa theme. AC-5: các bề mặt phải dùng token
+ * ngữ nghĩa (giải qua CSS biến trong cả palette light và `.dark`) — không
+ * màu cứng. Lưu ý: các component nền shadcn/ui (Input, Button) hợp lệ khi
+ * mang biến thể `dark:` trong class riêng của chúng, nên toàn bộ HTML trang
+ * chỉ được quét màu palette cố định; còn `dark:` chỉ kiểm tra trên các phần
+ * tử của chính task này (DARK_OVERRIDE_CLASS bên dưới).
+ */
+const FIXED_PALETTE_CLASS = /\b(?:bg|text)-(?:white|black|(?:gray|slate|zinc|neutral|stone)-\d{2,3})\b/;
+
+/**
+ * `dark:` override check — applied ONLY to this task's own markup (the
+ * post-change banner). Shared shadcn base classes carrying `dark:` variants
+ * are infrastructure, not task surfaces.
+ * Kiểm tra ghi đè `dark:` — CHỈ áp dụng cho markup của chính task (banner
+ * sau khi đổi mật khẩu). Class nền shadcn chung có biến thể `dark:` là hạ
+ * tầng, không phải bề mặt của task.
+ */
+const DARK_OVERRIDE_CLASS = /\bdark:/;
+
 let identify: unknown;
 let mutation: Record<string, unknown>;
 let requests: Array<{ url: string; body?: Record<string, string> }>;
@@ -53,7 +82,7 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: () => "true" });
   window.history.replaceState(null, "", "/login");
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.documentElement.classList.remove("dark"); });
 
 async function identifyUser(identifier = "alice") {
   await userEvent.type(await screen.findByLabelText("Username or email"), identifier);
@@ -62,7 +91,9 @@ async function identifyUser(identifier = "alice") {
 
 describe("login → forced rotation handoff", () => {
   it("routes to /change-password when the server flags passwordChangeRequired", async () => {
-    mutation = { success: true, data: { user: { uuid: "u1" } }, passwordChangeRequired: true };
+    // Mirrors the real envelope: success() nests the payload under `data`
+    // (json.data.passwordChangeRequired), exactly like the backend route.
+    mutation = { success: true, data: { user: { uuid: "u1" }, passwordChangeRequired: true } };
     render(<LoginPage />);
     await identifyUser();
     await userEvent.type(screen.getByLabelText("Password"), "longpassword123");
@@ -72,6 +103,20 @@ describe("login → forced rotation handoff", () => {
     expect(push).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalledWith("/projects");
     expect(requests.find((r) => r.url === "/api/auth/local/login")?.body).toEqual({ companyUuid: "local-1", identifier: "alice", password: "longpassword123" });
+  });
+
+  it("ignores a passwordChangeRequired flag placed only at the top level (regression: envelope must be nested)", async () => {
+    // Guards against re-introducing B1: the login handler must only honor the
+    // flag inside the success() envelope (data.data), never a top-level field.
+    // Chống tái phạm B1: login handler chỉ được tin cờ nằm trong envelope
+    // success() (data.data), không dùng trường ở top level.
+    mutation = { success: true, data: { user: { uuid: "u1" } }, passwordChangeRequired: true };
+    render(<LoginPage />);
+    await identifyUser();
+    await userEvent.type(screen.getByLabelText("Password"), "longpassword123");
+    await userEvent.click(screen.getByRole("button", { name: "Sign In" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/projects"));
+    expect(replace).not.toHaveBeenCalledWith("/change-password");
   });
 
   it("still routes normally to /projects when passwordChangeRequired is absent", async () => {
@@ -107,5 +152,28 @@ describe("login post-change banner", () => {
     render(<LoginPage />);
     await identifyUser();
     expect(screen.queryByRole("status")).toBeNull();
+  });
+});
+
+describe("post-change banner light/dark theme coverage (AC-5)", () => {
+  // jsdom cannot paint pixels, so coverage = semantic-token markup
+  // assertions (no fixed palette, no dark: overrides) in both themes.
+  // jsdom không vẽ pixel, nên phạm vi phủ = kiểm tra markup token ngữ
+  // nghĩa (không palette cố định, không dark:) ở cả 2 theme.
+  it.each(["light", "dark"])("banner keeps semantic tokens in the %s theme", async (theme) => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    window.history.replaceState(null, "", "/login?passwordChanged=1");
+    const { container } = render(<LoginPage />);
+    const banner = await screen.findByRole("status");
+    expect(banner.className).toMatch(/bg-primary\/10/);
+    expect(banner.className).toMatch(/text-foreground/);
+    // Task-owned element: no `dark:` override on the banner itself (shared
+    // shadcn base classes may legitimately carry dark: variants).
+    // Phần tử của task: banner không được có ghi đè `dark:` (class nền
+    // shadcn chung có thể hợp lệ mang biến thể dark:).
+    expect(banner.className).not.toMatch(DARK_OVERRIDE_CLASS);
+    // Whole page: no fixed palette colors anywhere.
+    // Toàn trang: không có màu palette cố định ở bất kỳ đâu.
+    expect(container.innerHTML).not.toMatch(FIXED_PALETTE_CLASS);
   });
 });

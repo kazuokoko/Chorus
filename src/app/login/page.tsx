@@ -124,11 +124,14 @@ export default function LoginPage() {
 
       // Forced password rotation: the server issued a restricted
       // password_change session (not a full app session) for this account.
-      // Send the user straight to the non-dismissable change-password page
-      // instead of the app. Ép đổi mật khẩu bắt buộc: server phát hành phiên
-      // password_change hạn chế (không phải phiên app đầy đủ). Đưa người dùng
-      // tới trang đổi mật khẩu không thể bỏ qua thay vì vào app.
-      if (data.passwordChangeRequired === true) {
+      // success() wraps the payload under `data`, so read the flag from
+      // data.data.passwordChangeRequired. Send the user straight to the
+      // non-dismissable change-password page instead of the app.
+      // Ép đổi mật khẩu bắt buộc: server phát hành phiên password_change hạn
+      // chế (không phải phiên app đầy đủ). success() bọc payload trong `data`,
+      // nên đọc cờ ở data.data.passwordChangeRequired. Đưa người dùng tới
+      // trang đổi mật khẩu không thể bỏ qua thay vì vào app.
+      if (data.data?.passwordChangeRequired === true) {
         router.replace("/change-password");
         return;
       }

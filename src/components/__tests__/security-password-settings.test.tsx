@@ -26,6 +26,35 @@ vi.mock("next-intl", () => ({ useTranslations: (namespace?: string) => (key: str
 } }));
 import { SecurityPasswordSettings, mapPasswordChangeErrorKey } from "@/components/security-password-settings";
 
+/**
+ * Fixed-palette classes that would break theme semantics.
+ * AC-5: surfaces must style through semantic tokens (bg-background,
+ * text-foreground, bg-primary/10, ...) that resolve via CSS variables in
+ * both the light palette and the `.dark` palette — never hard-coded colors.
+ * Note: shared shadcn/ui base components (Input, Button) legitimately ship
+ * `dark:` variants in their own class strings (dark:bg-input/30,
+ * dark:aria-invalid:ring-destructive/40, ...), so whole-page HTML is only
+ * scanned for fixed palette colors; `dark:` overrides are checked on this
+ * task's own elements only (DARK_OVERRIDE_CLASS below).
+ * Lớp màu cố định phá vỡ ngữ nghĩa theme. AC-5: các bề mặt phải dùng token
+ * ngữ nghĩa (giải qua CSS biến trong cả palette light và `.dark`) — không
+ * màu cứng. Lưu ý: các component nền shadcn/ui (Input, Button) hợp lệ khi
+ * mang biến thể `dark:` trong class riêng của chúng, nên toàn bộ HTML trang
+ * chỉ được quét màu palette cố định; còn `dark:` chỉ kiểm tra trên các phần
+ * tử của chính task này (DARK_OVERRIDE_CLASS bên dưới).
+ */
+const FIXED_PALETTE_CLASS = /\b(?:bg|text)-(?:white|black|(?:gray|slate|zinc|neutral|stone)-\d{2,3})\b/;
+
+/**
+ * `dark:` override check — applied ONLY to this task's own markup (the
+ * security Card wrapper and the error alert). Shared shadcn base classes
+ * carrying `dark:` variants are infrastructure, not task surfaces.
+ * Kiểm tra ghi đè `dark:` — CHỈ áp dụng cho markup của chính task (khung
+ * thẻ bảo mật và alert lỗi). Class nền shadcn chung có biến thể `dark:` là
+ * hạ tầng, không phải bề mặt của task.
+ */
+const DARK_OVERRIDE_CLASS = /\bdark:/;
+
 let securityState: Record<string, unknown> | null = null;
 let securityStatus = 200;
 let mutation: { status: number; body: Record<string, unknown> };
@@ -53,7 +82,7 @@ beforeEach(() => {
   }));
   window.history.replaceState(null, "", "/settings");
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.documentElement.classList.remove("dark"); });
 
 async function fillForm(current: string, next: string, confirm?: string) {
   await userEvent.type(screen.getByLabelText("Current password"), current);
@@ -164,6 +193,38 @@ describe("SecurityPasswordSettings", () => {
     expect(await screen.findByText("密码与安全")).toBeTruthy();
     expect(screen.getByLabelText("当前密码")).toBeTruthy();
     expect(screen.getByRole("button", { name: "修改密码" })).toBeTruthy();
+  });
+});
+
+describe("light/dark theme coverage (AC-5)", () => {
+  // jsdom cannot paint pixels, so coverage = semantic-token markup
+  // assertions (no fixed palette, no dark: overrides) + full functional
+  // behavior under both themes. Same pattern as group-access-dialogs.
+  // jsdom không vẽ pixel, nên phạm vi phủ = kiểm tra markup token ngữ
+  // nghĩa (không palette cố định, không dark:) + hành vi đầy đủ ở cả 2 theme.
+  it.each(["light", "dark"])("renders and behaves identically in the %s theme", async (theme) => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    mutation = { status: 400, body: { success: false, error: { message: "Current password is incorrect" } } };
+    const { container } = render(<SecurityPasswordSettings />);
+    expect(await screen.findByText("Password & Security")).toBeTruthy();
+    const markup = container.innerHTML;
+    expect(markup).toMatch(/text-muted-foreground/);
+    expect(markup).not.toMatch(FIXED_PALETTE_CLASS);
+    // Task-owned element: the Card wrapper carries no `dark:` override
+    // (shared shadcn base classes may legitimately carry dark: variants).
+    // Phần tử của task: khung Card không có ghi đè `dark:` (class nền
+    // shadcn chung có thể hợp lệ mang biến thể dark:).
+    const card = container.querySelector('[data-slot="card"]');
+    expect(card).toBeTruthy();
+    expect((card as HTMLElement).className).not.toMatch(DARK_OVERRIDE_CLASS);
+    // Functional behavior holds under the dark palette too.
+    await fillForm("wrong", "new-secret-2");
+    await userEvent.click(screen.getByRole("button", { name: "Change password" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Current password is incorrect.");
+    expect(alert.className).toMatch(/bg-destructive\/10/);
+    expect(alert.className).not.toMatch(DARK_OVERRIDE_CLASS);
+    expect(container.innerHTML).not.toMatch(FIXED_PALETTE_CLASS);
   });
 });
 
