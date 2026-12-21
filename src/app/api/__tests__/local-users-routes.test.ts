@@ -100,7 +100,7 @@ describe("workspace users routes through real service guards", () => {
     expect(response.status).toBe(403);
     expect(mocks.db.$transaction).not.toHaveBeenCalled();
   });
-  it.each([{ workspaceAdmin: false }, { status: "disabled" }, { authType: "oidc" }])("rejects non-admin/inactive/SSO actor %j", async patch => {
+  it.each([{ workspaceAdmin: false }, { status: "disabled" }, { authType: "oidc", localCredentialEnabled: false }])("rejects non-admin/inactive/SSO actor %j", async patch => {
     Object.assign(fixture.actor, patch);
     const response = await create(request("POST", account), context);
     expect(response.status).toBe(403);

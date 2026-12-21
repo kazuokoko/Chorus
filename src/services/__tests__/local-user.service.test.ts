@@ -236,7 +236,7 @@ describe("admin, tenant, state, and last-admin guards", () => {
     await expectStatus(service.listLocalUsers({ ...localAuth, type }), 403);
     expect(db.$transaction).not.toHaveBeenCalled();
   });
-  it.each([{ workspaceAdmin: false }, { authType: "oidc" }, { status: "invited" }, { status: "disabled" }, { status: "deleted" }, { deletedAt: new Date() }, { passwordHash: null }])("revalidates actor inside lock and rejects ineligible admin %j", async patch => {
+  it.each([{ workspaceAdmin: false }, { authType: "oidc", localCredentialEnabled: false }, { status: "invited" }, { status: "disabled" }, { status: "deleted" }, { deletedAt: new Date() }, { passwordHash: null }])("revalidates actor inside lock and rejects ineligible admin %j", async patch => {
     Object.assign(fixture.actor, patch);
     await expectStatus(service.listLocalUsers(localAuth), 403);
     expectLocked();
@@ -254,7 +254,7 @@ describe("admin, tenant, state, and last-admin guards", () => {
   });
   it("lists only nondeleted local users with safe DTO and pagination", async () => {
     expect(await service.listLocalUsers(localAuth, 2, 10)).toEqual({ users: [service.publicLocalUser(fixture.target)], total: 1 });
-    expect(fixture.tx.user.findMany).toHaveBeenCalledWith({ where: { companyUuid: "tenant-a", authType: "local", deletedAt: null, status: { not: "deleted" } }, skip: 10, take: 10, orderBy: [{ createdAt: "desc" }, { uuid: "asc" }] });
+    expect(fixture.tx.user.findMany).toHaveBeenCalledWith({ where: { companyUuid: "tenant-a", OR: [{ authType: "local" }, { localCredentialEnabled: true }], deletedAt: null, status: { not: "deleted" } }, skip: 10, take: 10, orderBy: [{ createdAt: "desc" }, { uuid: "asc" }] });
   });
   it.each([[0, 20], [1.5, 20], [1, 101], [1, 0], [NaN, 20], [Number.MAX_SAFE_INTEGER, 100]])("rejects invalid pagination %j %j", async (page, size) => {
     await expectStatus(service.listLocalUsers(localAuth, page, size), 400);
@@ -264,7 +264,7 @@ describe("admin, tenant, state, and last-admin guards", () => {
     fixture.tx.user.findFirst.mockResolvedValueOnce(fixture.actor).mockResolvedValueOnce(null);
     const work = operation === "edit" ? service.updateLocalUser(localAuth, "foreign-uuid", { name: "Changed" }) : operation === "remove" ? service.removeLocalUser(localAuth, "foreign-uuid") : service.issueLocalUserCredential(localAuth, "foreign-uuid", { purpose: "reset" });
     await expectStatus(work, 404);
-    expect(fixture.tx.user.findFirst).toHaveBeenLastCalledWith({ where: { companyUuid: "tenant-a", uuid: "foreign-uuid", authType: "local", deletedAt: null, status: { not: "deleted" } } });
+    expect(fixture.tx.user.findFirst).toHaveBeenLastCalledWith({ where: { companyUuid: "tenant-a", uuid: "foreign-uuid", deletedAt: null, status: { not: "deleted" } } });
     expect(fixture.tx.user.update).not.toHaveBeenCalled();
   });
   it.each(["disable", "demote", "remove", "invited-demote"])("preserves last effective/bootstrap admin on %s", async operation => {
@@ -273,7 +273,7 @@ describe("admin, tenant, state, and last-admin guards", () => {
     const work = operation === "remove" ? service.removeLocalUser(localAuth, "target-a") : service.updateLocalUser(localAuth, "target-a", operation === "disable" ? { status: "disabled" } : { workspaceAdmin: false });
     await expectStatus(work, 409);
     expectLocked();
-    expect(fixture.tx.user.count).toHaveBeenCalledWith({ where: { companyUuid: "tenant-a", uuid: { not: "target-a" }, authType: "local", workspaceAdmin: true, status: "active", passwordHash: { not: null }, deletedAt: null } });
+    expect(fixture.tx.user.count).toHaveBeenCalledWith({ where: { companyUuid: "tenant-a", uuid: { not: "target-a" }, OR: [{ authType: "local" }, { localCredentialEnabled: true }], workspaceAdmin: true, status: "active", passwordHash: { not: null }, deletedAt: null } });
     expect(fixture.tx.user.update).not.toHaveBeenCalled();
     expect(fixture.tx.userCredentialToken.deleteMany).not.toHaveBeenCalled();
   });
@@ -388,7 +388,7 @@ describe("credential acceptance", () => {
     expect(fixture.tx.userCredentialToken.findUnique).toHaveBeenNthCalledWith(2, { where: { tokenHash: hash } });
     expect(fixture.tx.userCredentialToken.findUnique.mock.invocationCallOrder[0]).toBeLessThan(fixture.tx.$queryRaw.mock.invocationCallOrder[0]);
     expect(fixture.tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(fixture.tx.userCredentialToken.findUnique.mock.invocationCallOrder[1]);
-    expect(fixture.tx.user.findFirst).toHaveBeenCalledWith({ where: { uuid: "target-a", companyUuid: "tenant-a", authType: "local" } });
+    expect(fixture.tx.user.findFirst).toHaveBeenCalledWith({ where: { uuid: "target-a", companyUuid: "tenant-a" } });
     expect(fixture.tx.userCredentialToken.updateMany).toHaveBeenCalledWith({ where: { uuid: "token-a", tokenHash: hash, companyUuid: "tenant-a", userUuid: "target-a", sessionVersion: 3, usedAt: null, expiresAt: { gt: expect.any(Date) } }, data: { usedAt: expect.any(Date) } });
     const data = fixture.tx.user.update.mock.calls[0][0].data;
     expect(data).toMatchObject({ status: "active", sessionVersion: { increment: 1 } });
@@ -436,7 +436,7 @@ describe("local credential verification", () => {
     const result = await service.verifyLocalLoginCredentials("tenant-a", " ALICE@EXAMPLE.COM ", password);
     expect(result).toMatchObject({ uuid: "target-a", authType: "local", sessionVersion: 3 });
     expect(result).not.toHaveProperty("passwordHash");
-    expect(db.user.findFirst).toHaveBeenCalledWith({ where: { companyUuid: "tenant-a", authType: "local", localEmail: "alice@example.com", company: { localAuthEnabled: true, oidcEnabled: false } } });
+    expect(db.user.findFirst).toHaveBeenCalledWith({ where: { companyUuid: "tenant-a", OR: [{ authType: "local" }, { localCredentialEnabled: true }], localEmail: "alice@example.com", company: { localAuthEnabled: true, oidcEnabled: false } } });
     expect(await service.verifyLocalLoginCredentials("tenant-a", "alice", "wrong-password-123")).toBeNull();
   });
   it.each([null, makeLocalUser({ status: "disabled" }), makeLocalUser({ status: "invited" }), makeLocalUser({ deletedAt: new Date() }), makeLocalUser({ passwordHash: null })])("rejects missing/ineligible user without exposing credentials", async user => {

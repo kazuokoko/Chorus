@@ -41,6 +41,9 @@ let target: User;
 function matches(row: object, where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([key, value]) => {
     const actual = (row as Record<string, unknown>)[key];
+    if (key === "OR" && Array.isArray(value)) {
+      return value.some(branch => matches(row, branch as Record<string, unknown>));
+    }
     if (value && typeof value === "object") {
       if ("in" in value) return (value.in as unknown[]).includes(actual);
       if ("not" in value) return actual !== value.not;
@@ -147,7 +150,7 @@ describe("preactivation first admin recovery", () => {
   it("reads only the audited bootstrap principal under the company lock", async () => {
     expect(await getInitialAdmin(root, company)).toEqual({ user: expect.objectContaining({ uuid: target.uuid }), manageable: true });
     expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.localUserAudit.findMany.mock.invocationCallOrder[0]);
-    expect(tx.user.findFirst).toHaveBeenCalledWith({ where: { companyUuid: company, uuid: target.uuid, authType: "local" } });
+    expect(tx.user.findFirst).toHaveBeenCalledWith({ where: { companyUuid: company, uuid: target.uuid } });
     expect(tx.localUserAudit.findFirst).toHaveBeenCalledWith({ where: { companyUuid: company, targetUuid: { in: [target.uuid] }, action: "local_invite_accepted" } });
   });
   it("reinvites with a fresh version, deletes old token and audits the superadmin", async () => {
