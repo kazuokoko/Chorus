@@ -280,10 +280,14 @@ export async function updateAdminAccount(
     } else {
       requireLocalAuth(company);
     }
-    // Re-enable a suspended invitation as invited, never as an active passwordless account.
-    const status = body.status === "active" && current.status === "disabled" && !current.passwordHash
+    // Re-enable a suspended *local* invitation as invited, never as an active
+    // passwordless account. OIDC-only accounts hold no password by design and
+    // log in via the IdP: re-enabling one restores "active" directly (no
+    // Chorus invite link), while sessions are still invalidated below.
+    const passwordlessLocalInvite = isLocal && !current.passwordHash;
+    const status = body.status === "active" && current.status === "disabled" && passwordlessLocalInvite
       ? "invited" : body.status;
-    if (status === "active" && (!current.passwordHash || current.status === "invited")) throw invalid("Accept an invitation before activating this user");
+    if (isLocal && status === "active" && (!current.passwordHash || current.status === "invited")) throw invalid("Accept an invitation before activating this user");
     await guardLastEffectiveAdmin(tx, current, { workspaceAdmin: body.workspaceAdmin ?? current.workspaceAdmin, status: status ?? current.status });
     // Every account edit revokes sessions and stale links, including identity changes.
     const user = await incrementUserSessionVersion(tx, current.uuid, {
@@ -309,11 +313,14 @@ export async function removeAdminAccount(
     const current = await targetAccount(tx, companyUuid, uuid);
     await guardLastEffectiveAdmin(tx, current, { workspaceAdmin: false, status: "deleted" });
     // Release login identifiers and secrets, not identity: UUID/email stay for
-    // history and a re-created account always inserts a fresh row. The unique
-    // [companyUuid, oidcSub] pair never collides because each placeholder and
-    // each new row gets a fresh synthetic subject.
+    // history and a re-created account always inserts a fresh row. Namespace
+    // the IdP subject into the tombstone (option B of the review): the subject
+    // lookup in findOrCreateUserByOidc then never matches this row, so a fresh
+    // placeholder gets the real subject bound on first login instead of the
+    // tombstone shadowing it with a permanent 401.
     const user = await incrementUserSessionVersion(tx, uuid, {
       status: "deleted", deletedAt: new Date(), username: null, localEmail: null, passwordHash: null, workspaceAdmin: false,
+      ...(current.oidcSub ? { oidcSub: `tombstone_${current.uuid}:${current.oidcSub}` } : {}),
     });
     await revokeUserCredentialTokens(tx, companyUuid, uuid);
     await audit(tx, companyUuid, "super_admin", auth.email, uuid, "admin_account_removed");

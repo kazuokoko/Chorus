@@ -298,6 +298,38 @@ describe("updateAdminAccount", () => {
     expect(mocks.publishAccess).toHaveBeenCalledWith({ companyUuid: COMPANY_UUID, userUuid: "target-a" });
   });
 
+  it("re-enables a disabled OIDC-only account straight to active, no invite link (B1a regression)", async () => {
+    // B1 regression: OIDC-only accounts hold no password by design, so the
+    // local "suspended passwordless invitation" rewrite must NOT apply to
+    // them — re-enabling restores 'active' directly instead of rewriting to
+    // 'invited' with an invite link that can never be accepted.
+    fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({
+      authType: "oidc", oidcSub: "real-idp-sub", localCredentialEnabled: false,
+      passwordHash: null, username: null, localEmail: null, email: "carol@example.com", status: "disabled",
+    }));
+    const result = await updateAdminAccount(root, COMPANY_UUID, "target-a", { status: "active" });
+    expect(fixture.tx.user.update.mock.calls[0][0].data).toEqual(expect.objectContaining({
+      status: "active", sessionVersion: { increment: 1 },
+    }));
+    expect(result.user.status).toBe("active");
+    expect(result.credentialLink).toBeUndefined();
+    // Old sessions and stale links are still invalidated on re-enable.
+    expect(fixture.tx.userCredentialToken.deleteMany).toHaveBeenCalledTimes(1);
+    expect(fixture.tx.userCredentialToken.create).not.toHaveBeenCalled();
+    expect(fixture.tx.localUserAudit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: "admin_account_updated" }),
+    }));
+    expect(mocks.publishAccess).toHaveBeenCalledWith({ companyUuid: COMPANY_UUID, userUuid: "target-a" });
+  });
+
+  it("still re-enables a passwordless local invitation as invited (B1a companion)", async () => {
+    // The invited-rewrite must keep working for local-credential accounts.
+    fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({ status: "disabled", passwordHash: null }));
+    const result = await updateAdminAccount(root, COMPANY_UUID, "target-a", { status: "active" });
+    expect(result.user.status).toBe("invited");
+    expect(result.credentialLink?.purpose).toBe("invite");
+  });
+
   it("refuses to activate an invited user that has not accepted the invitation", async () => {
     fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({ status: "invited", passwordHash: null }));
     await expectError(
@@ -367,6 +399,28 @@ describe("removeAdminAccount", () => {
     expect(fixture.tx.localUserAudit.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ action: "admin_account_removed" }),
     }));
+    expect(result.user.status).toBe("deleted");
+    expect(mocks.publishAccess).toHaveBeenCalledWith({ companyUuid: COMPANY_UUID, userUuid: "target-a" });
+  });
+
+  it("namespaces the IdP subject into the tombstone so re-provisioning is not shadowed (B1b regression)", async () => {
+    // B1 regression: a tombstoned row keeps its email for history but its real
+    // oidcSub must be moved into a tombstone namespace, otherwise the subject
+    // lookup in findOrCreateUserByOidc (no deletedAt filter) would find the
+    // tombstone first and reject every future login with a permanent 401.
+    fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({
+      authType: "oidc", oidcSub: "real-idp-sub-42", localCredentialEnabled: false,
+      passwordHash: null, username: null, localEmail: null, email: "carol@example.com",
+    }));
+    const result = await removeAdminAccount(root, COMPANY_UUID, "target-a");
+    const updateCall = fixture.tx.user.update.mock.calls[0][0];
+    expect(updateCall.data).toEqual(expect.objectContaining({
+      status: "deleted",
+      oidcSub: "tombstone_target-a:real-idp-sub-42",
+    }));
+    // uuid/email are deliberately untouched: they stay for history.
+    expect(updateCall.data).not.toHaveProperty("email");
+    expect(updateCall.data).not.toHaveProperty("uuid");
     expect(result.user.status).toBe("deleted");
     expect(mocks.publishAccess).toHaveBeenCalledWith({ companyUuid: COMPANY_UUID, userUuid: "target-a" });
   });
