@@ -5,6 +5,7 @@
 // shared transactional side effects, persists automation circuit state, writes
 // audit rows atomically, and emits events only after commit.
 
+import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/lib/api-handler";
 import { eventBus } from "@/lib/event-bus";
@@ -615,7 +616,8 @@ export async function transitionTaskWorkflow(
     const manualHumanReset = input.actorKind === "human" && (input.actorType === "user" || input.actorType === "super_admin");
     const nextCount = automated ? circuit.consecutiveAutomatedCount + 1 : manualHumanReset ? 0 : circuit.consecutiveAutomatedCount;
     const pauseNow = automated && nextCount >= budget;
-    const entryEventKey = `${input.taskUuid}:${transition.uuid}:${targetStatus.uuid}:${nextCount}`;
+    const automationPaused = pauseNow || (!manualHumanReset && isAutomationPaused(circuit, budget));
+    const entryEventKey = `${input.taskUuid}:${transition.uuid}:${targetStatus.uuid}:${nextCount}:${randomUUID()}`;
     await tx.workflowAutomationCircuit.update({
       where: { taskUuid: input.taskUuid },
       data: {
@@ -643,20 +645,53 @@ export async function transitionTaskWorkflow(
     }
 
     const auditBase = {
+      taskUuid: input.taskUuid,
+      projectUuid: input.projectUuid,
       fromWorkflowStatusUuid: currentWorkflowStatusUuid,
       fromWorkflowStatusKey: currentStatus.key,
+      fromWorkflowStatusLabel: currentStatus.label,
       toWorkflowStatusUuid: targetStatus.uuid,
       toWorkflowStatusKey: targetStatus.key,
+      toWorkflowStatusLabel: targetStatus.label,
       transitionUuid: transition.uuid,
       transitionKey: transition.key,
+      transitionLabel: transition.label ?? null,
       coreFromStatus: task.status,
       coreToStatus: targetCoreStatus,
+      actorType: actorTypeForActivity(input.actorType),
+      actorUuid: input.actorUuid,
       actorKind: input.actorKind,
       source: input.source,
+      provenance: {
+        source: input.source,
+        actorKind: input.actorKind,
+        actorType: actorTypeForActivity(input.actorType),
+        actorUuid: input.actorUuid,
+      },
       automationBudgetCount: nextCount,
       automationMaxConsecutive: budget,
-      automationPaused: pauseNow,
+      automationPaused,
+      automationBudget: {
+        count: nextCount,
+        maxConsecutive: budget,
+        paused: automationPaused,
+      },
     };
+
+    const outgoingTransitions = transitions
+      .filter((t) => t.fromStatusUuid === targetStatus.uuid)
+      .map((t) => {
+        const dest = statusByUuid.get(t.toStatusUuid);
+        return {
+          uuid: t.uuid,
+          key: t.key,
+          label: t.label ?? null,
+          toStatusUuid: t.toStatusUuid,
+          toStatusKey: dest?.key ?? null,
+          toStatusLabel: dest?.label ?? null,
+          automationPolicy: t.automationPolicy,
+        };
+      });
 
     const transitioned = await createActivityInTx(tx, {
       companyUuid: input.companyUuid,
@@ -684,9 +719,21 @@ export async function transitionTaskWorkflow(
         ...auditBase,
         entryEventKey,
         automationBindingUuid: targetBinding?.uuid ?? null,
+        binding: targetBinding
+          ? {
+              uuid: targetBinding.uuid,
+              enabled: targetBinding.enabled,
+              primaryAgentUuid: targetBinding.primaryAgentUuid ?? null,
+              primaryAgentInstanceUuid: targetBinding.primaryAgentInstanceUuid ?? null,
+              backupAgentUuid: targetBinding.backupAgentUuid ?? null,
+              backupAgentInstanceUuid: targetBinding.backupAgentInstanceUuid ?? null,
+              instructions: targetBinding.instructions ?? null,
+            }
+          : null,
         instructions: targetBinding?.instructions ?? null,
-        deliveryRecipientRole: pauseNow ? "none" : bindingRecipientRole(targetBinding),
-        stalledOutcome: pauseNow ? "automation_paused" : null,
+        outgoingTransitions,
+        deliveryRecipientRole: automationPaused ? "none" : bindingRecipientRole(targetBinding),
+        stalledOutcome: automationPaused ? "automation_paused" : null,
       },
       sessionUuid: input.sessionUuid,
       sessionName: input.sessionName,

@@ -157,6 +157,8 @@ export const NOTIFICATION_ACTION_TO_TURN_TRIGGER: Record<string, TurnTrigger> = 
   document_workflow_proposal_revoked: "document_workflow",
   document_workflow_proposal_closed: "document_workflow",
   document_workflow_implementation_started: "document_workflow",
+  // Custom workflow status entry trigger (trigger-only column automation).
+  workflow_status_entered: "workflow_status",
 };
 
 /**
@@ -201,6 +203,9 @@ const IDEA_SESSION_ORIGIN_UPGRADE_TRIGGERS = new Set<TurnTrigger>([
   // the full-auto run must continue the idea's existing conversation, not fan
   // out to an arbitrary online cwd.
   "yolo_requested",
+  // Custom workflow status entry — unpinned bare-agent bindings narrow to a single
+  // online connection rather than broadcasting to every online daemon.
+  "workflow_status",
 ]);
 
 /**
@@ -413,6 +418,9 @@ export async function resolveWakeSessionAnchor(
   }
 
   if (directIdeaUuid) {
+    if (ctx.action === "workflow_status_entered" && ctx.entityType === "task") {
+      return formatSessionAnchor("task", "task", ctx.entityUuid);
+    }
     if (["human_instruction", "idea_creation_requested", "research_requested"].includes(ctx.action)) {
       return directIdeaUuid;
     }
@@ -491,6 +499,7 @@ export interface WakeNotificationContext {
   // `pinnedCwd` null = unknown-path instance.
   pinnedHost?: string | null;
   pinnedCwd?: string | null;
+  workflowPinned?: boolean;
   temporaryHost?: string | null;
   temporaryRuntimeCwd?: string | null;
   resolvedCwdSource?: string | null;
@@ -673,6 +682,12 @@ async function resolvePinnedTarget(
   // (1) Mention pin — HARD. A human typed an exact place; offline stays notify-only.
   if (trigger === "mentioned") {
     return makePinnedTarget(ctx.pinnedHost, ctx.pinnedCwd, false);
+  }
+
+  // (1a) Custom workflow status binding — trigger-only semantics: use ONLY the
+  // workflow binding's own instance pin (if any); never inherit Task/Idea assignee pins.
+  if (trigger === "workflow_status") {
+    return ctx.workflowPinned ? makePinnedTarget(ctx.pinnedHost, ctx.pinnedCwd, false) : null;
   }
 
   // Document-first run pin: its assignee is agent/agent_instance. An

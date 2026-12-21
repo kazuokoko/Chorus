@@ -251,6 +251,9 @@ export class ChorusEventRouter {
         case "document_workflow_implementation_started":
           this.handleDocumentWorkflow(notification, attribution);
           break;
+        case "workflow_status_entered":
+          this.handleWorkflowStatusEntered(notification, attribution);
+          break;
         default:
           this.logger.info(`Unhandled notification action: "${notification.action}"`);
           break;
@@ -517,6 +520,31 @@ export class ChorusEventRouter {
    * Mirrors cli/prompts.mjs `document_workflow_*` cases in the plugin voice. The run is
    * keyed by `n.entityUuid`; never assume an Idea container/directIdeaUuid.
    */
+  private handleWorkflowStatusEntered(n: NotificationDetail, attr: WakeAttribution): void {
+    const mentionGuidance = this.buildMentionGuidance(n, "task");
+    const details =
+      typeof n.message === "string" && n.message.trim()
+        ? `\n\nWorkflow context:\n${n.message.trim()}`
+        : "";
+    this.wakeWithHandoff(
+      `[Chorus] Task '${n.entityTitle}' entered a workflow-bound column ` +
+      `(taskUuid: ${n.entityUuid}, projectUuid: ${n.projectUuid}).` +
+      `${details}\n\n` +
+      `This is a TRIGGER-ONLY workflow wake: you are NOT the task assignee and you MUST NOT ` +
+      `change Task.assigneeType or Task.assigneeUuid (do not claim or reassign the task).\n` +
+      `Next steps:\n` +
+      `1. Inspect the task and its workflow state with chorus_get_task and chorus_get_task_workflow.\n` +
+      `2. Follow the column instructions above to perform the work for this column.\n` +
+      `3. When complete, move the task along an allowed outgoing transition using ` +
+      `chorus_workflow_transition_task (do not exceed the automation budget).\n` +
+      `4. If you are blocked or cannot proceed, post a comment with chorus_add_comment explaining ` +
+      `the blocker and end your turn.\n${mentionGuidance}`,
+      this.contextKeyFor("workflow_status_entered", n.entityUuid),
+      n,
+      attr,
+    );
+  }
+
   private handleDocumentWorkflow(n: NotificationDetail, attr: WakeAttribution): void {
     const runUuid = n.entityUuid;
     const project = n.projectUuid;

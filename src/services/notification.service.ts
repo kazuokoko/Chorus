@@ -61,6 +61,7 @@ export interface NotificationCreateParams {
   sessionAnchorHint?: string | null;
   pinnedHost?: string | null;
   pinnedCwd?: string | null;
+  workflowPinned?: boolean;
   temporaryHost?: string | null;
   temporaryRuntimeCwd?: string | null;
   resolvedCwdSource?: string | null;
