@@ -9,7 +9,8 @@ const db = vi.hoisted(() => ({
   apiKey: { findUnique: vi.fn(), update: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
-import { acceptLocalCredential, createLocalUser, getInitialAdmin, manageInitialAdmin, removeLocalUser } from "@/services/local-user.service";
+import { acceptLocalCredential, getInitialAdmin, manageInitialAdmin } from "@/services/local-user.service";
+import { hashCredentialToken } from "@/services/credential-primitives";
 import { createUserAccessToken, getUserSessionFromRequest } from "@/lib/user-session";
 import { validateApiKey } from "@/lib/api-key";
 import { getCompanyUsers } from "@/services/agent.service";
@@ -134,7 +135,32 @@ beforeEach(() => {
   }
 });
 afterEach(() => vi.unstubAllEnvs());
-const invite = () => createLocalUser(localAuth, { username: " ALICE ", email: " ALICE@EXAMPLE.COM " });
+// Legacy workspace-local create/remove mutations are retired server-side, so
+// these helpers build the same lifecycle state directly. The authorization
+// and credential regression coverage below must not depend on the locked
+// legacy surface; replacement semantics are covered by the Superadmin tests.
+const tombstone = (user: User) => Object.assign(user, {
+  status: "deleted", deletedAt: new Date(), username: null, localEmail: null,
+  passwordHash: null, workspaceAdmin: false, sessionVersion: user.sessionVersion + 1,
+});
+const inviteDirectly = () => {
+  const user = makeLocalUser({
+    uuid: randomUUID(), username: "alice", localEmail: "alice@example.com",
+    status: "invited", workspaceAdmin: false, passwordHash: null, sessionVersion: 0,
+  });
+  users.push(user);
+  // hashCredentialToken is a plain SHA-256, so the fixture's legacy token
+  // collides with this raw token. Drop any pre-existing token for the same
+  // raw token so acceptance resolves the newly invited identity.
+  const tokenHash = hashCredentialToken(rawToken);
+  tokens = tokens.filter(token => token.tokenHash !== tokenHash);
+  tokens.push({
+    uuid: randomUUID(), companyUuid: user.companyUuid, userUuid: user.uuid,
+    tokenHash: hashCredentialToken(rawToken), purpose: "invite",
+    sessionVersion: user.sessionVersion, expiresAt: new Date(Date.now() + 60_000), usedAt: null,
+  });
+  return user;
+};
 
 describe("preactivation first admin recovery", () => {
   const root = { type: "super_admin" as const, email: "root@example.com" };
@@ -275,20 +301,20 @@ describe("preactivation first admin recovery", () => {
 
 describe("live principal selection and new authorization", () => {
   it("selects only the activated replacement and rejects new authorization of the deleted UUID", async () => {
-    await removeLocalUser(localAuth, target.uuid);
-    const fresh = await invite();
-    await acceptLocalCredential({ token: new URL(fresh.credentialLink!.url, "https://browser.example").searchParams.get("token")!, password });
+    tombstone(target);
+    const fresh = inviteDirectly();
+    await acceptLocalCredential({ token: rawToken, password });
     const candidates = await getCompanyUsers(localAuth.companyUuid);
-    expect(candidates.map(user => user.uuid)).toEqual([localAuth.actorUuid, fresh.user.uuid]);
+    expect(candidates.map(user => user.uuid)).toEqual([localAuth.actorUuid, fresh.uuid]);
     expect(users.find(user => user.uuid === target.uuid)).toMatchObject({ name: target.name, email: target.email, status: "deleted" });
     // Historical attribution/cascade resolution is not a new authorization.
     expect(await resolveLiveAssignee(localAuth.companyUuid, { type: "user", uuid: target.uuid })).toMatchObject({ uuid: target.uuid });
     await expect(addMember(localAuth, "project", target.uuid, "editor")).rejects.toMatchObject({ status: 400 });
     await expect(addGroupMember(localAuth, "group", target.uuid, "editor")).rejects.toMatchObject({ status: 404 });
     await expect(assertAssigneeProjectAccess(localAuth.companyUuid, { type: "user", uuid: target.uuid }, "project")).rejects.toMatchObject({ status: 403 });
-    await expect(addMember(localAuth, "project", fresh.user.uuid, "editor")).resolves.toMatchObject({ userUuid: fresh.user.uuid });
-    await expect(addGroupMember(localAuth, "group", fresh.user.uuid, "editor")).resolves.toMatchObject({ userUuid: fresh.user.uuid });
-    await expect(assertAssigneeProjectAccess(localAuth.companyUuid, { type: "user", uuid: fresh.user.uuid }, "project")).resolves.toBeUndefined();
+    await expect(addMember(localAuth, "project", fresh.uuid, "editor")).resolves.toMatchObject({ userUuid: fresh.uuid });
+    await expect(addGroupMember(localAuth, "group", fresh.uuid, "editor")).resolves.toMatchObject({ userUuid: fresh.uuid });
+    await expect(assertAssigneeProjectAccess(localAuth.companyUuid, { type: "user", uuid: fresh.uuid }, "project")).resolves.toBeUndefined();
   });
 
   it.each(["invited", "disabled", "deleted", "foreign", "tombstone"])("rejects new grants and assignment for %s targets but permits membership cleanup", async state => {
@@ -313,61 +339,19 @@ describe("live principal selection and new authorization", () => {
   });
 });
 
-describe("deleted local identity reuse without inheritance", () => {
-  it("releases both identifiers while retaining tombstone UUID, attribution and a fresh non-admin invitation", async () => {
-    const original = { ...target };
-    const removed = await removeLocalUser(localAuth, target.uuid);
-    expect(removed.user).toMatchObject({ uuid: original.uuid, status: "deleted", username: "", email: original.email });
-    expect(target).toMatchObject({ uuid: original.uuid, oidcSub: original.oidcSub, email: original.email, name: original.name, username: null, localEmail: null, status: "deleted", passwordHash: null, workspaceAdmin: false, sessionVersion: original.sessionVersion + 1 });
-    expect(target.deletedAt).toBeInstanceOf(Date);
-    expect(tokens).toEqual([]);
-    const fresh = await invite();
-    expect(fresh.user.uuid).not.toBe(original.uuid);
-    expect(fresh.user).toMatchObject({ username: "alice", email: "alice@example.com", status: "invited", workspaceAdmin: false });
-    const stored = users.find(user => user.uuid === fresh.user.uuid)!;
-    expect(stored.oidcSub).not.toBe(original.oidcSub);
-    expect(stored.passwordHash).toBeNull();
-    expect(stored.sessionVersion).toBe(0);
-    expect(users.find(user => user.uuid === original.uuid)).toBe(target);
-    expect(audits.map(audit => [audit.action, audit.targetUuid])).toEqual([["local_user_removed", original.uuid], ["local_user_created", fresh.user.uuid]]);
-    expect(tokens).toHaveLength(1);
-    expect(tokens[0].userUuid).toBe(fresh.user.uuid);
-    await expect(acceptLocalCredential({ token: rawToken, password })).rejects.toMatchObject({ status: 400 });
-  });
-
-  it.each(["active", "invited", "disabled"])("keeps normalized %s identities reserved", async status => {
-    target.status = status;
-    await expect(invite()).rejects.toMatchObject({ status: 409 });
-    expect(users).toHaveLength(2);
-    expect(audits).toEqual([]);
-  });
-
-  it.each(["username", "email"])("allows reuse of only the removed %s independently", async field => {
-    await removeLocalUser(localAuth, target.uuid);
-    const fresh = await createLocalUser(localAuth, {
-      username: field === "username" ? "alice" : "another-user",
-      email: field === "email" ? "alice@example.com" : "another@example.com",
-    });
-    expect(fresh.user.uuid).not.toBe(target.uuid);
-  });
-
-  it.each(["token", "audit"])("rolls back identity release and revocation on a late %s failure", async stage => {
-    const before = structuredClone({ users, tokens, audits });
-    if (stage === "token") tx.userCredentialToken.deleteMany.mockRejectedValueOnce(new Error("DB unavailable"));
-    else tx.localUserAudit.create.mockRejectedValueOnce(new Error("DB unavailable"));
-    await expect(removeLocalUser(localAuth, target.uuid)).rejects.toMatchObject({ status: 500 });
-    expect({ users, tokens, audits }).toEqual(before);
-    await expect(invite()).rejects.toMatchObject({ status: 409 });
-  });
-
+describe("deleted local identity never inherits old credentials", () => {
+  // Legacy identity-reuse semantics (identifier release, rollback, collision)
+  // are retired with the legacy mutation surface; the Superadmin replacement
+  // tests above and the admin-account.service tests cover them instead. What
+  // must keep working is that old credentials never resolve to a recreated
+  // identity after deletion.
   it("never resolves old cookies, Bearer tokens or owned Agent keys to the recreated active identity", async () => {
     const oldToken = await createUserAccessToken({ type: "user", userUuid: target.uuid, companyUuid: target.companyUuid, email: target.email!, oidcSub: target.oidcSub, authType: "local", sessionVersion: target.sessionVersion });
     expect((await validateApiKey("cho_old_key")).valid).toBe(true);
-    await removeLocalUser(localAuth, target.uuid);
-    const fresh = await invite();
-    const token = new URL(fresh.credentialLink!.url, "https://browser.example").searchParams.get("token")!;
-    await acceptLocalCredential({ token, password });
-    const active = users.find(user => user.uuid === fresh.user.uuid)!;
+    tombstone(target);
+    const fresh = inviteDirectly();
+    await acceptLocalCredential({ token: rawToken, password });
+    const active = users.find(user => user.uuid === fresh.uuid)!;
     expect(active.status).toBe("active");
     expect(active.workspaceAdmin).toBe(false);
     const oldHeaders: Record<string, string>[] = [{ cookie: `user_session=${oldToken}` }, { authorization: `Bearer ${oldToken}` }];

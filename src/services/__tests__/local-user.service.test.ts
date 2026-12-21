@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SuperAdminAuthContext } from "@/types/auth";
+import type { AuthContext, SuperAdminAuthContext } from "@/types/auth";
 import { legacyBcryptFixtures, legacyLocalFixtures } from "@/lib/__tests__/bcrypt-compatibility.fixture";
 import { localAuth, makeLocalTx, makeLocalUser, password, rawToken } from "./local-user.fixture";
 
@@ -13,6 +13,7 @@ import * as service from "@/services/local-user.service";
 
 let fixture: ReturnType<typeof makeLocalTx>;
 const root: SuperAdminAuthContext = { type: "super_admin", email: "root@example.com" };
+const agentAuth = { ...localAuth, type: "agent" } as unknown as AuthContext;
 const account = { username: " ALICE ", email: " Alice@Example.COM ", name: " Alice " };
 const bootstrap = { name: "New workspace", initialAdmin: account };
 const accept = () => service.acceptLocalCredential({ token: rawToken, password });
@@ -41,53 +42,48 @@ function expectNoSecrets(value: unknown) {
   for (const secret of ["passwordHash", "tokenHash", "oidcSub", "sessionVersion", "existing-secret-hash", password]) expect(serialized).not.toContain(secret);
 }
 
-describe("suspended invitation recovery", () => {
-  it("re-enables a passwordless invitation safely and requires a fresh single-use link", async () => {
-    const { tx, target, token } = fixture;
-    Object.assign(target, { status: "invited", passwordHash: null });
-    Object.assign(token, { purpose: "invite", tokenHash: createHash("sha256").update(rawToken).digest("hex") });
-    let storedToken: (Omit<typeof token, "usedAt"> & { usedAt: Date | null }) | null = token;
-    tx.user.update.mockImplementation(async ({ data }) => {
-      for (const [key, value] of Object.entries(data)) {
-        if (value === undefined) continue;
-        if (key === "sessionVersion") target.sessionVersion += (value as { increment: number }).increment;
-        else Object.assign(target, { [key]: value });
-      }
-      return { ...target };
-    });
-    tx.userCredentialToken.deleteMany.mockImplementation(async ({ where }) => {
-      if (!where.uuid || storedToken?.uuid !== where.uuid.not) storedToken = null;
-      return { count: 1 };
-    });
-    tx.userCredentialToken.create.mockImplementation(async ({ data }) => {
-      storedToken = { ...data, uuid: "fresh-token", usedAt: null };
-      return storedToken;
-    });
-    tx.userCredentialToken.findUnique.mockImplementation(async ({ where }) => storedToken?.tokenHash === where.tokenHash ? storedToken : null);
-    tx.userCredentialToken.updateMany.mockImplementation(async () => {
-      if (!storedToken || storedToken.usedAt) return { count: 0 };
-      storedToken.usedAt = new Date();
-      return { count: 1 };
-    });
-
-    expect((await service.updateLocalUser(localAuth, target.uuid, { status: "disabled" })).user.status).toBe("disabled");
-    await expectStatus(accept(), 400);
-    const recovered = await service.updateLocalUser(localAuth, target.uuid, { status: "active" });
-    expect(recovered.user.status).toBe("invited");
-    expect(target.passwordHash).toBeNull();
-    const freshToken = new URL(recovered.credentialLink!.url, "https://browser.example").searchParams.get("token")!;
-    expect(freshToken).not.toBe(rawToken);
-    await expectStatus(accept(), 400);
-    await expect(service.acceptLocalCredential({ token: freshToken, password })).resolves.toEqual({ accepted: true });
-    expect(target.status).toBe("active");
-    expect(await bcrypt.compare(password, target.passwordHash!)).toBe(true);
-    expect(bcrypt.getRounds(target.passwordHash!)).toBe(12);
-    await expectStatus(service.acceptLocalCredential({ token: freshToken, password }), 400);
+// Account authority is Superadmin-only: every legacy workspace-local account
+// mutation is retired server-side. These tests pin the lockout contract for
+// all four legacy mutation entry points across every actor type.
+describe("legacy mutation lockout", () => {
+  const LOCKOUT = { status: 403, code: "FORBIDDEN", message: "Legacy workspace account management is retired; Superadmin account administration is required" };
+  // The lockout rejects before the actor is inspected, so a hypothetical
+  // super_admin context is exercised too via a cast (legacy routes never
+  // produce one; requireAuth yields AuthContext only).
+  const mutations: [string, (auth: AuthContext | SuperAdminAuthContext) => Promise<unknown>][] = [
+    ["createLocalUser", auth => service.createLocalUser(auth as AuthContext, account)],
+    ["updateLocalUser", auth => service.updateLocalUser(auth as AuthContext, "target-a", { status: "disabled" })],
+    ["removeLocalUser", auth => service.removeLocalUser(auth as AuthContext, "target-a")],
+    ["issueLocalUserCredential", auth => service.issueLocalUserCredential(auth as AuthContext, "target-a", { purpose: "reset" })],
+  ];
+  it.each(mutations)("rejects %s for any actor with a standard 403 before any work", async (_name, mutate) => {
+    for (const auth of [localAuth, agentAuth, root]) {
+      await expect(mutate(auth)).rejects.toMatchObject(LOCKOUT);
+    }
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(publishAccess).not.toHaveBeenCalled();
+    const { tx } = fixture;
+    expect(tx.user.create).not.toHaveBeenCalled();
+    expect(tx.user.update).not.toHaveBeenCalled();
+    expect(tx.userCredentialToken.create).not.toHaveBeenCalled();
+    expect(tx.localUserAudit.create).not.toHaveBeenCalled();
+  });
+  it.each(mutations)("rejects %s with invalid or malformed input without parsing or transactions", async (_name, mutate) => {
+    await expect(mutate(localAuth)).rejects.toMatchObject(LOCKOUT);
+    await expect(mutate(root)).rejects.toMatchObject(LOCKOUT);
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(publishAccess).not.toHaveBeenCalled();
+  });
+  it("rejects invalid create input the same way as valid input", async () => {
+    for (const input of [{}, { ...account, password }, { ...account, username: "bad@user" }, { ...account, workspaceAdmin: "true" }]) {
+      await expect(service.createLocalUser(localAuth, input)).rejects.toMatchObject(LOCKOUT);
+    }
+    expect(db.$transaction).not.toHaveBeenCalled();
   });
 });
 
 describe("committed lifecycle access-change publication", () => {
-  it.each(["update", "remove", "reset", "accept"])("publishes %s only after the transaction commits", async operation => {
+  it("publishes credential acceptance only after the transaction commits", async () => {
     let committed = false;
     db.$transaction.mockImplementation(async (fn: (tx: typeof fixture.tx) => Promise<unknown>) => {
       const result = await fn(fixture.tx);
@@ -96,18 +92,12 @@ describe("committed lifecycle access-change publication", () => {
       return result;
     });
     publishAccess.mockImplementation(() => { expect(committed).toBe(true); });
-    if (operation === "update") await service.updateLocalUser(localAuth, "target-a", { status: "disabled" });
-    if (operation === "remove") await service.removeLocalUser(localAuth, "target-a");
-    if (operation === "reset") await service.issueLocalUserCredential(localAuth, "target-a", { purpose: "reset" });
-    if (operation === "accept") await accept();
+    await accept();
     expect(publishAccess).toHaveBeenCalledExactlyOnceWith({ companyUuid: "tenant-a", userUuid: "target-a" });
   });
-  it.each(["update", "remove", "reset", "accept"])("never publishes rolled-back %s", async operation => {
+  it("never publishes a rolled-back acceptance", async () => {
     fixture.tx.localUserAudit.create.mockRejectedValue(new Error("audit failed"));
-    const work = operation === "update" ? service.updateLocalUser(localAuth, "target-a", { status: "disabled" }) :
-      operation === "remove" ? service.removeLocalUser(localAuth, "target-a") :
-      operation === "reset" ? service.issueLocalUserCredential(localAuth, "target-a", { purpose: "reset" }) : accept();
-    await expectStatus(work, 500);
+    await expectStatus(accept(), 500);
     expect(publishAccess).not.toHaveBeenCalled();
   });
 });
@@ -132,10 +122,6 @@ describe("local identity and password contracts", () => {
   it.each(["a".repeat(8), "a".repeat(72), "界".repeat(8), "界".repeat(24), "😀".repeat(8), "😀".repeat(18)])("allows safe UTF-8 password boundaries %j", value => {
     expect(() => service.validateLocalPassword(value)).not.toThrow();
   });
-  it.each([{}, { ...account, password }, { ...account, username: "bad@user" }, { ...account, workspaceAdmin: "true" }])("invalid create input never starts a transaction %j", async input => {
-    await expectStatus(service.createLocalUser(localAuth, input), 400);
-    expect(db.$transaction).not.toHaveBeenCalled();
-  });
 });
 
 describe("eight-character credential acceptance", () => {
@@ -150,20 +136,17 @@ describe("eight-character credential acceptance", () => {
   });
 });
 
-describe("bootstrap and tenant-scoped creation", () => {
-  it.each([undefined, "", "   "])("accepts omitted/blank invitation name %j for bootstrap and ordinary invitations", async name => {
+describe("bootstrap and initial-admin flows", () => {
+  it.each([undefined, "", "   "])("accepts omitted/blank invitation name %j for bootstrap", async name => {
     const initialAdmin = { username: account.username, email: account.email, ...(name === undefined ? {} : { name }) };
     await service.bootstrapLocalCompany(root, { name: bootstrap.name, initialAdmin });
-    await service.createLocalUser(localAuth, initialAdmin);
     for (const [args] of fixture.tx.user.create.mock.calls) expect(args.data.name).toBeUndefined();
   });
-  it.each([undefined, "", "not a URL", "https://user:secret@example.com", "ftp://example.com"])("issues all credential links independently of APP_URL %j", async origin => {
+  it.each([undefined, "", "not a URL", "https://user:secret@example.com", "ftp://example.com"])("issues credential links independently of APP_URL %j", async origin => {
     if (origin === undefined) delete process.env.APP_URL;
     else vi.stubEnv("APP_URL", origin);
-    const results = [await service.bootstrapLocalCompany(root, bootstrap), await service.createLocalUser(localAuth, account), await service.issueLocalUserCredential(localAuth, "target-a", { purpose: "reset" })];
-    Object.assign(fixture.target, { status: "invited", passwordHash: null });
-    results.push(await service.updateLocalUser(localAuth, "target-a", { name: "Changed" }));
-    for (const result of results) expect(result.credentialLink!.url).toMatch(/^\/login\/local\/accept\?token=[A-Za-z0-9_-]{43}$/);
+    const result = await service.bootstrapLocalCompany(root, bootstrap);
+    expect(result.credentialLink!.url).toMatch(/^\/login\/local\/accept\?token=[A-Za-z0-9_-]{43}$/);
   });
   it("atomically bootstraps invited first admin with explicit local-only flags and hashed relative link", async () => {
     const result = await service.bootstrapLocalCompany(root, bootstrap);
@@ -210,28 +193,9 @@ describe("bootstrap and tenant-scoped creation", () => {
     expect(db.$transaction).toHaveBeenCalledTimes(1);
     expect(db.user.findFirst).not.toHaveBeenCalled();
   });
-  it("normalizes invited creation and invalidates prior links before token issue", async () => {
-    const result = await service.createLocalUser(localAuth, account);
-    expectLocked();
-    expect(result.user).toMatchObject({ username: "alice", email: "alice@example.com", status: "invited", workspaceAdmin: false });
-    expect(fixture.tx.userCredentialToken.deleteMany).toHaveBeenCalledWith({ where: { companyUuid: "tenant-a", userUuid: "target-a" } });
-    expect(fixture.tx.userCredentialToken.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(fixture.tx.userCredentialToken.create.mock.invocationCallOrder[0]);
-    expectNoSecrets(result.user);
-  });
-  it.each(["username", "localEmail"])("maps same-tenant %s unique collisions to sanitized conflict", async field => {
-    fixture.tx.user.create.mockRejectedValue({ code: "P2002", meta: { target: ["companyUuid", field], secret: password } });
-    await expect(service.createLocalUser(localAuth, account)).rejects.toMatchObject({ status: 409, message: "Username or email already exists in this workspace" });
-    expect(fixture.tx.userCredentialToken.create).not.toHaveBeenCalled();
-  });
-  it("does not impose global uniqueness: same identifiers are inserted under each authenticated tenant", async () => {
-    await service.createLocalUser(localAuth, account);
-    await service.createLocalUser({ ...localAuth, companyUuid: "tenant-b" }, account);
-    expect(fixture.tx.user.create.mock.calls.map(([args]) => args.data.companyUuid)).toEqual(["tenant-a", "tenant-b"]);
-    expect(fixture.tx.user.create.mock.calls.map(([args]) => args.data.username)).toEqual(["alice", "alice"]);
-  });
 });
 
-describe("admin, tenant, state, and last-admin guards", () => {
+describe("local user list access guards", () => {
   it.each(["agent", "super_admin"] as const)("rejects %s without even opening management transaction", async type => {
     await expectStatus(service.listLocalUsers({ ...localAuth, type }), 403);
     expect(db.$transaction).not.toHaveBeenCalled();
@@ -263,68 +227,6 @@ describe("admin, tenant, state, and last-admin guards", () => {
   it.each([[0, 20], [1.5, 20], [1, 101], [1, 0], [NaN, 20], [Number.MAX_SAFE_INTEGER, 100]])("rejects invalid pagination %j %j", async (page, size) => {
     await expectStatus(service.listLocalUsers(localAuth, page, size), 400);
     expect(db.$transaction).not.toHaveBeenCalled();
-  });
-  it.each(["edit", "remove", "credential"])("rejects cross-tenant/SSO/deleted target for %s", async operation => {
-    fixture.tx.user.findFirst.mockResolvedValueOnce(fixture.actor).mockResolvedValueOnce(null);
-    const work = operation === "edit" ? service.updateLocalUser(localAuth, "foreign-uuid", { name: "Changed" }) : operation === "remove" ? service.removeLocalUser(localAuth, "foreign-uuid") : service.issueLocalUserCredential(localAuth, "foreign-uuid", { purpose: "reset" });
-    await expectStatus(work, 404);
-    expect(fixture.tx.user.findFirst).toHaveBeenLastCalledWith({ where: { companyUuid: "tenant-a", uuid: "foreign-uuid", deletedAt: null, status: { not: "deleted" } } });
-    expect(fixture.tx.user.update).not.toHaveBeenCalled();
-  });
-  it.each(["disable", "demote", "remove", "invited-demote"])("preserves last effective/bootstrap admin on %s", async operation => {
-    Object.assign(fixture.target, { workspaceAdmin: true }, operation === "invited-demote" ? { status: "invited", passwordHash: null } : {});
-    fixture.tx.user.count.mockResolvedValue(0);
-    const work = operation === "remove" ? service.removeLocalUser(localAuth, "target-a") : service.updateLocalUser(localAuth, "target-a", operation === "disable" ? { status: "disabled" } : { workspaceAdmin: false });
-    await expectStatus(work, 409);
-    expectLocked();
-    expect(fixture.tx.user.count).toHaveBeenCalledWith({ where: { companyUuid: "tenant-a", uuid: { not: "target-a" }, OR: [{ authType: "local" }, { localCredentialEnabled: true }], workspaceAdmin: true, status: "active", passwordHash: { not: null }, deletedAt: null } });
-    expect(fixture.tx.user.update).not.toHaveBeenCalled();
-    expect(fixture.tx.userCredentialToken.deleteMany).not.toHaveBeenCalled();
-  });
-  it("allows removal with another effective admin but tombstones UUID, clears credentials and revokes links", async () => {
-    fixture.target.workspaceAdmin = true;
-    const result = await service.removeLocalUser(localAuth, "target-a");
-    expectLocked();
-    expect(fixture.tx.user.update).toHaveBeenCalledWith({ where: { uuid: "target-a" }, data: { status: "deleted", deletedAt: expect.any(Date), username: null, localEmail: null, passwordHash: null, workspaceAdmin: false, sessionVersion: { increment: 1 } } });
-    expect(fixture.tx.userCredentialToken.deleteMany).toHaveBeenCalledWith({ where: { companyUuid: "tenant-a", userUuid: "target-a" } });
-    expect(result.user.uuid).toBe("target-a");
-    expect(result.user.status).toBe("deleted");
-    expectNoSecrets(result);
-    expect(fixture.tx.localUserAudit.create).toHaveBeenCalledWith({ data: { companyUuid: "tenant-a", actorType: "user", actorUuid: "admin-a", targetUuid: "target-a", action: "local_user_removed" } });
-  });
-  it.each([{}, { passwordHash: "injected" }, { status: "deleted" }, { authType: "local" }])("rejects forbidden update input %j", async input => {
-    await expectStatus(service.updateLocalUser(localAuth, "target-a", input), 400);
-    expect(db.$transaction).not.toHaveBeenCalled();
-  });
-  it("never activates an invitation through admin edit", async () => {
-    Object.assign(fixture.target, { status: "invited", passwordHash: null });
-    await expectStatus(service.updateLocalUser(localAuth, "target-a", { status: "active" }), 400);
-    expect(fixture.tx.user.update).not.toHaveBeenCalled();
-  });
-  it("every edit normalizes identity and increments version while invalidating stale credentials", async () => {
-    await service.updateLocalUser(localAuth, "target-a", { username: " New-User ", email: " NEW@example.com ", status: "disabled" });
-    expect(fixture.tx.user.update).toHaveBeenCalledWith({ where: { uuid: "target-a" }, data: expect.objectContaining({ username: "new-user", email: "new@example.com", localEmail: "new@example.com", status: "disabled", sessionVersion: { increment: 1 } }) });
-    expect(fixture.tx.userCredentialToken.deleteMany).toHaveBeenCalledWith({ where: { companyUuid: "tenant-a", userUuid: "target-a" } });
-    expect(fixture.tx.userCredentialToken.create).not.toHaveBeenCalled();
-  });
-  it("editing invited identity returns a replacement invite bound to incremented version", async () => {
-    Object.assign(fixture.target, { status: "invited", passwordHash: null });
-    const result = await service.updateLocalUser(localAuth, "target-a", { name: "Changed" });
-    expect(result.credentialLink?.purpose).toBe("invite");
-    expect(fixture.tx.userCredentialToken.create).toHaveBeenCalledWith({ data: expect.objectContaining({ sessionVersion: 4, purpose: "invite" }) });
-    expectNoSecrets(fixture.tx.localUserAudit.create.mock.calls);
-  });
-  it.each(["disabled", "deleted", "invited"])("does not issue reset for %s user", async status => {
-    fixture.target.status = status;
-    await expectStatus(service.issueLocalUserCredential(localAuth, "target-a", { purpose: "reset" }), 400);
-    expect(fixture.tx.user.update).not.toHaveBeenCalled();
-  });
-  it("reset reissue revokes sessions and replaces older links with new version binding", async () => {
-    const result = await service.issueLocalUserCredential(localAuth, "target-a", { purpose: "reset" });
-    expect(result.credentialLink?.purpose).toBe("reset");
-    expect(fixture.tx.user.update).toHaveBeenCalledWith({ where: { uuid: "target-a" }, data: { sessionVersion: { increment: 1 } } });
-    expect(fixture.tx.userCredentialToken.create).toHaveBeenCalledWith({ data: expect.objectContaining({ companyUuid: "tenant-a", userUuid: "target-a", sessionVersion: 4 }) });
-    expectNoSecrets(fixture.tx.localUserAudit.create.mock.calls);
   });
 });
 

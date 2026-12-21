@@ -7,7 +7,6 @@ import {
   CREDENTIAL_LINK_TTL_MS,
   LOCAL_PASSWORD_WORK_FACTOR,
   generateLocalSyntheticOidcSub,
-  guardLastEffectiveAdmin,
   hasLocalCredential,
   incrementUserSessionVersion,
   hashCredentialToken,
@@ -56,7 +55,7 @@ const nameSchema = z.string().trim().min(1).max(200);
 const invitationNameSchema = z.string().trim().max(200).transform(value => value || undefined).optional();
 const initialAdminSchema = z.object({ username: z.unknown(), email: z.unknown(), name: invitationNameSchema }).strict();
 const createSchema = z.object({ username: z.unknown(), email: z.unknown(), name: invitationNameSchema, workspaceAdmin: z.boolean().optional() }).strict();
-const updateSchema = z.object({ username: z.string().optional(), email: z.string().optional(), name: nameSchema.optional(), workspaceAdmin: z.boolean().optional(), status: z.enum(["active", "disabled"]).optional() }).strict().refine(v => Object.keys(v).length > 0);
+
 function parse<T>(schema: z.ZodType<T>, input: unknown): T {
   const result = schema.safeParse(input);
   if (!result.success) throw invalid("Invalid account input");
@@ -100,11 +99,6 @@ async function managed<T>(auth: AuthContext, fn: (tx: Tx) => Promise<T>, changed
   });
   if (changedUserUuid) publishAccountAccessChanged({ companyUuid: auth.companyUuid, userUuid: changedUserUuid });
   return result;
-}
-async function targetUser(tx: Tx, companyUuid: string, uuid: string) {
-  const user = await tx.user.findFirst({ where: { companyUuid, uuid, deletedAt: null, status: { not: "deleted" } } });
-  if (!user || !hasLocalCredential(user)) throw new ApiError("NOT_FOUND", "Local user not found", 404);
-  return user;
 }
 const audit = writeCredentialAudit;
 async function issueToken(tx: Tx, user: User, purpose: CredentialPurpose): Promise<CredentialLink> {
@@ -218,61 +212,31 @@ export async function listLocalUsers(auth: AuthContext, page = 1, pageSize = 20)
     return { users: users.map(publicLocalUser), total };
   });
 }
-export async function createLocalUser(auth: AuthContext, input: unknown): Promise<LocalUserMutationResult> {
-  const body = createInput(input);
-  return managed(auth, async tx => {
-    const user = await insertInvitedUser(tx, auth.companyUuid, body);
-    const credentialLink = await issueToken(tx, user, "invite");
-    await audit(tx, auth.companyUuid, "user", auth.actorUuid, user.uuid, "local_user_created");
-    return { user: publicLocalUser(user), credentialLink };
-  });
+// Account authority is Superadmin-only: every legacy workspace-local
+// account-management mutation is retired server-side and rejected with a
+// standard 403 before any input parsing or transaction is opened, regardless
+// of actor. Replacements live in `admin-account.service` (Superadmin-gated).
+// Credentials acceptance, login and credential verification paths below are
+// intentionally untouched.
+const legacyRetired = (): never => {
+  throw new ApiError(
+    "FORBIDDEN",
+    "Legacy workspace account management is retired; Superadmin account administration is required",
+    403,
+  );
+};
+
+export async function createLocalUser(_auth: AuthContext, _input: unknown): Promise<LocalUserMutationResult> {
+  return legacyRetired();
 }
-const guardLastAdmin = guardLastEffectiveAdmin;
-export async function updateLocalUser(auth: AuthContext, uuid: string, input: unknown): Promise<LocalUserMutationResult> {
-  const body = parse(updateSchema, input);
-  const username = body.username === undefined ? undefined : normalizeLocalUsername(body.username);
-  const email = body.email === undefined ? undefined : normalizeLocalEmail(body.email);
-  return managed(auth, async tx => {
-    const current = await targetUser(tx, auth.companyUuid, uuid);
-    // Re-enable a suspended invitation as invited, never as an active passwordless account.
-    const status = body.status === "active" && current.status === "disabled" && !current.passwordHash
-      ? "invited" : body.status;
-    if (status === "active" && (!current.passwordHash || current.status === "invited")) throw invalid("Accept an invitation before activating this user");
-    await guardLastAdmin(tx, current, { workspaceAdmin: body.workspaceAdmin ?? current.workspaceAdmin, status: status ?? current.status });
-    // Every account edit revokes sessions and stale links, including identity changes.
-    const user = await incrementUserSessionVersion(tx, current.uuid, {
-      username, localEmail: email, email, name: body.name, workspaceAdmin: body.workspaceAdmin, status,
-    });
-    await revokeUserCredentialTokens(tx, auth.companyUuid, uuid);
-    const credentialLink = user.status === "invited" ? await issueToken(tx, user, "invite") : undefined;
-    await audit(tx, auth.companyUuid, "user", auth.actorUuid, uuid, "local_user_updated");
-    return { user: publicLocalUser(user), ...(credentialLink ? { credentialLink } : {}) };
-  }, uuid);
+export async function updateLocalUser(_auth: AuthContext, _uuid: string, _input: unknown): Promise<LocalUserMutationResult> {
+  return legacyRetired();
 }
-export async function removeLocalUser(auth: AuthContext, uuid: string): Promise<LocalUserMutationResult> {
-  return managed(auth, async tx => {
-    const current = await targetUser(tx, auth.companyUuid, uuid);
-    await guardLastAdmin(tx, current, { workspaceAdmin: false, status: "deleted" });
-    // Release login identifiers, not identity: all history and ownership stay on
-    // this deleted UUID. A later invitation always inserts a fresh account.
-    const user = await incrementUserSessionVersion(tx, uuid, {
-      status: "deleted", deletedAt: new Date(), username: null, localEmail: null, passwordHash: null, workspaceAdmin: false,
-    });
-    await revokeUserCredentialTokens(tx, auth.companyUuid, uuid);
-    await audit(tx, auth.companyUuid, "user", auth.actorUuid, uuid, "local_user_removed");
-    return { user: publicLocalUser(user) };
-  }, uuid);
+export async function removeLocalUser(_auth: AuthContext, _uuid: string): Promise<LocalUserMutationResult> {
+  return legacyRetired();
 }
-export async function issueLocalUserCredential(auth: AuthContext, uuid: string, input: unknown): Promise<LocalUserMutationResult> {
-  const { purpose } = parse(z.object({ purpose: z.enum(["invite", "reset"]) }).strict(), input);
-  return managed(auth, async tx => {
-    const current = await targetUser(tx, auth.companyUuid, uuid);
-    if (purpose === "invite" ? current.status !== "invited" : current.status !== "active" || !current.passwordHash) throw invalid("Invitation requires an invited user; reset requires an active user");
-    const user = await incrementUserSessionVersion(tx, uuid);
-    const credentialLink = await issueToken(tx, user, purpose);
-    await audit(tx, auth.companyUuid, "user", auth.actorUuid, uuid, `local_${purpose}_issued`);
-    return { user: publicLocalUser(user), credentialLink };
-  }, uuid);
+export async function issueLocalUserCredential(_auth: AuthContext, _uuid: string, _input: unknown): Promise<LocalUserMutationResult> {
+  return legacyRetired();
 }
 
 export async function acceptLocalCredential(input: unknown): Promise<{ accepted: true }> {
