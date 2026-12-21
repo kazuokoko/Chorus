@@ -488,6 +488,10 @@ describe("materializeProjectOverride", () => {
       { uuid: "binding-1", projectUuid, statusUuid: templateStatuses[0].uuid },
     ]);
     mockPrisma.workflowStatusAgentBinding.update.mockResolvedValue({});
+    mockPrisma.task.findMany.mockResolvedValue([
+      { uuid: "task-inherited", workflowStatusUuid: templateStatuses[0].uuid },
+    ]);
+    mockPrisma.task.update.mockResolvedValue({});
 
     const result = await materializeProjectOverride(companyUuid, projectUuid, "actor-1");
 
@@ -522,11 +526,17 @@ describe("materializeProjectOverride", () => {
     expect(start.fromStatusUuid).toBe("copy-status-0");
     expect(start.toStatusUuid).toBe("copy-status-1");
 
-    // Binding remapped from template status uuid to its project copy.
+    // Binding and inherited task pointers are remapped from template status
+    // UUIDs to their project copies inside the same transaction.
     expect(mockPrisma.workflowStatusAgentBinding.update).toHaveBeenCalledWith({
       where: { uuid: "binding-1" },
       data: { statusUuid: "copy-status-0" },
     });
+    expect(mockPrisma.task.update).toHaveBeenCalledWith({
+      where: { uuid: "task-inherited" },
+      data: { workflowStatusUuid: "copy-status-0" },
+    });
+    expect(result.remappedTaskCount).toBe(1);
 
     // Provenance: mode flips to override with captured template revision.
     expect(mockPrisma.projectWorkflowConfig.update).toHaveBeenCalledWith({
