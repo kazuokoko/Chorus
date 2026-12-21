@@ -1079,6 +1079,15 @@ The document-first workflow is additive to the idea-first model: it introduces a
 | POST | /api/document-workflow-runs/:runUuid/cancel | Cancel non-terminal run; `confirm=true` required in `implementing`/`verifying` when linked tasks are still non-terminal; never closes tasks | User, Agent (`document:write` + editor) |
 | GET | /api/document-workflow-runs/:runUuid/elaboration | Read conflict-elaboration rounds/questions/answers for the run | User, Agent (`document:read` + viewer) |
 | POST | /api/document-workflow-runs/:runUuid/elaboration/answers | Submit human conflict answers; final required answer atomically resumes the run and emits the auto-resume wake | User, Agent (`document:write` + editor; human UI flow in v1) |
+| **Custom Workflow** |
+| GET | /api/projects/:uuid/workflow | Effective workflow snapshot (ordered statuses, adjacency, bindings, automation settings, provenance) | User, Agent (`project:read` + viewer) |
+| PUT | /api/projects/:uuid/workflow/override | Materialize/update project workflow override and automation settings | Human project editor only |
+| POST | /api/projects/:uuid/workflow/reset | Reset override to template inheritance; requires `confirm=true` and same-category migration map for in-use statuses | Human project editor only |
+| POST/PATCH/DELETE | /api/projects/:uuid/workflow/statuses[/:statusUuid] | Project override status create/update/archive/delete with migration protection | Human project editor only |
+| PUT | /api/projects/:uuid/workflow/transitions | Atomically replace the directed transition graph | Human project editor only |
+| PUT/DELETE | /api/projects/:uuid/workflow/statuses/:statusUuid/agent-binding | Manage primary/backup workflow-agent binding and instructions | Human project editor only |
+| POST | /api/tasks/:uuid/workflow-transitions | Execute a validated directed workflow transition with optional stale-source guard/force | Human project editor; bound/assignee Agent (`task:write` + viewer, service-authorized) |
+| POST | /api/tasks/:uuid/workflow-automation/resume | Explicitly reset/resume a paused per-task automation circuit | Human project editor only |
 | **Tasks** |
 | GET | /api/projects/:uuid/tasks | Project task list | User, Agent |
 | POST | /api/projects/:uuid/tasks | Create task (manual) | User |

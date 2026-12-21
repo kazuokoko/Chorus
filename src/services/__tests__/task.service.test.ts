@@ -57,6 +57,38 @@ const mockPrisma = vi.hoisted(() => {
       findFirst: vi.fn(),
     },
     user: { findFirst: vi.fn() },
+    // Reverse workflow projection runs inside legacy status-update transactions.
+    // These neutral defaults preserve the pre-workflow behavior in tests whose
+    // partial Prisma fixture is not concerned with workflow rows.
+    projectWorkflowConfig: {
+      findUnique: vi.fn().mockResolvedValue({
+        uuid: "workflow-config-test",
+        companyUuid: "company-workflow-test",
+        projectUuid: "00000000-0000-0000-0000-000000000010",
+        templateUuid: "workflow-template-test",
+        mode: "inherit",
+        automationMode: "manual_gates",
+        automationMaxConsecutive: 8,
+      }),
+      create: vi.fn(),
+      update: vi.fn(),
+    },
+    workflowTemplate: {
+      findFirst: vi.fn().mockResolvedValue({ uuid: "workflow-template-test", revision: 1 }),
+      create: vi.fn(),
+    },
+    workflowStatus: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+    },
+    workflowTransition: {
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+    },
+    workflowStatusAgentBinding: {
+      findMany: vi.fn().mockResolvedValue([]),
+    },
     $queryRaw: vi.fn().mockResolvedValue([]),
     activity: { create: vi.fn(), createMany: vi.fn(), findMany: vi.fn() },
     proposal: { findFirst: vi.fn() },

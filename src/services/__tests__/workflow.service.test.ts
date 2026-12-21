@@ -490,6 +490,9 @@ describe("materializeProjectOverride", () => {
       { uuid: "binding-1", projectUuid, statusUuid: templateStatuses[0].uuid },
     ]);
     mockPrisma.workflowStatusAgentBinding.update.mockResolvedValue({});
+    mockPrisma.task.updateMany.mockImplementation(({ where }) =>
+      Promise.resolve({ count: where.workflowStatusUuid === templateStatuses[0].uuid ? 1 : 0 }),
+    );
 
     const result = await materializeProjectOverride(companyUuid, projectUuid, "actor-1");
 
@@ -524,11 +527,13 @@ describe("materializeProjectOverride", () => {
     expect(start.fromStatusUuid).toBe("copy-status-0");
     expect(start.toStatusUuid).toBe("copy-status-1");
 
-    // Binding remapped from template status uuid to its project copy.
+    // Binding and inherited task pointers are remapped from template status
+    // UUIDs to their project copies inside the same transaction.
     expect(mockPrisma.workflowStatusAgentBinding.update).toHaveBeenCalledWith({
       where: { uuid: "binding-1" },
       data: { statusUuid: "copy-status-0" },
     });
+    expect(result.remappedTaskCount).toBe(1);
 
     // Tasks are re-keyed onto the project-scoped copies in the same
     // transaction; override projects must not retain template status references.

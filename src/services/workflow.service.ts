@@ -19,6 +19,10 @@
 // - exactly one automation circuit row per task.
 
 import { prisma } from "@/lib/prisma";
+import { eventBus } from "@/lib/event-bus";
+import { ApiError } from "@/lib/api-handler";
+import { createActivity } from "@/services/activity.service";
+import { canActorAccessProject } from "@/services/project-access.service";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -143,12 +147,10 @@ export const DEFAULT_WORKFLOW_TRANSITIONS: readonly DefaultWorkflowTransitionSee
 
 // ===== Errors =====
 
-export class WorkflowValidationError extends Error {
-  code: string;
+export class WorkflowValidationError extends ApiError {
   constructor(code: string, message: string) {
-    super(message);
+    super(code, message, 400);
     this.name = "WorkflowValidationError";
-    this.code = code;
   }
 }
 
@@ -342,7 +344,14 @@ export async function ensureCompanyDefaultTemplate(
   if (existing) return existing;
 
   try {
-    return await db.$transaction(async (tx: Db) => {
+    // Interactive transaction clients do not expose $transaction. When the
+    // caller has already transactionalized the write (notably reverse legacy
+    // projection), execute the idempotent re-check/create sequence inline in
+    // that existing transaction instead of attempting a nested transaction.
+    const transactionalize = typeof db.$transaction === "function"
+      ? (fn: (tx: Db) => unknown) => db.$transaction(fn)
+      : async (fn: (tx: Db) => unknown) => fn(db);
+    return await transactionalize(async (tx: Db) => {
     // Re-check inside the transaction to stay idempotent under concurrency.
     const inside = await tx.workflowTemplate.findFirst({
       where: { companyUuid, isDefault: true },
@@ -503,26 +512,40 @@ export async function getEffectiveWorkflow(
     }),
   ]);
 
+  // Effective snapshots are authority data shared through service and REST
+  // layers. Freeze rows/collections so accidental caller mutation cannot
+  // diverge from the persisted graph within an operation.
+  const immutableStatuses = Object.freeze(
+    statuses.map((row: Record<string, unknown>) => Object.freeze({ ...row })),
+  ) as Array<Record<string, unknown>>;
+  const immutableTransitions = Object.freeze(
+    transitions.map((row: Record<string, unknown>) => Object.freeze({ ...row })),
+  ) as Array<Record<string, unknown>>;
+  const immutableBindings = Object.freeze(
+    bindings.map((row: Record<string, unknown>) => Object.freeze({ ...row })),
+  ) as Array<Record<string, unknown>>;
+
   const adjacency = new Map<string, Array<Record<string, unknown>>>();
-  for (const t of transitions) {
-    const list = adjacency.get(t.fromStatusUuid) ?? [];
+  for (const t of immutableTransitions) {
+    const fromStatusUuid = t.fromStatusUuid as string;
+    const list = adjacency.get(fromStatusUuid) ?? [];
     list.push(t);
-    adjacency.set(t.fromStatusUuid, list);
+    adjacency.set(fromStatusUuid, list);
   }
 
-  return {
+  return Object.freeze({
     mode: config.mode,
     provenance,
     scopeUuid,
     templateUuid: config.templateUuid ?? null,
     templateRevisionAtOverride: config.templateRevisionAtOverride ?? null,
-    statuses,
-    transitions,
+    statuses: immutableStatuses,
+    transitions: immutableTransitions,
     adjacency,
-    bindings,
+    bindings: immutableBindings,
     automationMode: config.automationMode,
     automationMaxConsecutive: clampAutomationMaxConsecutive(config.automationMaxConsecutive),
-  };
+  });
 }
 
 // ===== Copy-on-first-project-override =====
@@ -647,17 +670,19 @@ export async function materializeProjectOverride(
       }
     }
 
-    // Remap existing tasks in the same atomic copy. While inheriting, tasks
-    // legitimately point at template status rows; once the project materializes
-    // an override those references must move to the project-scoped copies, or a
-    // later company-template migration/deletion could still reach into (or
-    // strand) an override project. Task.status is deliberately untouched — this
-    // is only a workflow-plane re-keying between equivalent statuses.
+    // Existing tasks must continue to reference effective statuses after the
+    // copy. Otherwise their inherited template UUIDs would become dangling as
+    // soon as the project flips to override mode. Remap them key-for-key in
+    // the same transaction; null/foreign dangling values are left for lazy
+    // repair rather than guessed here. Task.status is deliberately untouched —
+    // this is only a workflow-plane re-keying between equivalent statuses.
+    let remappedTaskCount = 0;
     for (const [templateStatusUuid, projectStatusUuid] of statusMap) {
-      await tx.task.updateMany({
+      const remapped = await tx.task.updateMany({
         where: { companyUuid, projectUuid, workflowStatusUuid: templateStatusUuid },
         data: { workflowStatusUuid: projectStatusUuid },
       });
+      remappedTaskCount += remapped.count;
     }
 
     const updated = await tx.projectWorkflowConfig.update({
@@ -668,7 +693,7 @@ export async function materializeProjectOverride(
       },
     });
 
-    return { config: updated, remapped: true, statusMap };
+    return { config: updated, remapped: true, statusMap, remappedTaskCount };
   });
 }
 
@@ -804,4 +829,725 @@ export function isAutomationPaused(
   return (
     circuit.consecutiveAutomatedCount >= clampAutomationMaxConsecutive(automationMaxConsecutive)
   );
+}
+
+
+// ===== REST/effective-snapshot serialization =====
+
+/**
+ * JSON-safe effective workflow snapshot. The service-internal snapshot uses a
+ * Map for adjacency; REST consumers receive the same data as a plain object.
+ * Arrays/objects are frozen so callers cannot mutate the authority snapshot.
+ */
+export function serializeEffectiveWorkflow(effective: EffectiveWorkflow) {
+  const adjacency: Record<string, Array<Record<string, unknown>>> = {};
+  for (const [fromStatusUuid, transitions] of effective.adjacency.entries()) {
+    adjacency[fromStatusUuid] = transitions.map((transition) => ({ ...transition }));
+  }
+  return Object.freeze({
+    mode: effective.mode,
+    provenance: effective.provenance,
+    scopeUuid: effective.scopeUuid,
+    templateUuid: effective.templateUuid,
+    templateRevisionAtOverride: effective.templateRevisionAtOverride,
+    statuses: Object.freeze(effective.statuses.map((status) => Object.freeze({ ...status }))),
+    transitions: Object.freeze(effective.transitions.map((transition) => Object.freeze({ ...transition }))),
+    adjacency: Object.freeze(adjacency),
+    bindings: Object.freeze(effective.bindings.map((binding) => Object.freeze({ ...binding }))),
+    automationMode: effective.automationMode,
+    automationMaxConsecutive: clampAutomationMaxConsecutive(effective.automationMaxConsecutive),
+  });
+}
+
+function emitProjectWorkflowChanged(companyUuid: string, projectUuid: string) {
+  eventBus.emitChange({
+    companyUuid,
+    projectUuid,
+    entityType: "project",
+    entityUuid: projectUuid,
+    action: "updated",
+  });
+}
+
+async function auditWorkflowConfigured(
+  companyUuid: string,
+  projectUuid: string,
+  actor: { actorType?: string; actorUuid?: string | null },
+  value: Record<string, unknown>,
+) {
+  await createActivity({
+    companyUuid,
+    projectUuid,
+    targetType: "project",
+    targetUuid: projectUuid,
+    actorType: actor.actorType ?? "system",
+    actorUuid: actor.actorUuid ?? "",
+    action: "workflow_configured",
+    value,
+  });
+}
+
+function requireOneOf<T extends readonly string[]>(value: unknown, allowed: T, code: string, label: string): T[number] {
+  if (typeof value === "string" && (allowed as readonly string[]).includes(value)) {
+    return value as T[number];
+  }
+  throw new WorkflowValidationError(code, `${label} must be one of: ${allowed.join(", ")}`);
+}
+
+function optionalCoreStatus(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  if (typeof value === "string" && (CORE_STATUSES as readonly string[]).includes(value)) return value;
+  throw new WorkflowValidationError("invalid_enter_core_status", "enterCoreStatus must be a valid core lifecycle status or null");
+}
+
+// ===== Project override / configuration service operations =====
+
+export interface ProjectWorkflowSettingsInput {
+  automationMode?: string;
+  automationMaxConsecutive?: number;
+}
+
+function validateWorkflowSettings(input: ProjectWorkflowSettingsInput) {
+  const data: { automationMode?: string; automationMaxConsecutive?: number } = {};
+  if (input.automationMode !== undefined) {
+    data.automationMode = requireOneOf(input.automationMode, AUTOMATION_MODES, "invalid_automation_mode", "automationMode");
+  }
+  if (input.automationMaxConsecutive !== undefined) {
+    data.automationMaxConsecutive = clampAutomationMaxConsecutive(input.automationMaxConsecutive);
+  }
+  return data;
+}
+
+/**
+ * Materialize the project override (copy-on-first-edit) and optionally update
+ * project automation settings. This is the service authority behind
+ * PUT /api/projects/:uuid/workflow/override.
+ */
+export async function materializeProjectWorkflowOverride(
+  companyUuid: string,
+  projectUuid: string,
+  input: ProjectWorkflowSettingsInput,
+  actor: { actorType?: string; actorUuid?: string | null },
+  db: Db = prisma,
+) {
+  const settings = validateWorkflowSettings(input);
+  const result = await materializeProjectOverride(companyUuid, projectUuid, actor.actorUuid ?? null, db);
+  let config = result.config;
+  if (Object.keys(settings).length > 0) {
+    config = await db.projectWorkflowConfig.update({
+      where: { projectUuid },
+      data: settings,
+    });
+  }
+  await auditWorkflowConfigured(companyUuid, projectUuid, actor, {
+    operation: "materialize_override",
+    remapped: Boolean(result.remapped),
+    remappedTaskCount: result.remappedTaskCount ?? 0,
+    templateUuid: config.templateUuid ?? null,
+    templateRevisionAtOverride: config.templateRevisionAtOverride ?? null,
+    automationMode: config.automationMode,
+    automationMaxConsecutive: clampAutomationMaxConsecutive(config.automationMaxConsecutive),
+  });
+  emitProjectWorkflowChanged(companyUuid, projectUuid);
+  return {
+    config,
+    remapped: Boolean(result.remapped),
+    remappedTaskCount: result.remappedTaskCount ?? 0,
+    workflow: serializeEffectiveWorkflow(await getEffectiveWorkflow(companyUuid, projectUuid, db)),
+  };
+}
+
+/** Update project automation mode/budget without otherwise changing the graph. */
+export async function updateProjectWorkflowSettings(
+  companyUuid: string,
+  projectUuid: string,
+  input: ProjectWorkflowSettingsInput,
+  actor: { actorType?: string; actorUuid?: string | null },
+  db: Db = prisma,
+) {
+  const settings = validateWorkflowSettings(input);
+  if (Object.keys(settings).length === 0) {
+    throw new WorkflowValidationError("empty_workflow_settings", "At least one workflow setting is required");
+  }
+  await ensureProjectWorkflowConfig(companyUuid, projectUuid, actor.actorUuid ?? null, db);
+  const config = await db.projectWorkflowConfig.update({
+    where: { projectUuid },
+    data: settings,
+  });
+  await auditWorkflowConfigured(companyUuid, projectUuid, actor, {
+    operation: "update_settings",
+    automationMode: config.automationMode,
+    automationMaxConsecutive: clampAutomationMaxConsecutive(config.automationMaxConsecutive),
+  });
+  emitProjectWorkflowChanged(companyUuid, projectUuid);
+  return {
+    config,
+    workflow: serializeEffectiveWorkflow(await getEffectiveWorkflow(companyUuid, projectUuid, db)),
+  };
+}
+
+interface ProjectWorkflowStatusInput {
+  key?: string;
+  label?: string;
+  description?: string | null;
+  color?: string | null;
+  icon?: string | null;
+  sortOrder?: number;
+  lifecycleCategory?: string;
+  enterCoreStatus?: string | null;
+  isInitial?: boolean;
+  isTerminal?: boolean;
+  archived?: boolean;
+}
+
+function validateStatusInput(input: ProjectWorkflowStatusInput, creating: boolean) {
+  const data: Record<string, unknown> = {};
+  if (input.key !== undefined) {
+    const key = validateWorkflowKey(input.key);
+    if (!key) throw new WorkflowValidationError("invalid_status_key", "Status key must be lowercase alphanumeric/underscore and start with a letter");
+    data.key = key;
+  }
+  if (creating && !data.key) {
+    throw new WorkflowValidationError("invalid_status_key", "Status key is required");
+  }
+  if (input.label !== undefined) {
+    const label = typeof input.label === "string" ? input.label.trim() : "";
+    if (!label) throw new WorkflowValidationError("invalid_status_label", "Status label cannot be empty");
+    data.label = label;
+  }
+  if (creating && !data.label) {
+    throw new WorkflowValidationError("invalid_status_label", "Status label is required");
+  }
+  if (input.description !== undefined) data.description = input.description || null;
+  if (input.color !== undefined) data.color = input.color || null;
+  if (input.icon !== undefined) data.icon = input.icon || null;
+  if (input.sortOrder !== undefined) {
+    if (typeof input.sortOrder !== "number" || !Number.isFinite(input.sortOrder)) {
+      throw new WorkflowValidationError("invalid_sort_order", "sortOrder must be a finite number");
+    }
+    data.sortOrder = Math.trunc(input.sortOrder);
+  }
+  if (input.lifecycleCategory !== undefined) {
+    data.lifecycleCategory = requireOneOf(input.lifecycleCategory, LIFECYCLE_CATEGORIES, "invalid_lifecycle_category", "lifecycleCategory");
+  }
+  if (creating && !data.lifecycleCategory) {
+    throw new WorkflowValidationError("invalid_lifecycle_category", "lifecycleCategory is required");
+  }
+  const enterCoreStatus = optionalCoreStatus(input.enterCoreStatus);
+  if (enterCoreStatus !== undefined) data.enterCoreStatus = enterCoreStatus;
+  if (input.isInitial !== undefined) data.isInitial = Boolean(input.isInitial);
+  if (input.isTerminal !== undefined) data.isTerminal = Boolean(input.isTerminal);
+  return data;
+}
+
+async function findEffectiveStatus(
+  companyUuid: string,
+  projectUuid: string,
+  statusUuid: string,
+  db: Db = prisma,
+) {
+  const effective = await getEffectiveWorkflow(companyUuid, projectUuid, db);
+  return {
+    effective,
+    status: effective.statuses.find((status) => status.uuid === statusUuid) as Record<string, unknown> | undefined,
+  };
+}
+
+/**
+ * Resolve a status UUID across copy-on-first-edit. When the project is still
+ * inheriting, the UUID belongs to the template; materialization copies it into
+ * project scope under the same immutable key, which is then used as the stable
+ * remapping key.
+ */
+async function materializeAndResolveStatus(
+  companyUuid: string,
+  projectUuid: string,
+  statusUuid: string,
+  actorUuid: string | null,
+  db: Db = prisma,
+) {
+  // In override mode, status administration must also reach archived rows so
+  // an editor can unarchive or delete them. Effective resolution intentionally
+  // exposes only active rows, so use a direct project-scope lookup first.
+  const existingProjectRow = await db.workflowStatus.findFirst({
+    where: { companyUuid, scopeType: "project", scopeUuid: projectUuid, uuid: statusUuid },
+  });
+  if (existingProjectRow) {
+    return { before: null, after: null, status: existingProjectRow };
+  }
+
+  const before = await findEffectiveStatus(companyUuid, projectUuid, statusUuid, db);
+  if (!before.status) {
+    throw new WorkflowValidationError("status_not_found", "Workflow status not found in the effective project workflow");
+  }
+  await materializeProjectOverride(companyUuid, projectUuid, actorUuid, db);
+  const copied = await db.workflowStatus.findFirst({
+    where: {
+      companyUuid,
+      scopeType: "project",
+      scopeUuid: projectUuid,
+      key: before.status.key,
+    },
+  });
+  if (!copied) {
+    throw new WorkflowValidationError("status_not_found", "Workflow status was not materialized into the project override");
+  }
+  return { before, after: null, status: copied };
+}
+
+/** Create a status in the project-local override, materializing that override first. */
+export async function createProjectWorkflowStatus(
+  companyUuid: string,
+  projectUuid: string,
+  input: ProjectWorkflowStatusInput,
+  actor: { actorType?: string; actorUuid?: string | null },
+  db: Db = prisma,
+) {
+  const data = validateStatusInput(input, true);
+  await materializeProjectOverride(companyUuid, projectUuid, actor.actorUuid ?? null, db);
+  const effective = await getEffectiveWorkflow(companyUuid, projectUuid, db);
+  if (effective.statuses.some((status) => status.key === data.key)) {
+    throw new WorkflowValidationError("duplicate_status_key", "A workflow status with this key already exists");
+  }
+  const status = await db.workflowStatus.create({
+    data: {
+      companyUuid,
+      scopeType: "project",
+      scopeUuid: projectUuid,
+      ...data,
+    },
+  });
+  await auditWorkflowConfigured(companyUuid, projectUuid, actor, {
+    operation: "create_status",
+    statusUuid: status.uuid,
+    key: status.key,
+  });
+  emitProjectWorkflowChanged(companyUuid, projectUuid);
+  return {
+    status,
+    workflow: serializeEffectiveWorkflow(await getEffectiveWorkflow(companyUuid, projectUuid, db)),
+  };
+}
+
+/** Patch editable metadata/ordering/lifecycle mapping of a project override status. */
+export async function updateProjectWorkflowStatus(
+  companyUuid: string,
+  projectUuid: string,
+  statusUuid: string,
+  input: ProjectWorkflowStatusInput,
+  actor: { actorType?: string; actorUuid?: string | null },
+  db: Db = prisma,
+) {
+  const data = validateStatusInput(input, false);
+  delete data.key; // machine keys are immutable after creation
+  if (input.archived !== undefined) data.archivedAt = input.archived ? new Date() : null;
+  if (Object.keys(data).length === 0) {
+    throw new WorkflowValidationError("empty_status_update", "At least one status field is required");
+  }
+  const resolved = await materializeAndResolveStatus(companyUuid, projectUuid, statusUuid, actor.actorUuid ?? null, db);
+
+  const status = await db.$transaction(async (tx: Db) => {
+    const updated = await tx.workflowStatus.update({
+      where: { uuid: resolved.status.uuid as string },
+      data,
+    });
+    const [statuses, transitions] = await Promise.all([
+      tx.workflowStatus.findMany({
+        where: { companyUuid, scopeType: "project", scopeUuid: projectUuid },
+      }),
+      tx.workflowTransition.findMany({
+        where: { companyUuid, scopeType: "project", scopeUuid: projectUuid },
+      }),
+    ]);
+    validateWorkflowGraph(statuses, transitions);
+    return updated;
+  });
+
+  await auditWorkflowConfigured(companyUuid, projectUuid, actor, {
+    operation: input.archived ? "archive_status" : "update_status",
+    statusUuid: status.uuid,
+    key: status.key,
+    archived: Boolean(status.archivedAt),
+  });
+  emitProjectWorkflowChanged(companyUuid, projectUuid);
+  return {
+    status,
+    workflow: serializeEffectiveWorkflow(await getEffectiveWorkflow(companyUuid, projectUuid, db)),
+  };
+}
+
+/**
+ * Delete a project override status. Tasks using it require an explicit migration
+ * target in the same lifecycle category; the task remapping, edge/binding
+ * cleanup, and status deletion are atomic and the remaining graph is revalidated.
+ */
+export async function deleteProjectWorkflowStatus(
+  companyUuid: string,
+  projectUuid: string,
+  statusUuid: string,
+  options: { migrationTargetStatusUuid?: string | null },
+  actor: { actorType?: string; actorUuid?: string | null },
+  db: Db = prisma,
+) {
+  const resolved = await materializeAndResolveStatus(companyUuid, projectUuid, statusUuid, actor.actorUuid ?? null, db);
+  const projectStatusUuid = resolved.status.uuid as string;
+
+  const result = await db.$transaction(async (tx: Db) => {
+    const current = await tx.workflowStatus.findFirst({
+      where: { companyUuid, scopeType: "project", scopeUuid: projectUuid, uuid: projectStatusUuid },
+    });
+    if (!current) throw new WorkflowValidationError("status_not_found", "Workflow status not found in project override");
+
+    const tasksInUse = await tx.task.findMany({
+      where: { companyUuid, projectUuid, workflowStatusUuid: projectStatusUuid },
+      select: { uuid: true },
+    });
+    if (tasksInUse.length > 0) {
+      if (!options.migrationTargetStatusUuid) {
+        throw new WorkflowValidationError("status_in_use", "Workflow status is in use; provide migrationTargetStatusUuid");
+      }
+      const target = await tx.workflowStatus.findFirst({
+        where: {
+          companyUuid,
+          scopeType: "project",
+          scopeUuid: projectUuid,
+          uuid: options.migrationTargetStatusUuid,
+          archivedAt: null,
+        },
+      });
+      if (!target) throw new WorkflowValidationError("migration_target_not_found", "Migration target workflow status not found");
+      if (target.uuid === current.uuid) {
+        throw new WorkflowValidationError("invalid_migration_target", "Migration target must differ from the deleted status");
+      }
+      if (target.lifecycleCategory !== current.lifecycleCategory) {
+        throw new WorkflowValidationError("invalid_migration_target", "Migration target must have the same lifecycle category");
+      }
+      await tx.task.updateMany({
+        where: { companyUuid, projectUuid, workflowStatusUuid: current.uuid },
+        data: { workflowStatusUuid: target.uuid },
+      });
+    }
+
+    await tx.workflowTransition.deleteMany({
+      where: {
+        companyUuid,
+        scopeType: "project",
+        scopeUuid: projectUuid,
+        OR: [{ fromStatusUuid: current.uuid }, { toStatusUuid: current.uuid }],
+      },
+    });
+    await tx.workflowStatusAgentBinding.deleteMany({
+      where: { companyUuid, projectUuid, statusUuid: current.uuid },
+    });
+    await tx.workflowStatus.delete({ where: { uuid: current.uuid } });
+
+    const [statuses, transitions] = await Promise.all([
+      tx.workflowStatus.findMany({ where: { companyUuid, scopeType: "project", scopeUuid: projectUuid } }),
+      tx.workflowTransition.findMany({ where: { companyUuid, scopeType: "project", scopeUuid: projectUuid } }),
+    ]);
+    validateWorkflowGraph(statuses, transitions);
+    return { deletedUuid: current.uuid, migratedTaskCount: tasksInUse.length };
+  });
+
+  await auditWorkflowConfigured(companyUuid, projectUuid, actor, {
+    operation: "delete_status",
+    statusUuid: result.deletedUuid,
+    migrationTargetStatusUuid: options.migrationTargetStatusUuid ?? null,
+    migratedTaskCount: result.migratedTaskCount,
+  });
+  emitProjectWorkflowChanged(companyUuid, projectUuid);
+  return {
+    ...result,
+    workflow: serializeEffectiveWorkflow(await getEffectiveWorkflow(companyUuid, projectUuid, db)),
+  };
+}
+
+// ===== Transition graph replacement =====
+
+export interface ProjectWorkflowTransitionInput {
+  key?: string;
+  label?: string | null;
+  fromStatusUuid?: string;
+  toStatusUuid?: string;
+  fromStatusKey?: string;
+  toStatusKey?: string;
+  sortOrder?: number;
+  automationPolicy?: string;
+}
+
+/**
+ * Atomically replace the project override transition graph. Endpoints may be
+ * project status UUIDs or immutable status keys; keys are the stable contract
+ * across the copy-on-first-edit remapping boundary.
+ */
+export async function replaceProjectWorkflowTransitions(
+  companyUuid: string,
+  projectUuid: string,
+  inputs: ProjectWorkflowTransitionInput[],
+  actor: { actorType?: string; actorUuid?: string | null },
+  db: Db = prisma,
+) {
+  if (!Array.isArray(inputs)) {
+    throw new WorkflowValidationError("invalid_transitions", "transitions must be an array");
+  }
+  await materializeProjectOverride(companyUuid, projectUuid, actor.actorUuid ?? null, db);
+  const effective = await getEffectiveWorkflow(companyUuid, projectUuid, db);
+  const statuses = effective.statuses as Array<{ uuid: string; key: string }>;
+  const byUuid = new Map(statuses.map((status) => [status.uuid, status]));
+  const byKey = new Map(statuses.map((status) => [status.key, status]));
+
+  const rows = inputs.map((input, index) => {
+    const from = (input.fromStatusUuid && byUuid.get(input.fromStatusUuid))
+      || (input.fromStatusKey && byKey.get(validateWorkflowKey(input.fromStatusKey)))
+      || null;
+    const to = (input.toStatusUuid && byUuid.get(input.toStatusUuid))
+      || (input.toStatusKey && byKey.get(validateWorkflowKey(input.toStatusKey)))
+      || null;
+    if (!from || !to) {
+      throw new WorkflowValidationError("dangling_status_reference", `Transition ${index + 1} references an unknown workflow status`);
+    }
+    const key = input.key === undefined ? `transition_${index + 1}` : validateWorkflowKey(input.key);
+    if (!key) throw new WorkflowValidationError("invalid_transition_key", "Transition keys must be lowercase alphanumeric/underscore");
+    return {
+      companyUuid,
+      scopeType: "project",
+      scopeUuid: projectUuid,
+      key,
+      label: input.label || null,
+      fromStatusUuid: from.uuid,
+      toStatusUuid: to.uuid,
+      sortOrder: typeof input.sortOrder === "number" && Number.isFinite(input.sortOrder) ? Math.trunc(input.sortOrder) : index,
+      automationPolicy: input.automationPolicy === undefined
+        ? "inherit"
+        : requireOneOf(input.automationPolicy, AUTOMATION_POLICIES, "invalid_automation_policy", "automationPolicy"),
+      createdByUuid: actor.actorUuid ?? null,
+    };
+  });
+
+  const keys = new Set<string>();
+  for (const row of rows) {
+    if (keys.has(row.key)) throw new WorkflowValidationError("duplicate_transition_key", "Transition keys must be unique within the workflow");
+    keys.add(row.key);
+  }
+  validateWorkflowGraph(statuses, rows);
+
+  await db.$transaction(async (tx: Db) => {
+    await tx.workflowTransition.deleteMany({
+      where: { companyUuid, scopeType: "project", scopeUuid: projectUuid },
+    });
+    if (rows.length > 0) {
+      await tx.workflowTransition.createMany({ data: rows });
+    }
+  });
+
+  await auditWorkflowConfigured(companyUuid, projectUuid, actor, {
+    operation: "replace_transitions",
+    transitionCount: rows.length,
+  });
+  emitProjectWorkflowChanged(companyUuid, projectUuid);
+  return {
+    transitionCount: rows.length,
+    workflow: serializeEffectiveWorkflow(await getEffectiveWorkflow(companyUuid, projectUuid, db)),
+  };
+}
+
+// ===== Agent binding management =====
+
+export interface ProjectWorkflowBindingInput {
+  primaryAgentUuid?: string | null;
+  primaryAgentInstanceUuid?: string | null;
+  backupAgentUuid?: string | null;
+  backupAgentInstanceUuid?: string | null;
+  instructions?: string | null;
+  enabled?: boolean;
+}
+
+async function validateBindingTargetAccess(
+  companyUuid: string,
+  projectUuid: string,
+  input: ProjectWorkflowBindingInput,
+  db: Db = prisma,
+) {
+  const validateAgent = async (agentUuid: string, label: string) => {
+    const agent = await db.agent.findFirst({
+      where: { companyUuid, uuid: agentUuid },
+      select: { uuid: true, ownerUuid: true },
+    });
+    if (!agent) throw new WorkflowValidationError("binding_target_not_found", `${label} agent not found`);
+    const allowed = await canActorAccessProject(companyUuid, { type: "agent", uuid: agentUuid }, projectUuid, "viewer", db);
+    if (!allowed) throw new WorkflowValidationError("binding_target_access_denied", `${label} agent does not have access to this project`);
+  };
+  const validateInstance = async (instanceUuid: string, label: string) => {
+    const instance = await db.agentInstance.findFirst({
+      where: { companyUuid, uuid: instanceUuid },
+      select: { agentUuid: true },
+    });
+    if (!instance) throw new WorkflowValidationError("binding_target_not_found", `${label} agent instance not found`);
+    await validateAgent(instance.agentUuid, label);
+  };
+
+  if (input.primaryAgentUuid) await validateAgent(input.primaryAgentUuid, "Primary");
+  if (input.primaryAgentInstanceUuid) await validateInstance(input.primaryAgentInstanceUuid, "Primary");
+  if (input.backupAgentUuid) await validateAgent(input.backupAgentUuid, "Backup");
+  if (input.backupAgentInstanceUuid) await validateInstance(input.backupAgentInstanceUuid, "Backup");
+}
+
+/** Create/update the one agent binding row for a workflow status. */
+export async function upsertProjectWorkflowStatusBinding(
+  companyUuid: string,
+  projectUuid: string,
+  statusUuid: string,
+  input: ProjectWorkflowBindingInput,
+  actor: { actorType?: string; actorUuid?: string | null },
+  db: Db = prisma,
+) {
+  validateBindingTargets(input);
+  const resolved = await materializeAndResolveStatus(companyUuid, projectUuid, statusUuid, actor.actorUuid ?? null, db);
+  await validateBindingTargetAccess(companyUuid, projectUuid, input, db);
+
+  const data = {
+    primaryAgentUuid: input.primaryAgentUuid ?? null,
+    primaryAgentInstanceUuid: input.primaryAgentInstanceUuid ?? null,
+    backupAgentUuid: input.backupAgentUuid ?? null,
+    backupAgentInstanceUuid: input.backupAgentInstanceUuid ?? null,
+    instructions: input.instructions ?? null,
+    enabled: input.enabled !== false,
+  };
+  const binding = await db.workflowStatusAgentBinding.upsert({
+    where: {
+      projectUuid_statusUuid: {
+        projectUuid,
+        statusUuid: resolved.status.uuid as string,
+      },
+    },
+    create: {
+      companyUuid,
+      projectUuid,
+      statusUuid: resolved.status.uuid as string,
+      ...data,
+    },
+    update: data,
+  });
+
+  await auditWorkflowConfigured(companyUuid, projectUuid, actor, {
+    operation: "upsert_agent_binding",
+    bindingUuid: binding.uuid,
+    statusUuid: binding.statusUuid,
+    enabled: binding.enabled,
+  });
+  emitProjectWorkflowChanged(companyUuid, projectUuid);
+  return {
+    binding,
+    workflow: serializeEffectiveWorkflow(await getEffectiveWorkflow(companyUuid, projectUuid, db)),
+  };
+}
+
+/** Disable/remove automation authority for a status while preserving audit history. */
+export async function deleteProjectWorkflowStatusBinding(
+  companyUuid: string,
+  projectUuid: string,
+  statusUuid: string,
+  actor: { actorType?: string; actorUuid?: string | null },
+  db: Db = prisma,
+) {
+  const resolved = await materializeAndResolveStatus(companyUuid, projectUuid, statusUuid, actor.actorUuid ?? null, db);
+  const deleted = await db.workflowStatusAgentBinding.deleteMany({
+    where: { companyUuid, projectUuid, statusUuid: resolved.status.uuid as string },
+  });
+  await auditWorkflowConfigured(companyUuid, projectUuid, actor, {
+    operation: "delete_agent_binding",
+    statusUuid: resolved.status.uuid as string,
+    deleted: deleted.count,
+  });
+  emitProjectWorkflowChanged(companyUuid, projectUuid);
+  return { deleted: deleted.count };
+}
+
+// ===== Reset to template =====
+
+/**
+ * Reset a project override back to live template inheritance. Every task using
+ * a project-local status must have an explicit mapping to an active template
+ * status in the same lifecycle category. Destructive cleanup and task remapping
+ * are atomic.
+ */
+export async function resetProjectWorkflowToTemplate(
+  companyUuid: string,
+  projectUuid: string,
+  migrationMap: Record<string, string>,
+  actor: { actorType?: string; actorUuid?: string | null },
+  db: Db = prisma,
+) {
+  const config = await ensureProjectWorkflowConfig(companyUuid, projectUuid, actor.actorUuid ?? null, db);
+  if (config.mode === "inherit") {
+    return {
+      reset: false,
+      migratedTaskCount: 0,
+      workflow: serializeEffectiveWorkflow(await getEffectiveWorkflow(companyUuid, projectUuid, db)),
+    };
+  }
+  const template = config.templateUuid
+    ? await db.workflowTemplate.findFirst({ where: { companyUuid, uuid: config.templateUuid } })
+    : await ensureCompanyDefaultTemplate(companyUuid, actor.actorUuid ?? null, db);
+  if (!template) throw new WorkflowValidationError("template_not_found", "Workflow template not found");
+
+  type ResetStatusRow = { uuid: string; key: string; lifecycleCategory: string };
+  const projectStatuses = await db.workflowStatus.findMany({ where: { companyUuid, scopeType: "project", scopeUuid: projectUuid } }) as ResetStatusRow[];
+  const templateStatuses = await db.workflowStatus.findMany({ where: { companyUuid, scopeType: "template", scopeUuid: template.uuid, archivedAt: null } }) as ResetStatusRow[];
+  const templateTransitions = await db.workflowTransition.findMany({ where: { companyUuid, scopeType: "template", scopeUuid: template.uuid } });
+  validateWorkflowGraph(templateStatuses, templateTransitions);
+  const projectByUuid = new Map(projectStatuses.map((status) => [status.uuid, status]));
+  const templateByUuid = new Map(templateStatuses.map((status) => [status.uuid, status]));
+  const templateByKey = new Map(templateStatuses.map((status) => [status.key, status]));
+
+  const normalizedMap = new Map<string, string>();
+  for (const [from, rawTarget] of Object.entries(migrationMap ?? {})) {
+    const source = projectByUuid.get(from);
+    const target = templateByUuid.get(rawTarget) ?? templateByKey.get(validateWorkflowKey(rawTarget));
+    if (!source) throw new WorkflowValidationError("migration_source_not_found", `Migration source ${from} is not a project workflow status`);
+    if (!target) throw new WorkflowValidationError("migration_target_not_found", `Migration target ${rawTarget} is not an active template workflow status`);
+    if (source.lifecycleCategory !== target.lifecycleCategory) {
+      throw new WorkflowValidationError("invalid_migration_target", "Reset migration targets must preserve lifecycle category");
+    }
+    normalizedMap.set(from, target.uuid);
+  }
+
+  const migratedTaskCount = await db.$transaction(async (tx: Db) => {
+    const tasks = await tx.task.findMany({
+      where: {
+        companyUuid,
+        projectUuid,
+        workflowStatusUuid: { in: projectStatuses.map((status: ResetStatusRow) => status.uuid) },
+      },
+      select: { uuid: true, workflowStatusUuid: true },
+    });
+    for (const task of tasks) {
+      const target = task.workflowStatusUuid ? normalizedMap.get(task.workflowStatusUuid) : undefined;
+      if (!target) {
+        throw new WorkflowValidationError("missing_status_migration", `Task ${task.uuid} uses a workflow status without a reset migration target`);
+      }
+      await tx.task.update({ where: { uuid: task.uuid }, data: { workflowStatusUuid: target } });
+    }
+    await tx.workflowStatusAgentBinding.deleteMany({ where: { companyUuid, projectUuid } });
+    await tx.workflowTransition.deleteMany({ where: { companyUuid, scopeType: "project", scopeUuid: projectUuid } });
+    await tx.workflowStatus.deleteMany({ where: { companyUuid, scopeType: "project", scopeUuid: projectUuid } });
+    await tx.projectWorkflowConfig.update({
+      where: { projectUuid },
+      data: { mode: "inherit", templateRevisionAtOverride: null, templateUuid: template.uuid },
+    });
+    return tasks.length;
+  });
+
+  await auditWorkflowConfigured(companyUuid, projectUuid, actor, {
+    operation: "reset_to_template",
+    templateUuid: template.uuid,
+    migratedTaskCount,
+  });
+  emitProjectWorkflowChanged(companyUuid, projectUuid);
+  return {
+    reset: true,
+    migratedTaskCount,
+    workflow: serializeEffectiveWorkflow(await getEffectiveWorkflow(companyUuid, projectUuid, db)),
+  };
 }

@@ -12,6 +12,7 @@ import { canActorAccessProject } from "@/services/project-access.service";
 import { batchCommentCounts } from "@/services/comment.service";
 import * as mentionService from "@/services/mention.service";
 import * as activityService from "@/services/activity.service";
+import { projectCoreStatusChangeIntoWorkflow } from "@/services/workflow-projection.service";
 import logger from "@/lib/logger";
 import {
   ACCEPTANCE_CRITERIA_REQUIRED_MESSAGE,
@@ -810,61 +811,65 @@ async function preserveIdeaExecution(
   })) });
 }
 
-// Update Task
-export async function updateTask(
+// Apply a task update inside a caller-supplied transaction. This is the shared
+// core-lifecycle write path used both by the legacy updateTask API and by the
+// workflow transition engine. It preserves the historical transactional side
+// effects: research/project locking, execution history, acceptance-criteria
+// reset on reopen, Feature execution preservation, and reverse projection of
+// legacy core-status changes into workflow state.
+export async function applyTaskUpdateInTx(
+  tx: ResearchDb,
   uuid: string,
   data: TaskUpdateParams,
-  actorContext?: { actorType: string; actorUuid: string }
-): Promise<TaskResponse> {
-  // If description is being updated and we have actor context, capture old description for mention diffing
-  let oldDescription: string | null = null;
-  if (data.description !== undefined && actorContext) {
-    const existing = await prisma.task.findUnique({ where: { uuid }, select: { description: true } });
-    oldDescription = existing?.description ?? null;
+  actorContext?: { actorType: string; actorUuid: string },
+  options?: { skipWorkflowProjection?: boolean },
+) {
+  // Direct Feature link (D2): validate against the current row's project/proposal.
+  if (data.ideaUuid !== undefined) {
+    const linkAnchor = await tx.task.findUnique({
+      where: { uuid },
+      select: { companyUuid: true, projectUuid: true, proposalUuid: true },
+    });
+    if (linkAnchor) {
+      await assertValidTaskIdeaLink(linkAnchor.companyUuid, {
+        projectUuid: linkAnchor.projectUuid,
+        proposalUuid: linkAnchor.proposalUuid,
+        ideaUuid: data.ideaUuid,
+      }, tx);
+    }
   }
 
-  // If moving FROM to_verify to any status EXCEPT done, reset acceptance criteria
-  // Wrapped in transaction to prevent TOCTOU race condition
-  const task = await prisma.$transaction(async (tx) => {
-    // Direct Feature link (D2): validate against the current row's project/proposal.
-    if (data.ideaUuid !== undefined) {
-      const linkAnchor = await tx.task.findUnique({
-        where: { uuid },
-        select: { companyUuid: true, projectUuid: true, proposalUuid: true },
-      });
-      if (linkAnchor) {
-        await assertValidTaskIdeaLink(linkAnchor.companyUuid, {
-          projectUuid: linkAnchor.projectUuid,
-          proposalUuid: linkAnchor.proposalUuid,
-          ideaUuid: data.ideaUuid,
-        }, tx);
+  let previousCoreStatus: string | null = null;
+  let anchorCompanyUuid: string | null = null;
+  let anchorProjectUuid: string | null = null;
+
+  if (data.status) {
+    const anchor = await tx.task.findUnique({ where: { uuid }, select: { companyUuid: true, projectUuid: true } });
+    if (anchor) {
+      anchorCompanyUuid = anchor.companyUuid;
+      anchorProjectUuid = anchor.projectUuid;
+      await lockResearchProject(tx, anchor.companyUuid, anchor.projectUuid);
+      const current = await tx.task.findUnique({ where: { uuid } });
+      previousCoreStatus = current?.status ?? null;
+      // Route activity writes happen here: persist history atomically with execution.
+      if (current && (EXECUTED_TASK_STATUSES.includes(data.status) || EXECUTED_TASK_STATUSES.includes(current.status))) {
+        await tx.activity.create({ data: {
+          companyUuid: anchor.companyUuid, projectUuid: anchor.projectUuid,
+          targetType: "task", targetUuid: uuid, action: "execution_started",
+          actorType: actorContext?.actorType ?? "system", actorUuid: actorContext?.actorUuid ?? "",
+          value: { from: current.status, to: data.status },
+        } });
+        // Attribute to the post-update Feature link when this same call changes it.
+        await preserveIdeaExecution(
+          tx,
+          data.ideaUuid !== undefined ? { ...current, ideaUuid: data.ideaUuid } : current,
+          actorContext,
+        );
       }
-    }
-    if (data.status) {
-      const anchor = await tx.task.findUnique({ where: { uuid }, select: { companyUuid: true, projectUuid: true } });
-      if (anchor) {
-        await lockResearchProject(tx, anchor.companyUuid, anchor.projectUuid);
-        const current = await tx.task.findUnique({ where: { uuid } });
-        // Route activity writes happen later: persist history atomically with execution.
-        if (current && (EXECUTED_TASK_STATUSES.includes(data.status) || EXECUTED_TASK_STATUSES.includes(current.status))) {
-          await tx.activity.create({ data: {
-            companyUuid: anchor.companyUuid, projectUuid: anchor.projectUuid,
-            targetType: "task", targetUuid: uuid, action: "execution_started",
-            actorType: actorContext?.actorType ?? "system", actorUuid: actorContext?.actorUuid ?? "",
-            value: { from: current.status, to: data.status },
-          } });
-          // Attribute to the post-update Feature link when this same call changes it.
-          await preserveIdeaExecution(
-            tx,
-            data.ideaUuid !== undefined ? { ...current, ideaUuid: data.ideaUuid } : current,
-            actorContext,
-          );
-        }
-      }
-    }
-    if (data.status && data.status !== "done") {
-      const current = await tx.task.findUnique({ where: { uuid }, select: { status: true } });
-      if (current?.status === "to_verify") {
+
+      // Moving FROM to_verify to anything except done reopens work and therefore
+      // resets both developer and admin acceptance marks in the same transaction.
+      if (current?.status === "to_verify" && data.status !== "done") {
         await tx.acceptanceCriterion.updateMany({
           where: { taskUuid: uuid },
           data: {
@@ -882,15 +887,58 @@ export async function updateTask(
         });
       }
     }
+  }
 
-    return tx.task.update({
-      where: { uuid },
-      data,
-      include: {
-        project: { select: { uuid: true, name: true } },
-      },
-    });
+  const updated = await tx.task.update({
+    where: { uuid },
+    data,
+    include: {
+      project: { select: { uuid: true, name: true } },
+    },
   });
+
+  // Legacy mutation paths (REST/MCP/admin) operate on Task.status. Reverse-project
+  // that core transition back onto the board state in the same transaction. The
+  // workflow engine skips this step because it has already selected the exact
+  // target workflow status through directed-edge validation.
+  if (
+    data.status &&
+    previousCoreStatus &&
+    previousCoreStatus !== data.status &&
+    anchorCompanyUuid &&
+    anchorProjectUuid &&
+    options?.skipWorkflowProjection !== true
+  ) {
+    await projectCoreStatusChangeIntoWorkflow(tx, {
+      companyUuid: anchorCompanyUuid,
+      projectUuid: anchorProjectUuid,
+      taskUuid: uuid,
+      fromCoreStatus: previousCoreStatus,
+      toCoreStatus: data.status,
+      actorType: actorContext?.actorType,
+      actorUuid: actorContext?.actorUuid,
+    });
+  }
+
+  return updated;
+}
+
+// Update Task
+export async function updateTask(
+  uuid: string,
+  data: TaskUpdateParams,
+  actorContext?: { actorType: string; actorUuid: string }
+): Promise<TaskResponse> {
+  // If description is being updated and we have actor context, capture old description for mention diffing
+  let oldDescription: string | null = null;
+  if (data.description !== undefined && actorContext) {
+    const existing = await prisma.task.findUnique({ where: { uuid }, select: { description: true } });
+    oldDescription = existing?.description ?? null;
+  }
+
+  const task = await prisma.$transaction(async (tx) =>
+    applyTaskUpdateInTx(tx, uuid, data, actorContext),
+  );
 
   eventBus.emitChange({ companyUuid: task.companyUuid, projectUuid: task.project.uuid, entityType: "task", entityUuid: task.uuid, action: "updated" });
 
@@ -1299,8 +1347,9 @@ export async function getAcceptanceStatus(
 // Check acceptance criteria gate for verify→done transition
 export async function checkAcceptanceCriteriaGate(
   taskUuid: string,
+  db: Pick<typeof prisma, "acceptanceCriterion"> = prisma,
 ): Promise<{ allowed: boolean; reason?: string; summary?: AcceptanceSummary; unresolvedCriteria?: AcceptanceCriterionResponse[] }> {
-  const rows = await prisma.acceptanceCriterion.findMany({
+  const rows = await db.acceptanceCriterion.findMany({
     where: { taskUuid },
     orderBy: { sortOrder: "asc" },
   });
@@ -1647,9 +1696,10 @@ export interface BlockerInfo {
 
 // Check if all dependencies of a task are resolved (done or closed)
 export async function checkDependenciesResolved(
-  taskUuid: string
+  taskUuid: string,
+  db: Pick<typeof prisma, "taskDependency" | "sessionTaskCheckin"> = prisma,
 ): Promise<{ resolved: boolean; blockers: BlockerInfo[] }> {
-  const deps = await prisma.taskDependency.findMany({
+  const deps = await db.taskDependency.findMany({
     where: { taskUuid },
     select: {
       dependsOn: {
@@ -1681,7 +1731,7 @@ export async function checkDependenciesResolved(
   const unresolvedUuids = unresolvedDeps.map((d) => d.dependsOn.uuid);
 
   const [checkins, actorNames] = await Promise.all([
-    prisma.sessionTaskCheckin.findMany({
+    db.sessionTaskCheckin.findMany({
       where: {
         taskUuid: { in: unresolvedUuids },
         checkoutAt: null,
