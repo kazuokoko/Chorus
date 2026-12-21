@@ -90,7 +90,9 @@ export function createSseAuthGate(
   };
   const changed = (event: AccountAccessChangedEvent) => {
     if (event.companyUuid !== initial.companyUuid) return;
-    if (!(event.userUuid && (event.userUuid === initial.actorUuid || event.userUuid === initial.ownerUuid)) &&
+    const isCompanyWide = !event.userUuid && !event.agentUuid && !event.keyUuid;
+    if (!isCompanyWide &&
+        !(event.userUuid && (event.userUuid === initial.actorUuid || event.userUuid === initial.ownerUuid)) &&
         event.agentUuid !== initial.actorUuid && !(event.keyUuid && credential?.kind === "key" && event.keyUuid === credential.keyUuid)) return;
     revision++;
     void refresh();

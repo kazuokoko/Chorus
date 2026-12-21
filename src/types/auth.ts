@@ -6,6 +6,7 @@ import type { Permission } from "@/lib/authz/types";
 
 export type ActorType = "user" | "agent" | "super_admin";
 export type AgentRole = "pm" | "developer" | "admin" | "pm_agent" | "developer_agent" | "admin_agent";
+export type UserSessionScope = "full" | "password_change";
 
 // Authentication context for the current request (UUID-based)
 export interface AuthContext {
@@ -24,6 +25,8 @@ export interface UserAuthContext extends AuthContext {
   authType?: "local" | "oidc";
   workspaceAdmin?: boolean;
   localAuthEnabled?: boolean;
+  sessionScope?: UserSessionScope;
+  passwordChangeRequired?: boolean;
 }
 
 // Agent authentication context

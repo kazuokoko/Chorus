@@ -4,8 +4,10 @@
 // Stores OIDC access token in HTTP-only cookie for Server Actions
 
 import { NextRequest, NextResponse } from "next/server";
+import { ApiError } from "@/lib/api-handler";
 import { errors } from "@/lib/api-response";
 import { findOrCreateUserByOidc, getCompanyByUuid } from "@/services/user.service";
+import { clearUserSessionCookies } from "@/lib/user-session";
 import { getCookieOptions, getMaxAgeFromJwt, resolveRefreshCookieMaxAge, REFRESH_TOKEN_COOKIE_MAX_AGE } from "@/lib/cookie-utils";
 import { tokenFingerprint } from "@/lib/token-fingerprint";
 import logger from "@/lib/logger";
@@ -32,7 +34,7 @@ export async function POST(request: NextRequest) {
       return errors.notFound("Company not found");
     }
 
-    if (!company.oidcEnabled || company.localAuthEnabled) {
+    if (!company.oidcEnabled) {
       return errors.badRequest("OIDC is not enabled for this company");
     }
 
@@ -82,6 +84,10 @@ export async function POST(request: NextRequest) {
       response.cookies.set("oidc_issuer", company.oidcIssuer, getCookieOptions(REFRESH_TOKEN_COOKIE_MAX_AGE));
     }
 
+    // Clear any stale local/default user_session cookies so the newly completed
+    // OIDC sign-in takes precedence in mixed-mode workspaces.
+    clearUserSessionCookies(response);
+
     // Diagnostics (idea 3bf0819c): record the refresh token's fingerprint at BIRTH so
     // its lineage is traceable through middleware oidc_refresh / sync_token log lines.
     // Fingerprints only — never token material.
@@ -96,6 +102,12 @@ export async function POST(request: NextRequest) {
 
     return response;
   } catch (error) {
+    if (error instanceof ApiError) {
+      return NextResponse.json(
+        { success: false, error: { code: error.code, message: error.message } },
+        { status: error.status },
+      );
+    }
     logger.error({ err: error }, "OIDC callback error");
     return errors.internal("Failed to process OIDC callback");
   }

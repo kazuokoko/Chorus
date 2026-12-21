@@ -242,10 +242,14 @@ describe("admin, tenant, state, and last-admin guards", () => {
     expectLocked();
     expect(fixture.tx.user.findMany).not.toHaveBeenCalled();
   });
-  it.each([null, { localAuthEnabled: false, oidcEnabled: false }, { localAuthEnabled: true, oidcEnabled: true }])("rejects missing/nonlocal/SSO company %j", async company => {
+  it.each([null, { localAuthEnabled: false, oidcEnabled: false }, { localAuthEnabled: false, oidcEnabled: true }])("rejects missing/nonlocal/OIDC-only company %j", async company => {
     fixture.tx.company.findUnique.mockResolvedValue(company);
     await expectStatus(service.listLocalUsers(localAuth), 403);
     expect(fixture.tx.user.findFirst).not.toHaveBeenCalled();
+  });
+  it("permits mixed company (localAuthEnabled=true, oidcEnabled=true)", async () => {
+    fixture.tx.company.findUnique.mockResolvedValue({ localAuthEnabled: true, oidcEnabled: true });
+    await expect(service.listLocalUsers(localAuth)).resolves.toEqual({ users: [service.publicLocalUser(fixture.target)], total: 1 });
   });
   it("rejects missing actor and scopes admin lookup to current tenant", async () => {
     fixture.tx.user.findFirst.mockResolvedValue(null);
@@ -368,6 +372,22 @@ describe("credential acceptance", () => {
     await expectStatus(accept(), 400);
     expect(fixture.tx.user.update).not.toHaveBeenCalled();
   });
+  it("accepts invite for an active mixed OIDC user enrolling a local credential in a mixed company", async () => {
+    fixture.tx.company.findUnique.mockResolvedValue({ uuid: "tenant-a", localAuthEnabled: true, oidcEnabled: true });
+    fixture.token.purpose = "invite";
+    Object.assign(fixture.target, { authType: "oidc", localCredentialEnabled: true, status: "active", passwordHash: null, oidcSub: "real-idp-sub" });
+    await expect(accept()).resolves.toEqual({ accepted: true });
+    expect(fixture.tx.user.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "active", passwordChangeRequiredAt: null, sessionVersion: { increment: 1 } }),
+    }));
+  });
+  it("clears passwordChangeRequiredAt when accepting a reset link", async () => {
+    fixture.target.passwordChangeRequiredAt = new Date("2026-12-20T00:00:00Z");
+    await expect(accept()).resolves.toEqual({ accepted: true });
+    expect(fixture.tx.user.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ passwordChangeRequiredAt: null, status: "active", sessionVersion: { increment: 1 } }),
+    }));
+  });
   it("nonlocal company fails as generic invalid link", async () => {
     fixture.tx.company.findUnique.mockResolvedValue({ localAuthEnabled: false, oidcEnabled: true });
     await expect(service.acceptLocalCredential({ token: rawToken, password })).rejects.toMatchObject({ status: 400, message: "Invalid or expired credential link" });
@@ -434,10 +454,22 @@ describe("local credential verification", () => {
     const hash = await bcrypt.hash(password, 4);
     db.user.findFirst.mockResolvedValue(makeLocalUser({ passwordHash: hash }));
     const result = await service.verifyLocalLoginCredentials("tenant-a", " ALICE@EXAMPLE.COM ", password);
-    expect(result).toMatchObject({ uuid: "target-a", authType: "local", sessionVersion: 3 });
+    expect(result).toMatchObject({ uuid: "target-a", authType: "local", sessionVersion: 3, passwordChangeRequired: false });
     expect(result).not.toHaveProperty("passwordHash");
-    expect(db.user.findFirst).toHaveBeenCalledWith({ where: { companyUuid: "tenant-a", OR: [{ authType: "local" }, { localCredentialEnabled: true }], localEmail: "alice@example.com", company: { localAuthEnabled: true, oidcEnabled: false } } });
+    expect(db.user.findFirst).toHaveBeenCalledWith({ where: { companyUuid: "tenant-a", OR: [{ authType: "local" }, { localCredentialEnabled: true }], localEmail: "alice@example.com", company: { localAuthEnabled: true } } });
     expect(await service.verifyLocalLoginCredentials("tenant-a", "alice", "wrong-password-123")).toBeNull();
+  });
+  it("verifies mixed OIDC+local user and reports passwordChangeRequired when forced rotation is active", async () => {
+    const hash = await bcrypt.hash(password, 4);
+    db.user.findFirst.mockResolvedValue(makeLocalUser({
+      authType: "oidc",
+      localCredentialEnabled: true,
+      passwordHash: hash,
+      passwordChangeRequiredAt: new Date("2026-12-21T00:00:00Z"),
+    }));
+    const result = await service.verifyLocalLoginCredentials("tenant-a", "alice", password);
+    expect(result).toMatchObject({ uuid: "target-a", authType: "local", sessionVersion: 3, passwordChangeRequired: true });
+    expect(result).not.toHaveProperty("passwordHash");
   });
   it.each([null, makeLocalUser({ status: "disabled" }), makeLocalUser({ status: "invited" }), makeLocalUser({ deletedAt: new Date() }), makeLocalUser({ passwordHash: null })])("rejects missing/ineligible user without exposing credentials", async user => {
     db.user.findFirst.mockResolvedValue(user);

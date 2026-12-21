@@ -253,7 +253,7 @@ describe("preactivation first admin recovery", () => {
     await expect(manageInitialAdmin(actor, company, { action: "revoke", expectedUserUuid: target.uuid })).rejects.toMatchObject({ status: 403 });
     expect(db.$transaction).not.toHaveBeenCalled();
   });
-  it.each([null, { localAuthEnabled: false, oidcEnabled: false }, { localAuthEnabled: true, oidcEnabled: true }])("rejects missing/nonlocal/OIDC tenant %j", async flags => {
+  it.each([null, { localAuthEnabled: false, oidcEnabled: false }, { localAuthEnabled: false, oidcEnabled: true }])("rejects missing/nonlocal/OIDC-only tenant %j", async flags => {
     tx.company.findUnique.mockResolvedValue(flags);
     await expect(getInitialAdmin(root, company)).rejects.toMatchObject({ status: 403 });
     await expect(recover("revoke")).rejects.toMatchObject({ status: 403 });

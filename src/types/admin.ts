@@ -7,6 +7,7 @@ export interface CompanyListItem {
   name: string;
   emailDomains: string[];
   oidcEnabled: boolean;
+  localAuthEnabled?: boolean;
   userCount: number;
   agentCount: number;
   createdAt: string;
@@ -17,6 +18,31 @@ export interface CompanyDetail extends CompanyListItem {
   oidcIssuer: string | null;
   oidcClientId: string | null;
   updatedAt: string;
+}
+
+// Derived interactive authentication mode for a Company.
+export type CompanyAuthMode = "mixed" | "local_only" | "oidc_only" | "none";
+
+// Superadmin GET/PATCH /api/admin/companies/[uuid]/auth-mode response DTO
+export interface CompanyAuthModeDto {
+  companyUuid: string;
+  companyName: string;
+  authMode: CompanyAuthMode;
+  localAuthEnabled: boolean;
+  oidcEnabled: boolean;
+  oidcIssuer: string | null;
+  oidcClientId: string | null;
+  emailDomains: string[];
+  updatedAt: string;
+}
+
+// Superadmin PATCH /api/admin/companies/[uuid]/auth-mode input
+export interface CompanyAuthModeUpdateInput {
+  localAuthEnabled?: boolean;
+  oidcEnabled?: boolean;
+  oidcIssuer?: string | null;
+  oidcClientId?: string | null;
+  emailDomains?: string[];
 }
 
 // Company creation input

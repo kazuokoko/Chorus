@@ -82,7 +82,7 @@ async function lockCompany(tx: Tx, companyUuid: string) {
   // READ COMMITTED + row lock: all subsequent reads see the preceding mutation's commit.
   await tx.$queryRaw`SELECT "uuid" FROM "Company" WHERE "uuid" = ${companyUuid} FOR UPDATE`;
   const company = await tx.company.findUnique({ where: { uuid: companyUuid } });
-  if (!company?.localAuthEnabled || company.oidcEnabled) throw forbidden();
+  if (!company?.localAuthEnabled) throw forbidden();
   return company;
 }
 async function requireAdmin(tx: Tx, auth: AuthContext) {
@@ -293,8 +293,11 @@ export async function acceptLocalCredential(input: unknown): Promise<{ accepted:
     const now = new Date();
     if (!token || token.usedAt || token.expiresAt <= now || !["invite", "reset"].includes(token.purpose)) throw invalidLink();
     const user = await tx.user.findFirst({ where: { uuid: token.userUuid, companyUuid: token.companyUuid } });
+    const inviteEligible =
+      !!user && !user.passwordHash && (user.status === "invited" || (user.status === "active" && user.authType !== "local"));
+    const resetEligible = !!user && user.status === "active" && !!user.passwordHash;
     if (!user || !hasLocalCredential(user) || user.deletedAt || user.sessionVersion !== token.sessionVersion ||
-        (token.purpose === "invite" ? user.status !== "invited" || !!user.passwordHash : user.status !== "active" || !user.passwordHash)) throw invalidLink();
+        (token.purpose === "invite" ? !inviteEligible : !resetEligible)) throw invalidLink();
     // Only a valid, current credential may trigger expensive bcrypt work. Keep
     // the workspace lock through hashing and consumption to prevent stale replay.
     const passwordHash = await hashLocalPassword(password);
@@ -303,7 +306,7 @@ export async function acceptLocalCredential(input: unknown): Promise<{ accepted:
       data: { usedAt: now },
     });
     if (consumed.count !== 1) throw invalidLink();
-    await incrementUserSessionVersion(tx, user.uuid, { passwordHash, status: "active" });
+    await incrementUserSessionVersion(tx, user.uuid, { passwordHash, status: "active", passwordChangeRequiredAt: null });
     await revokeUserCredentialTokens(tx, user.companyUuid, user.uuid, token.uuid);
     // Owner keys are retained on password reset. Owner state is checked on every
     // API-key authentication by Task 2; disable/delete makes them unusable.
@@ -316,7 +319,7 @@ export async function acceptLocalCredential(input: unknown): Promise<{ accepted:
 
 export async function getUserAccountState(companyUuid: string, userUuid: string) {
   const user = await prisma.user.findFirst({ where: { uuid: userUuid, companyUuid }, select: {
-    uuid: true, companyUuid: true, email: true, name: true, username: true,
+    uuid: true, companyUuid: true, email: true, name: true, username: true, oidcSub: true,
     authType: true, status: true, sessionVersion: true, deletedAt: true, workspaceAdmin: true,
     localCredentialEnabled: true, passwordChangeRequiredAt: true,
     company: { select: { localAuthEnabled: true, oidcEnabled: true } },
@@ -332,12 +335,17 @@ export async function verifyLocalLoginCredentials(companyUuid: string, identifie
   const normalized = typeof identifier === "string" ? normalizeLocalIdentifier(identifier) : "";
   const user = normalized.length <= 254 && validPassword ? await prisma.user.findFirst({ where: {
     companyUuid, ...localCredentialDbWhere(), ...(normalized.includes("@") ? { localEmail: normalized } : { username: normalized }),
-    company: { localAuthEnabled: true, oidcEnabled: false },
+    company: { localAuthEnabled: true },
   } }) : null;
   const eligible = !!user && hasLocalCredential(user) && user.status === "active" && !user.deletedAt && !!user.passwordHash;
   const comparisonHash = eligible ? user.passwordHash! : await (dummyHash ??= hashLocalPassword("local-dummy-password"));
   const matches = await bcrypt.compare(validPassword ? password : "invalid-password", comparisonHash);
   if (!eligible || !matches || !user) return null;
   // Credentials never leave this service. Caller issues a version-bound session.
-  return { ...publicLocalUser(user), authType: "local" as const, sessionVersion: user.sessionVersion };
+  return {
+    ...publicLocalUser(user),
+    authType: "local" as const,
+    sessionVersion: user.sessionVersion,
+    passwordChangeRequired: Boolean(user.passwordChangeRequiredAt),
+  };
 }

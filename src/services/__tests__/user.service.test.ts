@@ -76,19 +76,47 @@ beforeEach(() => {
 
 // ===== findOrCreateUserByOidc =====
 describe("managed local/default/OIDC bypass protections", () => {
-  it("rejects an explicitly local company before OIDC user writes", async () => {
-    mockPrisma.company.findFirst.mockResolvedValue(makeCompany({ localAuthEnabled: true }));
+  it("rejects an explicitly local-only company (oidcEnabled=false) before OIDC user writes", async () => {
+    mockPrisma.company.findFirst.mockResolvedValue(makeCompany({ localAuthEnabled: true, oidcEnabled: false }));
     await expect(findOrCreateUserByOidc({ oidcSub: 's', email: 'a@test.com', companyUuid })).rejects.toMatchObject({ status: 401 });
     expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
     expect(mockPrisma.user.create).not.toHaveBeenCalled();
   });
-  it.each(['local', 'disabled', 'deleted'])("rejects existing %s OIDC subject without updating profile", async state => {
-    mockPrisma.user.findFirst.mockResolvedValue(makeUser(state === 'local' ? { authType: 'local' } : { status: state }));
+  it("allows OIDC login in a mixed company (localAuthEnabled=true, oidcEnabled=true) including mixed users", async () => {
+    const mixedUser = makeUser({ authType: "oidc", localCredentialEnabled: true, oidcSub: "real-idp-sub" });
+    mockPrisma.company.findFirst.mockResolvedValue(makeCompany({ localAuthEnabled: true, oidcEnabled: true }));
+    mockPrisma.user.findFirst.mockResolvedValue(mixedUser);
+    mockPrisma.user.findUniqueOrThrow.mockResolvedValue(mixedUser);
+
+    const result = await findOrCreateUserByOidc({ oidcSub: "real-idp-sub", email: "user@test.com", name: "Test User", companyUuid });
+    expect(result.uuid).toBe(userUuid);
+  });
+  it("links a pre-provisioned OIDC placeholder account by email on first trusted login", async () => {
+    const preprovisioned = makeUser({ authType: "oidc", oidcSub: "preprovision_0001", status: "active" });
+    mockPrisma.company.findFirst.mockResolvedValue(makeCompany({ localAuthEnabled: true, oidcEnabled: true }));
+    mockPrisma.user.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(preprovisioned);
+    mockPrisma.user.update.mockResolvedValue(makeUser({ oidcSub: "real-idp-sub" }));
+    mockPrisma.user.findUniqueOrThrow.mockResolvedValue(makeUser({ oidcSub: "real-idp-sub" }));
+
+    const result = await findOrCreateUserByOidc({ oidcSub: "real-idp-sub", email: "user@test.com", name: "Test User", companyUuid });
+    expect(result.oidcSub).toBe("real-idp-sub");
+    expect(mockPrisma.user.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 1 },
+      data: { oidcSub: "real-idp-sub" },
+    }));
+  });
+  it.each(['local-synthetic', 'disabled', 'deleted', 'invited'])("rejects existing %s account on OIDC subject lookup without updating profile", async state => {
+    const patch = state === 'local-synthetic' ? { authType: 'local', oidcSub: 'local_123' } : { status: state };
+    mockPrisma.user.findFirst.mockResolvedValue(makeUser(patch));
     await expect(findOrCreateUserByOidc({ oidcSub: 's', email: 'a@test.com', companyUuid })).rejects.toMatchObject({ status: 401 });
     expect(mockPrisma.user.update).not.toHaveBeenCalled();
   });
+  it.each(['local_123', 'preprovision_123', 'default_a@test.com'])("rejects synthetic incoming oidcSub %s", async oidcSub => {
+    await expect(findOrCreateUserByOidc({ oidcSub, email: 'a@test.com', companyUuid })).rejects.toMatchObject({ status: 401 });
+    expect(mockPrisma.company.findFirst).not.toHaveBeenCalled();
+  });
   it("never links a local account discovered by email into an OIDC subject", async () => {
-    mockPrisma.user.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(makeUser({ authType: 'local' }));
+    mockPrisma.user.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(makeUser({ authType: 'local', oidcSub: 'local_123' }));
     await expect(findOrCreateUserByOidc({ oidcSub: 's', email: 'a@test.com', companyUuid })).rejects.toMatchObject({ status: 401 });
     expect(mockPrisma.user.update).not.toHaveBeenCalled();
   });
@@ -97,8 +125,9 @@ describe("managed local/default/OIDC bypass protections", () => {
     await expect(findOrCreateDefaultUser('user@test.com')).rejects.toMatchObject({ status: 401 });
     expect(mockPrisma.user.upsert).not.toHaveBeenCalled();
   });
-  it.each(['local', 'invited', 'disabled', 'deleted'])("rejects default fallback over existing %s managed account", async state => {
-    mockPrisma.user.findFirst.mockResolvedValue(makeUser(state === 'local' ? { authType: 'local' } : { status: state }));
+  it.each(['local', 'mixed', 'invited', 'disabled', 'deleted'])("rejects default fallback over existing %s managed account", async state => {
+    const patch = state === 'local' ? { authType: 'local' } : state === 'mixed' ? { authType: 'oidc', localCredentialEnabled: true } : { status: state };
+    mockPrisma.user.findFirst.mockResolvedValue(makeUser(patch));
     await expect(findOrCreateDefaultUser('user@test.com')).rejects.toMatchObject({ status: 401 });
     expect(mockPrisma.user.upsert).not.toHaveBeenCalled();
   });
