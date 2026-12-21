@@ -426,6 +426,176 @@
       "stateChanged": "The invitation changed or was activated. Close this dialog and refresh before trying again.",
       "revoked": "Invitation revoked. You can now invite a replacement administrator.",
       "issued": "Invitation issued. Copy the link and share it only with the intended administrator."
+    },
+    "accountManagement": {
+      "tabs": {
+        "users": "Users",
+        "agents": "Agents",
+        "apiKeys": "API Keys"
+      },
+      "common": {
+        "loading": "Loading…",
+        "saving": "Saving…",
+        "working": "Working…",
+        "cancel": "Cancel",
+        "confirm": "Confirm",
+        "yes": "Yes",
+        "no": "No",
+        "create": "Create",
+        "save": "Save",
+        "previous": "Previous",
+        "next": "Next",
+        "pageIndicator": "Page {page} of {total}"
+      },
+      "errors": {
+        "network": "Network error. Please try again."
+      },
+      "credentialLink": {
+        "title": "Credential link",
+        "description": "Share this {purpose} link with the user. It can only be used once and expires automatically.",
+        "purposeInvite": "invitation",
+        "purposeReset": "password reset",
+        "inputLabel": "Link",
+        "copy": "Copy link",
+        "expiresAt": "Expires: {time}",
+        "invalidLink": "The server returned an invalid credential link.",
+        "copySuccess": "Link copied to clipboard.",
+        "copyFailed": "Could not copy automatically. Select the link and copy it manually."
+      },
+      "authMode": {
+        "title": "Authentication mode",
+        "description": "Control how members of this company sign in. Local and OIDC authentication can be enabled independently.",
+        "localLabel": "Local authentication",
+        "localHint": "Allow sign-in with Chorus-managed email/password accounts.",
+        "oidcLabel": "OIDC authentication",
+        "oidcHint": "Allow sign-in through an external OIDC provider.",
+        "issuerLabel": "OIDC issuer URL",
+        "issuerPlaceholder": "https://idp.example.com",
+        "clientIdLabel": "OIDC client ID",
+        "saveConfig": "Save OIDC config",
+        "saved": "Settings saved."
+      },
+      "users": {
+        "title": "Users",
+        "create": "Invite user",
+        "createDialogTitle": "Create account",
+        "createDialogDescription": "Create a local account or pre-provision an OIDC account for this company.",
+        "empty": "No users found.",
+        "noName": "(unnamed)",
+        "authTypeLabel": "Account type",
+        "usernameLabel": "Username",
+        "emailLabel": "Email",
+        "nameLabel": "Display name",
+        "workspaceAdminLabel": "Workspace admin",
+        "oidcPreprovisionHint": "OIDC accounts are activated automatically on first sign-in; no password is set.",
+        "oidcProfileOnlyHint": "Username and email of OIDC accounts are managed by the identity provider.",
+        "editDialogTitle": "Edit {name}",
+        "editDialogDescription": "Update profile fields for this account.",
+        "removeTitle": "Remove account",
+        "removeDescription": "Permanently remove the account {name}? This cannot be undone.",
+        "passwordChangeRequired": "Password change required",
+        "filters": {
+          "kind": "Type",
+          "status": "Status",
+          "allKinds": "All types",
+          "local": "Local",
+          "oidc": "OIDC",
+          "allStatuses": "All statuses",
+          "invited": "Invited",
+          "active": "Active",
+          "disabled": "Disabled"
+        },
+        "statuses": {
+          "invited": "Invited",
+          "active": "Active",
+          "disabled": "Disabled",
+          "deleted": "Deleted"
+        },
+        "columns": {
+          "name": "Name",
+          "username": "Username",
+          "email": "Email",
+          "kind": "Type",
+          "status": "Status",
+          "workspaceAdmin": "Workspace admin",
+          "createdAt": "Created",
+          "actions": "Actions"
+        },
+        "actions": {
+          "edit": "Edit",
+          "invite": "Send invite",
+          "resetPassword": "Reset password",
+          "forcePasswordChange": "Force password change",
+          "enable": "Enable",
+          "disable": "Disable",
+          "remove": "Remove"
+        }
+      },
+      "agents": {
+        "title": "Agents",
+        "create": "Create agent",
+        "empty": "No agents found.",
+        "createDialogTitle": "Create agent",
+        "editDialogTitle": "Edit {name}",
+        "dialogDescription": "Configure the agent profile, owner, roles and permissions.",
+        "nameLabel": "Name",
+        "ownerLabel": "Owner",
+        "noOwner": "(no owner)",
+        "personaLabel": "Persona",
+        "systemPromptLabel": "System prompt",
+        "deleteTitle": "Delete agent",
+        "deleteDescription": "Permanently delete the agent {name}? This cannot be undone.",
+        "columns": {
+          "name": "Name",
+          "roles": "Roles",
+          "owner": "Owner",
+          "lastActive": "Last active",
+          "createdAt": "Created",
+          "actions": "Actions"
+        },
+        "actions": {
+          "edit": "Edit",
+          "delete": "Delete"
+        }
+      },
+      "apiKeys": {
+        "title": "API Keys",
+        "create": "Issue key",
+        "createDialogTitle": "Issue API key",
+        "createDialogDescription": "Issue a new API key for an agent. The raw key is shown only once at issuance.",
+        "agentLabel": "Agent",
+        "nameLabel": "Name",
+        "expiresAtLabel": "Expires at",
+        "expiresHint": "Leave empty for a non-expiring key.",
+        "empty": "No API keys found.",
+        "filters": {
+          "agent": "Agent",
+          "allAgents": "All agents"
+        },
+        "columns": {
+          "prefix": "Prefix",
+          "name": "Name",
+          "agent": "Agent",
+          "lastUsed": "Last used",
+          "expiresAt": "Expires",
+          "createdAt": "Created"
+        },
+        "actions": {
+          "edit": "Edit",
+          "revoke": "Revoke"
+        },
+        "editDialogTitle": "Edit key {name}",
+        "editDialogDescription": "Update the key name and expiration. Secret material is never shown.",
+        "revealTitle": "API key issued",
+        "revealDescription": "Copy the key now — it will never be shown again.",
+        "revealKeyLabel": "Raw key",
+        "copyKey": "Copy key",
+        "copySuccess": "Key copied to clipboard.",
+        "copyFailed": "Could not copy automatically. Select the key and copy it manually.",
+        "revealClose": "Done",
+        "revokeTitle": "Revoke API key",
+        "revokeDescription": "Revoke the key {name} of agent {agentName}? Requests using this key will fail immediately."
+      }
     }
   },
   "dashboard": {

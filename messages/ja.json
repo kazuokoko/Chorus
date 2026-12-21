@@ -426,6 +426,176 @@
       "stateChanged": "招待が変更されたか、有効化されました。ダイアログを閉じ、更新してから再試行してください。",
       "revoked": "招待を取り消しました。代わりの管理者を招待できます。",
       "issued": "招待を発行しました。リンクをコピーし、指定した管理者にのみ共有してください。"
+    },
+    "accountManagement": {
+      "tabs": {
+        "users": "ユーザー",
+        "agents": "エージェント",
+        "apiKeys": "APIキー"
+      },
+      "common": {
+        "loading": "読み込み中…",
+        "saving": "保存中…",
+        "working": "処理中…",
+        "cancel": "キャンセル",
+        "confirm": "確定",
+        "yes": "はい",
+        "no": "いいえ",
+        "create": "作成",
+        "save": "保存",
+        "previous": "前へ",
+        "next": "次へ",
+        "pageIndicator": "{total} ページ中 {page} ページ"
+      },
+      "errors": {
+        "network": "ネットワークエラーが発生しました。もう一度お試しください。"
+      },
+      "credentialLink": {
+        "title": "認証情報リンク",
+        "description": "この{purpose}リンクをユーザーに共有してください。一度だけ使用可能で、自動的に有効期限が切れます。",
+        "purposeInvite": "招待",
+        "purposeReset": "パスワードリセット",
+        "inputLabel": "リンク",
+        "copy": "リンクをコピー",
+        "expiresAt": "有効期限: {time}",
+        "invalidLink": "サーバーが無効な認証情報リンクを返しました。",
+        "copySuccess": "リンクをクリップボードにコピーしました。",
+        "copyFailed": "自動コピーできませんでした。リンクを選択して手動でコピーしてください。"
+      },
+      "authMode": {
+        "title": "認証モード",
+        "description": "この会社のメンバーのサインイン方法を制御します。ローカル認証とOIDC認証は独立して有効にできます。",
+        "localLabel": "ローカル認証",
+        "localHint": "Chorus管理のメール/パスワードアカウントでのサインインを許可します。",
+        "oidcLabel": "OIDC認証",
+        "oidcHint": "外部OIDCプロバイダーによるサインインを許可します。",
+        "issuerLabel": "OIDC発行者URL",
+        "issuerPlaceholder": "https://idp.example.com",
+        "clientIdLabel": "OIDCクライアントID",
+        "saveConfig": "OIDC設定を保存",
+        "saved": "設定を保存しました。"
+      },
+      "users": {
+        "title": "ユーザー",
+        "create": "ユーザーを招待",
+        "createDialogTitle": "アカウント作成",
+        "createDialogDescription": "この会社のローカルアカウントを作成するか、OIDCアカウントを事前プロビジョニングします。",
+        "empty": "ユーザーが見つかりません。",
+        "noName": "(名前なし)",
+        "authTypeLabel": "アカウント種別",
+        "usernameLabel": "ユーザー名",
+        "emailLabel": "メール",
+        "nameLabel": "表示名",
+        "workspaceAdminLabel": "ワークスペース管理者",
+        "oidcPreprovisionHint": "OIDCアカウントは初回サインイン時に自動的に有効化され、パスワードは設定されません。",
+        "oidcProfileOnlyHint": "OIDCアカウントのユーザー名とメールはIDプロバイダーで管理されます。",
+        "editDialogTitle": "{name}を編集",
+        "editDialogDescription": "このアカウントのプロフィール項目を更新します。",
+        "removeTitle": "アカウントを削除",
+        "removeDescription": "アカウント{name}を完全に削除しますか？この操作は取り消せません。",
+        "passwordChangeRequired": "パスワード変更が必要",
+        "filters": {
+          "kind": "種別",
+          "status": "ステータス",
+          "allKinds": "すべての種別",
+          "local": "ローカル",
+          "oidc": "OIDC",
+          "allStatuses": "すべてのステータス",
+          "invited": "招待済み",
+          "active": "アクティブ",
+          "disabled": "無効"
+        },
+        "statuses": {
+          "invited": "招待済み",
+          "active": "アクティブ",
+          "disabled": "無効",
+          "deleted": "削除済み"
+        },
+        "columns": {
+          "name": "名前",
+          "username": "ユーザー名",
+          "email": "メール",
+          "kind": "種別",
+          "status": "ステータス",
+          "workspaceAdmin": "ワークスペース管理者",
+          "createdAt": "作成日",
+          "actions": "操作"
+        },
+        "actions": {
+          "edit": "編集",
+          "invite": "招待を送信",
+          "resetPassword": "パスワードをリセット",
+          "forcePasswordChange": "パスワード変更を強制",
+          "enable": "有効化",
+          "disable": "無効化",
+          "remove": "削除"
+        }
+      },
+      "agents": {
+        "title": "エージェント",
+        "create": "エージェント作成",
+        "empty": "エージェントが見つかりません。",
+        "createDialogTitle": "エージェント作成",
+        "editDialogTitle": "{name}を編集",
+        "dialogDescription": "エージェントのプロフィール、オーナー、ロール、権限を設定します。",
+        "nameLabel": "名前",
+        "ownerLabel": "オーナー",
+        "noOwner": "(オーナーなし)",
+        "personaLabel": "ペルソナ",
+        "systemPromptLabel": "システムプロンプト",
+        "deleteTitle": "エージェントを削除",
+        "deleteDescription": "エージェント{name}を完全に削除しますか？この操作は取り消せません。",
+        "columns": {
+          "name": "名前",
+          "roles": "ロール",
+          "owner": "オーナー",
+          "lastActive": "最終アクティブ",
+          "createdAt": "作成日",
+          "actions": "操作"
+        },
+        "actions": {
+          "edit": "編集",
+          "delete": "削除"
+        }
+      },
+      "apiKeys": {
+        "title": "APIキー",
+        "create": "キーを発行",
+        "createDialogTitle": "APIキーを発行",
+        "createDialogDescription": "エージェントの新しいAPIキーを発行します。生キーは発行時のみ一度だけ表示されます。",
+        "agentLabel": "エージェント",
+        "nameLabel": "名前",
+        "expiresAtLabel": "有効期限",
+        "expiresHint": "無期限のキーにする場合は空のままにしてください。",
+        "empty": "APIキーが見つかりません。",
+        "filters": {
+          "agent": "エージェント",
+          "allAgents": "すべてのエージェント"
+        },
+        "columns": {
+          "prefix": "接頭辞",
+          "name": "名前",
+          "agent": "エージェント",
+          "lastUsed": "最終使用",
+          "expiresAt": "有効期限",
+          "createdAt": "作成日"
+        },
+        "actions": {
+          "edit": "編集",
+          "revoke": "失効"
+        },
+        "editDialogTitle": "キー{name}を編集",
+        "editDialogDescription": "キーの名前と有効期限を更新します。秘密情報は表示されません。",
+        "revealTitle": "APIキーを発行しました",
+        "revealDescription": "今すぐキーをコピーしてください — 以后再表示されることはありません。",
+        "revealKeyLabel": "生キー",
+        "copyKey": "キーをコピー",
+        "copySuccess": "キーをクリップボードにコピーしました。",
+        "copyFailed": "自動コピーできませんでした。キーを選択して手動でコピーしてください。",
+        "revealClose": "完了",
+        "revokeTitle": "APIキーを失効",
+        "revokeDescription": "エージェント{agentName}のキー{name}を失効させますか？このキーを使用するリクエストは直ちに失敗します。"
+      }
     }
   },
   "dashboard": {

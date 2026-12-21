@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { formatDateTime } from "@/lib/format-date";
 import { InitialAdminInvitation } from "@/components/initial-admin-invitation";
+import { AccountManagementPanel } from "@/components/admin/account-management/account-management";
 
 interface CompanyDetail {
   uuid: string;
@@ -261,6 +262,10 @@ export default function CompanyDetailPage({
       </div>
 
       {company.localAuthEnabled && <InitialAdminInvitation key={uuid} companyUuid={uuid} />}
+
+      {/* Unified account management (users / agents / API keys) */}
+      {/* Quản lý tài khoản hợp nhất (người dùng / agent / API-key) */}
+      <AccountManagementPanel companyUuid={uuid} />
 
       {/* Form */}
       <form onSubmit={handleSubmit} className="space-y-6">
