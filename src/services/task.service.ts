@@ -137,6 +137,11 @@ export interface TaskResponse {
   } | null;
   proposalUuid: string | null;
   ideaUuid: string | null;  // Direct Feature link (Quick Tasks); null for proposal tasks / unlinked
+  workflowStatusUuid?: string | null;
+  workflowAutomation?: {
+    consecutiveAutomatedCount: number;
+    pausedAt: string | null;
+  } | null;
   project?: { uuid: string; name: string };
   createdBy: { type: string; uuid: string; name: string; avatarSeed?: string | null } | null;
   dependsOn: TaskDependencyInfo[];
@@ -383,6 +388,11 @@ async function formatTaskResponse(
     assignedByUuid: string | null;
     proposalUuid: string | null;
     ideaUuid?: string | null;
+    workflowStatusUuid?: string | null;
+    automationCircuit?: {
+      consecutiveAutomatedCount: number;
+      pausedAt: Date | null;
+    } | null;
     createdByUuid: string;
     createdAt: Date;
     updatedAt: Date;
@@ -436,6 +446,13 @@ async function formatTaskResponse(
     assignee,
     proposalUuid: task.proposalUuid,
     ideaUuid: task.ideaUuid ?? null,
+    workflowStatusUuid: task.workflowStatusUuid ?? null,
+    workflowAutomation: task.automationCircuit
+      ? {
+          consecutiveAutomatedCount: task.automationCircuit.consecutiveAutomatedCount,
+          pausedAt: task.automationCircuit.pausedAt ? task.automationCircuit.pausedAt.toISOString() : null,
+        }
+      : null,
     ...(task.project && { project: task.project }),
     createdBy,
     dependsOn,
@@ -463,6 +480,11 @@ type RawTaskForBatch = {
   assignedByUuid: string | null;
   proposalUuid: string | null;
   ideaUuid?: string | null;
+  workflowStatusUuid?: string | null;
+  automationCircuit?: {
+    consecutiveAutomatedCount: number;
+    pausedAt: Date | null;
+  } | null;
   createdByUuid: string;
   createdAt: Date;
   updatedAt: Date;
@@ -562,6 +584,13 @@ async function formatTaskResponsesBatch(
       assignee,
       proposalUuid: task.proposalUuid,
       ideaUuid: task.ideaUuid ?? null,
+      workflowStatusUuid: task.workflowStatusUuid ?? null,
+      workflowAutomation: task.automationCircuit
+        ? {
+            consecutiveAutomatedCount: task.automationCircuit.consecutiveAutomatedCount,
+            pausedAt: task.automationCircuit.pausedAt ? task.automationCircuit.pausedAt.toISOString() : null,
+          }
+        : null,
       ...(task.project && { project: task.project }),
       createdBy,
       dependsOn,
@@ -588,6 +617,12 @@ const dependencyInclude = {
   },
   acceptanceCriteriaItems: {
     orderBy: { sortOrder: "asc" as const },
+  },
+  automationCircuit: {
+    select: {
+      consecutiveAutomatedCount: true,
+      pausedAt: true,
+    },
   },
 } as const;
 
@@ -635,6 +670,7 @@ export async function listTasks({
         assignedByUuid: true,
         proposalUuid: true,
         ideaUuid: true,
+        workflowStatusUuid: true,
         createdByUuid: true,
         createdAt: true,
         updatedAt: true,
@@ -1135,6 +1171,7 @@ export async function createTasksFromProposal(
         assignedByUuid: true,
         proposalUuid: true,
         ideaUuid: true,
+        workflowStatusUuid: true,
         createdByUuid: true,
         createdAt: true,
         updatedAt: true,
@@ -1665,6 +1702,7 @@ export async function getUnblockedTasks({
         assignedByUuid: true,
         proposalUuid: true,
         ideaUuid: true,
+        workflowStatusUuid: true,
         createdByUuid: true,
         createdAt: true,
         updatedAt: true,

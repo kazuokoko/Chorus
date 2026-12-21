@@ -9,7 +9,7 @@ import {
   DropResult,
 } from "@hello-pangea/dnd";
 import { PresenceIndicator } from "@/components/ui/presence-indicator";
-import { Lock, TriangleAlert, Monitor } from "lucide-react";
+import { Lock, TriangleAlert, Monitor, PauseCircle, X } from "lucide-react";
 import { AssigneeInstanceLine } from "@/components/agent-presence";
 import { AgentAvatar } from "@/components/ui/agent-avatar";
 import { UserIdentityAvatar as UserAvatar } from "@/components/user-identity-avatar";
@@ -27,7 +27,20 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { moveTaskToColumnAction, forceMoveTaskToColumnAction, fetchTasksAction } from "./actions";
+import { toast } from "sonner";
+import {
+  transitionTaskWorkflowAction,
+  fetchTasksAction,
+  getProjectWorkflowAction,
+} from "./actions";
+import {
+  findDirectedTransition,
+  getWorkflowStatusDisplayLabel,
+  resolveTaskColumnStatusUuid,
+  statusSwatchStyle,
+  type EffectiveWorkflowSnapshot,
+  type WorkflowBindingSummary,
+} from "@/lib/workflow-client";
 import { clientLogger } from "@/lib/logger-client";
 import { TaskDetailPanel } from "./task-detail-panel";
 import { getBatchWorkerCountsAction } from "./session-actions";
@@ -44,6 +57,11 @@ interface Task {
   storyPoints: number | null;
   proposalUuid: string | null;
   ideaUuid?: string | null;
+  workflowStatusUuid?: string | null;
+  workflowAutomation?: {
+    consecutiveAutomatedCount: number;
+    pausedAt: string | null;
+  } | null;
   assignee: {
     type: string;
     uuid: string;
@@ -70,6 +88,8 @@ interface BlockerInfo {
 interface KanbanBoardProps {
   projectUuid: string;
   initialTasks: Task[];
+  initialWorkflow: EffectiveWorkflowSnapshot;
+  initialBindingSummaries: Record<string, WorkflowBindingSummary>;
   currentUserUuid: string;
   selectedTaskUuid?: string | null;
   onTaskSelect: (taskUuid: string) => void;
@@ -105,14 +125,6 @@ const blockerStatusColors: Record<string, string> = {
   to_verify: "bg-[#E3F2FD] dark:bg-[#13253a] text-[#1565C0] dark:text-[#5AA9F0]",
 };
 
-// Kanban column configuration
-const columnConfigs = [
-  { id: "todo", labelKey: "todo", statuses: ["open", "assigned"] },
-  { id: "in_progress", labelKey: "inProgress", statuses: ["in_progress"] },
-  { id: "to_verify", labelKey: "toVerify", statuses: ["to_verify"] },
-  { id: "done", labelKey: "done", statuses: ["done", "closed"] },
-];
-
 function isTaskBlocked(task: Task): boolean {
   if (!task.dependsOn || task.dependsOn.length === 0) return false;
   return task.dependsOn.some(
@@ -127,19 +139,43 @@ function getUnresolvedDeps(task: Task): { uuid: string; title: string; status: s
   );
 }
 
-export function KanbanBoard({ projectUuid, initialTasks, currentUserUuid, selectedTaskUuid, onTaskSelect, onPanelClose, scopeFilter }: KanbanBoardProps) {
+export function KanbanBoard({
+  projectUuid,
+  initialTasks,
+  initialWorkflow,
+  initialBindingSummaries,
+  currentUserUuid,
+  selectedTaskUuid,
+  onTaskSelect,
+  onPanelClose,
+  scopeFilter,
+}: KanbanBoardProps) {
   const t = useTranslations();
   // Viewers can browse the board but not drag tasks between columns.
   const canEdit = useCanEditProject();
   const [tasks, setTasks] = useState<Task[]>(initialTasks);
+  const [workflow, setWorkflow] = useState<EffectiveWorkflowSnapshot>(initialWorkflow);
+  const [bindingSummaries, setBindingSummaries] = useState<Record<string, WorkflowBindingSummary>>(
+    initialBindingSummaries,
+  );
   const [workerCounts, setWorkerCounts] = useState<Record<string, number>>({});
   const [forceDialogOpen, setForceDialogOpen] = useState(false);
   const [forceDialogTask, setForceDialogTask] = useState<Task | null>(null);
+  const [forceDialogTargetStatusUuid, setForceDialogTargetStatusUuid] = useState<string | null>(null);
   const [forceDialogBlockers, setForceDialogBlockers] = useState<BlockerInfo[]>([]);
   const [gateDialogOpen, setGateDialogOpen] = useState(false);
   const [gateDialogCriteria, setGateDialogCriteria] = useState<Array<{ uuid: string; description: string; required: boolean; status: string; evidence: string | null }>>([]);
   const [forceMoving, setForceMoving] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [transitionError, setTransitionError] = useState<string | null>(null);
+
+  const refetchWorkflow = useCallback(async () => {
+    const result = await getProjectWorkflowAction(projectUuid);
+    if (result.success) {
+      setWorkflow(result.data.workflow);
+      setBindingSummaries(result.data.bindingSummaries);
+    }
+  }, [projectUuid]);
 
   // Refetch tasks locally — no router.refresh() needed
   const refetchTasks = useCallback(async () => {
@@ -157,8 +193,9 @@ export function KanbanBoard({ projectUuid, initialTasks, currentUserUuid, select
     }
   }, [projectUuid, scopeFilter]);
 
-  // SSE: only refetch when task entities change
+  // SSE: refresh tasks on task events and workflow config on project events
   useRealtimeEntityTypeEvent("task", refetchTasks);
+  useRealtimeEntityTypeEvent("project", refetchWorkflow);
 
   // Refetch when proposal filter changes (immediate response, no SSE needed)
   // NOTE: We intentionally do NOT sync from initialTasks prop because pushState
@@ -189,19 +226,59 @@ export function KanbanBoard({ projectUuid, initialTasks, currentUserUuid, select
     [selectedTaskUuid, tasks]
   );
 
-  const getTasksForColumn = (statuses: string[]) => {
-    return tasks.filter((task) => statuses.includes(task.status));
-  };
+  const columns = useMemo(
+    () =>
+      workflow.statuses
+        .filter((s) => !s.archivedAt)
+        .slice()
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [workflow.statuses],
+  );
 
-  const getColumnHours = (statuses: string[]) => {
-    return getTasksForColumn(statuses).reduce(
+  const tasksByColumn = useMemo(() => {
+    const map = new Map<string, Task[]>();
+    for (const col of columns) {
+      map.set(col.uuid, []);
+    }
+    for (const task of tasks) {
+      const colUuid = resolveTaskColumnStatusUuid(task, columns);
+      if (colUuid && map.has(colUuid)) {
+        map.get(colUuid)!.push(task);
+      }
+    }
+    return map;
+  }, [tasks, columns]);
+
+  const getColumnHours = (columnTasks: Task[]) => {
+    return columnTasks.reduce(
       (sum, task) => sum + (task.storyPoints || 0),
-      0
+      0,
     );
   };
 
+  const formatRejectionMessage = useCallback(
+    (code?: string, fallback?: string) => {
+      switch (code) {
+        case "stale_source":
+          return t("workflowBoard.staleSource");
+        case "automation_paused":
+          return t("workflowBoard.automationPausedError");
+        case "workflow_actor_denied":
+          return t("workflowBoard.actorDenied");
+        case "acceptance_criteria_not_ready":
+          return t("workflowBoard.criteriaNotReady");
+        case "invalid_transition":
+          return t("workflowBoard.invalidTransitionGeneric");
+        default:
+          return fallback || t("workflowBoard.transitionFailed");
+      }
+    },
+    [t],
+  );
+
   const handleDragStart = () => {
     setIsDragging(true);
+    setTransitionError(null);
   };
 
   const handleDragEnd = async (result: DropResult) => {
@@ -220,87 +297,108 @@ export function KanbanBoard({ projectUuid, initialTasks, currentUserUuid, select
     }
 
     const taskUuid = draggableId;
-    const newColumnId = destination.droppableId;
-    const sourceColumnId = source.droppableId;
+    const sourceStatusUuid = source.droppableId;
+    const targetStatusUuid = destination.droppableId;
 
-    // Find the task
-    const task = tasks.find((t) => t.uuid === taskUuid);
-    if (!task) return;
-
-    // Determine the new status based on destination column
-    let newStatus: string;
-    const column = columnConfigs.find((c) => c.id === newColumnId);
-    if (newColumnId === "todo") {
-      // Keep the original status if moving within todo, or set to open
-      newStatus = task.status === "assigned" ? "assigned" : "open";
-    } else if (newColumnId === "in_progress") {
-      newStatus = "in_progress";
-    } else if (newColumnId === "to_verify") {
-      newStatus = "to_verify";
-    } else if (newColumnId === "done") {
-      // If coming from to_verify, set to done, otherwise set to to_verify
-      newStatus = task.status === "to_verify" ? "done" : "to_verify";
-    } else {
+    // No manual task ordering within a column in v1
+    if (sourceStatusUuid === targetStatusUuid) {
       return;
     }
 
-    // Optimistically update the UI
+    const task = tasks.find((t) => t.uuid === taskUuid);
+    if (!task) return;
+
+    const fromStatus = columns.find((c) => c.uuid === sourceStatusUuid);
+    const toStatus = columns.find((c) => c.uuid === targetStatusUuid);
+    if (!fromStatus || !toStatus) return;
+
+    // Client-side edge check before server round trip
+    const allowedEdge = findDirectedTransition(workflow, sourceStatusUuid, targetStatusUuid);
+    if (!allowedEdge) {
+      const msg = t("workflowBoard.invalidTransition", {
+        from: getWorkflowStatusDisplayLabel(fromStatus, t),
+        to: getWorkflowStatusDisplayLabel(toStatus, t),
+      });
+      setTransitionError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    // Optimistically update the workflowStatusUuid
+    const prevWorkflowStatusUuid = task.workflowStatusUuid;
     setTasks((prev) =>
-      prev.map((t) => (t.uuid === taskUuid ? { ...t, status: newStatus } : t))
+      prev.map((t) =>
+        t.uuid === taskUuid ? { ...t, workflowStatusUuid: targetStatusUuid } : t,
+      ),
     );
 
-    // Call the server action
-    const result2 = await moveTaskToColumnAction(taskUuid, newColumnId, projectUuid);
+    const expectedWorkflowStatusUuid = task.workflowStatusUuid ?? sourceStatusUuid;
+    const result2 = await transitionTaskWorkflowAction({
+      taskUuid,
+      targetStatusUuid,
+      expectedWorkflowStatusUuid,
+      projectUuid,
+    });
 
     if (!result2.success) {
-      // Check if blocked by dependencies
+      // Revert optimistic update
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.uuid === taskUuid ? { ...t, workflowStatusUuid: prevWorkflowStatusUuid } : t,
+        ),
+      );
+
       if ("blocked" in result2 && result2.blocked && "blockers" in result2) {
-        // Revert optimistic update
-        setTasks((prev) =>
-          prev.map((t) =>
-            t.uuid === taskUuid ? { ...t, status: task.status } : t
-          )
-        );
-        // Show force move dialog
         setForceDialogTask(task);
+        setForceDialogTargetStatusUuid(targetStatusUuid);
         setForceDialogBlockers(result2.blockers as BlockerInfo[]);
         setForceDialogOpen(true);
         return;
       }
 
-      // Revert on other errors
-      setTasks((prev) =>
-        prev.map((t) =>
-          t.uuid === taskUuid ? { ...t, status: task.status } : t
-        )
-      );
-
-      // Show gate blocked dialog with criteria details
       if ("gateBlocked" in result2 && result2.gateBlocked) {
         const criteria = "unresolvedCriteria" in result2 && Array.isArray(result2.unresolvedCriteria) ? result2.unresolvedCriteria : [];
         setGateDialogCriteria(criteria as Array<{ uuid: string; description: string; required: boolean; status: string; evidence: string | null }>);
         setGateDialogOpen(true);
+        return;
+      }
+
+      const code = "rejectionCode" in result2 ? result2.rejectionCode : undefined;
+      const msg = formatRejectionMessage(code, result2.error);
+      setTransitionError(msg);
+      toast.error(msg);
+      if (code === "stale_source") {
+        refetchTasks();
       }
     } else {
-      // Refetch tasks to get the latest data (local update, no full-page refresh)
       refetchTasks();
     }
   };
 
   const handleForceMove = async () => {
-    if (!forceDialogTask) return;
+    if (!forceDialogTask || !forceDialogTargetStatusUuid) return;
     setForceMoving(true);
     try {
-      const result = await forceMoveTaskToColumnAction(
-        forceDialogTask.uuid,
-        "in_progress"
-      );
+      const result = await transitionTaskWorkflowAction({
+        taskUuid: forceDialogTask.uuid,
+        targetStatusUuid: forceDialogTargetStatusUuid,
+        expectedWorkflowStatusUuid: forceDialogTask.workflowStatusUuid ?? undefined,
+        projectUuid,
+        force: true,
+      });
       if (result.success) {
         setForceDialogOpen(false);
         setForceDialogTask(null);
+        setForceDialogTargetStatusUuid(null);
         setForceDialogBlockers([]);
         refetchTasks();
       } else {
+        const msg = formatRejectionMessage(
+          "rejectionCode" in result ? result.rejectionCode : undefined,
+          result.error,
+        );
+        setTransitionError(msg);
+        toast.error(msg);
         clientLogger.error("Failed to force move task:", result.error);
       }
     } finally {
@@ -311,51 +409,130 @@ export function KanbanBoard({ projectUuid, initialTasks, currentUserUuid, select
   const handleForceMoveCancel = () => {
     setForceDialogOpen(false);
     setForceDialogTask(null);
+    setForceDialogTargetStatusUuid(null);
     setForceDialogBlockers([]);
   };
 
   return (
     <>
+    {transitionError && (
+      <div
+        role="alert"
+        className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+      >
+        <span className="flex items-center gap-2">
+          <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
+          {transitionError}
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="h-5 w-5 text-destructive hover:text-destructive"
+          onClick={() => setTransitionError(null)}
+          aria-label={t("common.close")}
+        >
+          <X className="h-3 w-3" />
+        </Button>
+      </div>
+    )}
     <DragDropContext onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
       <LayoutGroup>
       <div className="flex flex-1 gap-4 overflow-x-auto pb-4">
-        {columnConfigs.map((column) => {
-          const columnTasks = getTasksForColumn(column.statuses);
+        {columns.map((column) => {
+          const columnTasks = tasksByColumn.get(column.uuid) ?? [];
+          const columnHours = getColumnHours(columnTasks);
+          const binding = bindingSummaries[column.uuid];
+          const showBinding = Boolean(binding?.enabled && (binding.primary || binding.backup));
           return (
             <div
-              key={column.id}
+              key={column.uuid}
+              data-testid={`kanban-column-${column.key}`}
               className="flex w-[300px] flex-shrink-0 flex-col rounded-xl bg-secondary p-4"
             >
               {/* Column Header */}
-              <div className="mb-4 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <h3 className="font-medium text-foreground">{t(`status.${column.labelKey}`)}</h3>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className="wf-status-swatch h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={statusSwatchStyle(column.color)}
+                  />
+                  <h3 className="truncate font-medium text-foreground">
+                    {getWorkflowStatusDisplayLabel(column, t)}
+                  </h3>
                   <span className="rounded-full bg-card px-2 py-0.5 text-xs font-medium text-muted-foreground">
                     {columnTasks.length}
                   </span>
                 </div>
-                {getColumnHours(column.statuses) > 0 && (
-                  <span className="flex items-center gap-1 text-xs text-[#9A9A9A]">
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      className="h-3 w-3"
+                <div className="flex shrink-0 items-center gap-2">
+                  {showBinding && binding && (
+                    <div
+                      className="flex items-center gap-1"
+                      data-testid={`column-binding-${column.key}`}
                     >
-                      <circle cx="12" cy="12" r="10" />
-                      <polyline points="12 6 12 12 16 14" />
-                    </svg>
-                    {getColumnHours(column.statuses)}h
-                  </span>
-                )}
+                      {binding.primary && (
+                        <span
+                          className="relative inline-flex items-center"
+                          title={`${binding.primary.name} (${binding.primary.online ? t("workflowBoard.agentOnline") : t("workflowBoard.agentOffline")})`}
+                        >
+                          <AgentAvatar
+                            name={binding.primary.name}
+                            size={20}
+                            className="rounded-full ring-1 ring-border"
+                          />
+                          <span
+                            className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-1 ring-card ${
+                              binding.primary.online
+                                ? "bg-emerald-500"
+                                : "bg-amber-500 dark:bg-amber-400"
+                            }`}
+                          />
+                        </span>
+                      )}
+                      {binding.backup && (!binding.primary || !binding.primary.online) && (
+                        <span
+                          className="relative inline-flex items-center"
+                          title={`${t("workflowBoard.backupAgent")}: ${binding.backup.name} (${binding.backup.online ? t("workflowBoard.agentOnline") : t("workflowBoard.agentOffline")})`}
+                        >
+                          <AgentAvatar
+                            name={binding.backup.name}
+                            size={18}
+                            className="rounded-full opacity-90 ring-1 ring-border"
+                          />
+                          <span
+                            className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-1 ring-card ${
+                              binding.backup.online
+                                ? "bg-emerald-500"
+                                : "bg-muted-foreground"
+                            }`}
+                          />
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {columnHours > 0 && (
+                    <span className="flex items-center gap-1 text-xs text-[#9A9A9A]">
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="h-3 w-3"
+                      >
+                        <circle cx="12" cy="12" r="10" />
+                        <polyline points="12 6 12 12 16 14" />
+                      </svg>
+                      {columnHours}h
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* Droppable Area */}
-              <Droppable droppableId={column.id}>
+              <Droppable droppableId={column.uuid}>
                 {(provided, snapshot) => (
                   <div
                     ref={provided.innerRef}
@@ -417,14 +594,25 @@ export function KanbanBoard({ projectUuid, initialTasks, currentUserUuid, select
                                     : ""
                                 }`}
                               >
-                                <div className="mb-2 flex items-start justify-between">
-                                  <Badge
-                                    className={
-                                      statusColors[task.status] || ""
-                                    }
-                                  >
-                                    {t(`status.${statusI18nKeys[task.status] || task.status}`)}
-                                  </Badge>
+                                <div className="mb-2 flex items-start justify-between gap-1.5">
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <Badge
+                                      className={
+                                        statusColors[task.status] || ""
+                                      }
+                                    >
+                                      {t(`status.${statusI18nKeys[task.status] || task.status}`)}
+                                    </Badge>
+                                    {task.workflowAutomation?.pausedAt && (
+                                      <Badge
+                                        variant="secondary"
+                                        className="h-5 gap-1 bg-amber-50 px-1.5 text-[10px] text-amber-800 dark:bg-[#332a12] dark:text-[#E0B44E]"
+                                      >
+                                        <PauseCircle className="h-3 w-3" />
+                                        {t("workflowBoard.automationPausedBadge")}
+                                      </Badge>
+                                    )}
+                                  </div>
                                   <div className="flex items-center gap-1.5">
                                     {task.storyPoints && (
                                     <span className="flex items-center gap-1 rounded bg-[#FFF3E0] dark:bg-[#3a2a12] px-2 py-0.5 text-xs font-medium text-[#E65100] dark:text-[#F0A050]">
@@ -552,6 +740,12 @@ export function KanbanBoard({ projectUuid, initialTasks, currentUserUuid, select
         task={selectedTask}
         projectUuid={projectUuid}
         currentUserUuid={currentUserUuid}
+        workflow={workflow}
+        bindingSummaries={bindingSummaries}
+        onWorkflowUpdated={() => {
+          refetchTasks();
+          refetchWorkflow();
+        }}
         onClose={onPanelClose}
       />
     )}
