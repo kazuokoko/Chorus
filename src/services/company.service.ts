@@ -2,9 +2,18 @@
 // Company Service Layer (Super Admin Operations)
 // UUID-Based Architecture: All operations use UUIDs
 
+import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/lib/api-handler";
-import { CompanyCreateInput, CompanyUpdateInput } from "@/types/admin";
+import { publishAccountAccessChanged } from "@/lib/account-access-events";
+import { writeCredentialAudit } from "@/services/credential-primitives";
+import type { SuperAdminAuthContext } from "@/types/auth";
+import type {
+  CompanyAuthMode,
+  CompanyAuthModeDto,
+  CompanyCreateInput,
+  CompanyUpdateInput,
+} from "@/types/admin";
 
 // ===== Pagination Params =====
 export interface PaginationParams {
@@ -82,7 +91,6 @@ export async function getCompanyByEmailDomain(email: string) {
         has: domain,
       },
       oidcEnabled: true,
-      localAuthEnabled: false,
     },
     select: {
       uuid: true,
@@ -310,4 +318,202 @@ export async function getCompanyByEmailDomainAny(email: string) {
       localAuthEnabled: true,
     },
   });
+}
+
+// ===== Superadmin Company Auth-Mode Management =====
+
+export function deriveCompanyAuthMode(company: {
+  localAuthEnabled: boolean;
+  oidcEnabled: boolean;
+}): CompanyAuthMode {
+  if (company.localAuthEnabled && company.oidcEnabled) return "mixed";
+  if (company.localAuthEnabled) return "local_only";
+  if (company.oidcEnabled) return "oidc_only";
+  return "none";
+}
+
+const companyAuthModeSelect = {
+  uuid: true,
+  name: true,
+  localAuthEnabled: true,
+  oidcEnabled: true,
+  oidcIssuer: true,
+  oidcClientId: true,
+  emailDomains: true,
+  updatedAt: true,
+} as const;
+
+function toCompanyAuthModeDto(company: {
+  uuid: string;
+  name: string;
+  localAuthEnabled: boolean;
+  oidcEnabled: boolean;
+  oidcIssuer: string | null;
+  oidcClientId: string | null;
+  emailDomains: string[];
+  updatedAt: Date;
+}): CompanyAuthModeDto {
+  return {
+    companyUuid: company.uuid,
+    companyName: company.name,
+    authMode: deriveCompanyAuthMode(company),
+    localAuthEnabled: company.localAuthEnabled,
+    oidcEnabled: company.oidcEnabled,
+    oidcIssuer: company.oidcIssuer,
+    oidcClientId: company.oidcClientId,
+    emailDomains: company.emailDomains,
+    updatedAt: company.updatedAt.toISOString(),
+  };
+}
+
+const updateCompanyAuthModeSchema = z
+  .object({
+    localAuthEnabled: z.boolean().optional(),
+    oidcEnabled: z.boolean().optional(),
+    oidcIssuer: z.string().max(2048).nullable().optional(),
+    oidcClientId: z.string().max(512).nullable().optional(),
+    emailDomains: z.array(z.string().max(253)).max(100).optional(),
+  })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, {
+    message: "At least one authentication field must be provided",
+  });
+
+function normalizeOidcIssuer(value: string | null | undefined): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new ApiError("BAD_REQUEST", "OIDC issuer must be a valid HTTP(S) URL", 400);
+  }
+  if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.username || parsed.password) {
+    throw new ApiError("BAD_REQUEST", "OIDC issuer must be a valid HTTP(S) URL", 400);
+  }
+  return trimmed;
+}
+
+function normalizeOidcClientId(value: string | null | undefined): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
+function normalizeEmailDomains(domains: string[] | undefined): string[] | undefined {
+  if (domains === undefined) return undefined;
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of domains) {
+    const domain = raw.trim().toLowerCase();
+    if (!domain || /\s|@/.test(domain)) {
+      throw new ApiError("BAD_REQUEST", "Invalid email domain", 400);
+    }
+    if (!seen.has(domain)) {
+      seen.add(domain);
+      normalized.push(domain);
+    }
+  }
+  return normalized;
+}
+
+function requireSuperAdminContext(auth: SuperAdminAuthContext) {
+  if (!auth || auth.type !== "super_admin") {
+    throw new ApiError("FORBIDDEN", "Super Admin required", 403);
+  }
+}
+
+export async function getCompanyAuthMode(
+  auth: SuperAdminAuthContext,
+  companyUuid: string,
+): Promise<CompanyAuthModeDto> {
+  requireSuperAdminContext(auth);
+  const company = await prisma.company.findUnique({
+    where: { uuid: companyUuid },
+    select: companyAuthModeSelect,
+  });
+  if (!company) {
+    throw new ApiError("NOT_FOUND", "Company not found", 404);
+  }
+  return toCompanyAuthModeDto(company);
+}
+
+// Explicit Superadmin mutation for independent localAuthEnabled / oidcEnabled toggles.
+// Disabling a mode blocks that authentication path without deleting identities,
+// credentials, or tokens.
+export async function updateCompanyAuthMode(
+  auth: SuperAdminAuthContext,
+  companyUuid: string,
+  input: unknown,
+): Promise<CompanyAuthModeDto> {
+  requireSuperAdminContext(auth);
+  const parsed = updateCompanyAuthModeSchema.safeParse(input);
+  if (!parsed.success) {
+    throw new ApiError("BAD_REQUEST", "Invalid authentication mode input", 400);
+  }
+
+  const nextIssuerInput = normalizeOidcIssuer(parsed.data.oidcIssuer);
+  const nextClientIdInput = normalizeOidcClientId(parsed.data.oidcClientId);
+  const nextEmailDomainsInput = normalizeEmailDomains(parsed.data.emailDomains);
+
+  const { dto, accessStateChanged } = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "uuid" FROM "Company" WHERE "uuid" = ${companyUuid} FOR UPDATE`;
+    const current = await tx.company.findUnique({
+      where: { uuid: companyUuid },
+      select: companyAuthModeSelect,
+    });
+    if (!current) {
+      throw new ApiError("NOT_FOUND", "Company not found", 404);
+    }
+
+    const nextLocalAuthEnabled = parsed.data.localAuthEnabled ?? current.localAuthEnabled;
+    const nextOidcEnabled = parsed.data.oidcEnabled ?? current.oidcEnabled;
+    const nextOidcIssuer = nextIssuerInput === undefined ? current.oidcIssuer : nextIssuerInput;
+    const nextOidcClientId = nextClientIdInput === undefined ? current.oidcClientId : nextClientIdInput;
+
+    if (nextOidcEnabled && (!nextOidcIssuer || !nextOidcClientId)) {
+      throw new ApiError(
+        "BAD_REQUEST",
+        "OIDC issuer and client ID are required when OIDC is enabled",
+        400,
+      );
+    }
+
+    const updated = await tx.company.update({
+      where: { uuid: companyUuid },
+      data: {
+        ...(parsed.data.localAuthEnabled !== undefined ? { localAuthEnabled: nextLocalAuthEnabled } : {}),
+        ...(parsed.data.oidcEnabled !== undefined ? { oidcEnabled: nextOidcEnabled } : {}),
+        ...(nextIssuerInput !== undefined ? { oidcIssuer: nextIssuerInput } : {}),
+        ...(nextClientIdInput !== undefined ? { oidcClientId: nextClientIdInput } : {}),
+        ...(nextEmailDomainsInput !== undefined ? { emailDomains: nextEmailDomainsInput } : {}),
+      },
+      select: companyAuthModeSelect,
+    });
+
+    await writeCredentialAudit(
+      tx,
+      companyUuid,
+      "super_admin",
+      auth.email,
+      companyUuid,
+      "company_auth_mode_updated",
+    );
+
+    const changed =
+      current.localAuthEnabled !== updated.localAuthEnabled ||
+      current.oidcEnabled !== updated.oidcEnabled ||
+      current.oidcIssuer !== updated.oidcIssuer;
+
+    return { dto: toCompanyAuthModeDto(updated), accessStateChanged: changed };
+  });
+
+  if (accessStateChanged) {
+    publishAccountAccessChanged({ companyUuid });
+  }
+
+  return dto;
 }
