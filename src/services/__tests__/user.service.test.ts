@@ -198,6 +198,37 @@ describe("findOrCreateUserByOidc", () => {
     expect(mockPrisma.user.update).not.toHaveBeenCalled();
   });
 
+  it("excludes tombstoned rows from the email lookup (N5-R1)", async () => {
+    mockPrisma.user.findFirst
+      .mockResolvedValueOnce(null) // no subject match
+      .mockResolvedValueOnce(makeUser({ oidcSub: null })); // live placeholder by email
+    mockPrisma.user.update.mockResolvedValue(makeUser());
+
+    await findOrCreateUserByOidc({
+      oidcSub: "new-oidc-sub",
+      email: "user@test.com",
+      name: "Test User",
+      companyUuid,
+    });
+
+    // The email-path lookup must filter deletedAt: null so a tombstoned row
+    // (deleted via Superadmin account removal) can never shadow a live
+    // pre-provisioned placeholder sharing the same address.
+    const emailLookupCall = mockPrisma.user.findFirst.mock.calls[1];
+    expect(emailLookupCall?.[0]).toEqual(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          email: "user@test.com",
+          companyUuid,
+          deletedAt: null,
+        }),
+      })
+    );
+    expect(mockPrisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { oidcSub: "new-oidc-sub" } })
+    );
+  });
+
   it("should link oidcSub to existing user by email", async () => {
     const existingUser = makeUser({ oidcSub: null });
     mockPrisma.user.findFirst
