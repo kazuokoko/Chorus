@@ -36,6 +36,8 @@ export interface ConfirmDialogProps {
   destructive?: boolean;
   /** Whether a request is in flight (disables controls). / Request đang chạy (tắt điều khiển). */
   busy?: boolean;
+  /** Optional error message shown inside the dialog when an action fails. / Thông báo lỗi (tùy chọn) hiển thị trong hộp thoại khi hành động thất bại. */
+  error?: string | null;
   /** Runs when the user confirms. / Chạy khi người dùng xác nhận. */
   onConfirm: () => void | Promise<void>;
 }
@@ -52,6 +54,7 @@ export function ConfirmDialog({
   confirmLabel,
   destructive = true,
   busy = false,
+  error = null,
   onConfirm,
 }: ConfirmDialogProps) {
   const t = useTranslations("admin.accountManagement");
@@ -62,6 +65,11 @@ export function ConfirmDialog({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {error && (
+          <div role="alert" className="text-sm text-destructive">
+            {error}
+          </div>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>{t("common.cancel")}</AlertDialogCancel>
           <AlertDialogAction

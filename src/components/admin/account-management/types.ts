@@ -79,7 +79,8 @@ export interface AdminAgentDto {
 export interface AdminAgentApiKeySummary {
   uuid: string;
   prefix: string;
-  name: string;
+  /** Nullable: unnamed keys return null (Prisma ApiKey.name is optional). /Null: khóa không tên trả null (Api.name nullable trong Prisma). */
+  name: string | null;
   lastUsed: string | null;
   expiresAt: string | null;
   createdAt: string;
@@ -95,7 +96,8 @@ export interface AdminAgentDetailDto extends AdminAgentDto {
 export interface AdminApiKeyDto {
   uuid: string;
   prefix: string;
-  name: string;
+  /** Nullable: unnamed keys return null (Prisma ApiKey.name is optional). /Null: khóa không tên trả null (Api.name nullable trong Prisma). */
+  name: string | null;
   agent: { uuid: string; name: string; roles: string[] };
   lastUsed: string | null;
   expiresAt: string | null;

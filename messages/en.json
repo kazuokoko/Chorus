@@ -470,6 +470,7 @@
         "oidcLabel": "OIDC authentication",
         "oidcHint": "Allow sign-in through an external OIDC provider.",
         "issuerLabel": "OIDC issuer URL",
+        "issuerPlaceholder": "https://idp.example.com",
         "clientIdLabel": "OIDC client ID",
         "saveConfig": "Save OIDC config",
         "saved": "Settings saved."

@@ -470,6 +470,7 @@
         "oidcLabel": "OIDC 认证",
         "oidcHint": "允许通过外部 OIDC 提供商登录。",
         "issuerLabel": "OIDC 颁发者 URL",
+        "issuerPlaceholder": "https://idp.example.com",
         "clientIdLabel": "OIDC 客户端 ID",
         "saveConfig": "保存 OIDC 配置",
         "saved": "设置已保存。"

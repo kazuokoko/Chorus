@@ -470,6 +470,7 @@
         "oidcLabel": "OIDC認証",
         "oidcHint": "外部OIDCプロバイダーによるサインインを許可します。",
         "issuerLabel": "OIDC発行者URL",
+        "issuerPlaceholder": "https://idp.example.com",
         "clientIdLabel": "OIDCクライアントID",
         "saveConfig": "OIDC設定を保存",
         "saved": "設定を保存しました。"

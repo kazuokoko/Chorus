@@ -80,7 +80,6 @@ function defaultUsers(): AdminAccountUserDto[] {
       email: "invited@example.com",
       name: "",
       status: "invited",
-      localCredentialEnabled: false,
       passwordChangeRequired: true,
     }),
     userFixture({ uuid: "u-active", username: "alice", email: "alice@example.com", name: "Alice" }),
@@ -160,6 +159,8 @@ interface RouterOptions {
   failUsers?: boolean;
   forceConflict?: boolean;
   credentialLinkUrl?: string;
+  /** Force API-key DELETE to fail (revoke-error path). / Ép DELETE API key thất bại (đường lỗi thu hồi). */
+  failRevoke?: boolean;
 }
 
 /** Wrap a body into a Response-like object with the given status. / Gói body thành đối tượng Response-like với status cho trước. */
@@ -329,6 +330,7 @@ function makeRouter(options: RouterOptions = {}) {
         return ok(key);
       }
       if (method === "DELETE") {
+        if (options.failRevoke) return envelopeError(500, "INTERNAL", "revoke-failed");
         state.keys = state.keys.filter((k) => k.uuid !== uuid);
         return ok(null);
       }
@@ -410,6 +412,11 @@ describe("AccountManagementPanel", () => {
     await waitFor(() => expect(document.getElementById("auth-local-switch")).toBeTruthy());
     expect((document.getElementById("auth-oidc-issuer") as HTMLInputElement).value).toBe("https://idp.example.com");
     await waitFor(() => expect(screen.getByText("invited-guy")).toBeTruthy());
+    // B7: issuer placeholder comes from i18n, not a hardcoded URL.
+    // B7: placeholder issuer lấy từ i18n, không phải URL hardcode.
+    expect((document.getElementById("auth-oidc-issuer") as HTMLInputElement).placeholder).toBe(
+      "authMode.issuerPlaceholder",
+    );
   });
 
   /** Mỗi hàng người dùng chỉ hiện các hành động hợp lệ theo vòng đời. / Mỗi hàng người dùng chỉ hiện các hành động hợp lệ theo vòng đời. */
@@ -607,13 +614,21 @@ describe("AccountManagementPanel", () => {
     await waitFor(() => expect(screen.queryByText("prod key")).toBeNull());
   });
 
-  /** Tab agents render danh sách và đã tải owners (local + active). / Tab agents render danh sách và đã tải owners (local + active). */
-  it("renders the agents tab and loads active local owners", async () => {
+  /** Tab agents render danh sách và đã tải owners (mọi user active, không lọc kind). / Tab agents render danh sách và đã tải owners (mọi user active, không lọc kind). */
+  it("renders the agents tab and loads all active owners without a kind filter", async () => {
     render(<AccountManagementPanel companyUuid={COMPANY_UUID} />);
     await user.click(screen.getByTestId("tab-agents"));
 
     await waitFor(() => expect(screen.getByText("Agent One")).toBeTruthy());
-    expect(findCall("GET", "/users?kind=local&status=active")).toBeTruthy();
+    // B3: owner picker must NOT filter kind=local (backend requireActiveOwner has no kind filter).
+    // B3: owner picker không được lọc kind=local (backend requireActiveOwner không lọc kind).
+    // The users tab also fetches /users; match the owners call by its status filter.
+    // Tab users cũng gọi /users; khớp lời gọi owners theo bộ lọc status của nó.
+    const ownersCall = calls.find(
+      (c) => c.method === "GET" && c.url.includes("/users?") && c.url.includes("status=active"),
+    )!;
+    expect(ownersCall.url).toContain("status=active");
+    expect(ownersCall.url).not.toContain("kind=local");
   });
 
   /** Bật/tắt chế độ xác thực local: PATCH auth-mode và hiển thị trạng thái đã lưu. / Bật/tắt chế độ xác thực local: PATCH auth-mode và hiển thị trạng thái đã lưu. */
@@ -639,5 +654,134 @@ describe("AccountManagementPanel", () => {
 
     render(<AccountManagementPanel companyUuid={COMPANY_UUID} />);
     await waitFor(() => expect(screen.getByText("boom-list")).toBeTruthy());
+  });
+
+  // -----------------------------------------------------------------------
+  // Round-1 review regressions (B1a/B1b/B4/B5/B6)
+  // -----------------------------------------------------------------------
+
+  /** B1a: tài khoản mixed (kind=oidc + localCredentialEnabled) vẫn có action credential. / B1a: mixed account (kind=oidc + localCredentialEnabled) still gets credential actions. */
+  it("shows credential actions for a mixed OIDC account with local credential enabled (B1a)", async () => {
+    router.state.users.push(
+      userFixture({
+        uuid: "u-mixed",
+        username: "",
+        email: "mixed@example.com",
+        name: "Mixed Guy",
+        kind: "oidc",
+        authType: "oidc",
+        localCredentialEnabled: true,
+      }),
+    );
+    render(<AccountManagementPanel companyUuid={COMPANY_UUID} />);
+    await waitFor(() => expect(screen.getByText("mixed@example.com")).toBeTruthy());
+
+    const mixedRow = rowFor("mixed@example.com");
+    expect(within(mixedRow).getByText("users.actions.resetPassword")).toBeTruthy();
+    expect(within(mixedRow).getByText("users.actions.forcePasswordChange")).toBeTruthy();
+  });
+
+  /** B1b: hộp thoại sửa có input username + email cho tài khoản local-credential; PATCH gửi cả username và email. / B1b: edit dialog has username + email inputs for local-credential accounts; PATCH sends both. */
+  it("edits username and email for a local-credential account (B1b)", async () => {
+    render(<AccountManagementPanel companyUuid={COMPANY_UUID} />);
+    await waitFor(() => expect(screen.getByText("alice")).toBeTruthy());
+
+    await user.click(within(rowFor("alice")).getByText("users.actions.edit"));
+    const usernameInput = (await screen.findByLabelText("users.usernameLabel")) as HTMLInputElement;
+    expect(usernameInput.value).toBe("alice");
+    const emailInput = screen.getByTestId("edit-email-input") as HTMLInputElement;
+    expect(emailInput.value).toBe("alice@example.com");
+
+    await user.clear(usernameInput);
+    await user.type(usernameInput, "alice2");
+    await user.clear(emailInput);
+    await user.type(emailInput, "alice2@example.com");
+    await user.click(screen.getByRole("button", { name: "common.save" }));
+
+    await waitFor(() => expect(findCall("PATCH", "/users/u-active")).toBeTruthy());
+    expect(findCall("PATCH", "/users/u-active")!.body).toMatchObject({
+      username: "alice2",
+      email: "alice2@example.com",
+    });
+  });
+
+  /** B1b: tài khoản OIDC-only không có input identifier; hiện oidcProfileOnlyHint. / B1b: OIDC-only accounts get no identifier inputs; oidcProfileOnlyHint is shown. */
+  it("hides identifier inputs for an OIDC-only account in the edit dialog (B1b)", async () => {
+    render(<AccountManagementPanel companyUuid={COMPANY_UUID} />);
+    await waitFor(() => expect(screen.getByText("OIDC Guy")).toBeTruthy());
+
+    await user.click(within(rowFor("oidc-guy@example.com")).getByText("users.actions.edit"));
+    await screen.findByText("users.oidcProfileOnlyHint");
+    expect(screen.queryByTestId("edit-email-input")).toBeNull();
+  });
+
+  /** B4: tạo agent gửi kèm systemPrompt ngay cả khi tạo mới (không chỉ khi sửa). / B4: agent creation sends systemPrompt on create too (not only edit). */
+  it("includes systemPrompt in the agent create POST body (B4)", async () => {
+    render(<AccountManagementPanel companyUuid={COMPANY_UUID} />);
+    await user.click(screen.getByTestId("tab-agents"));
+    await user.click(screen.getByRole("button", { name: "agents.create" }));
+
+    await user.type(screen.getByLabelText("agents.nameLabel"), "New Agent");
+    await user.type(screen.getByLabelText("agents.systemPromptLabel"), "Be concise.");
+    await user.click(screen.getByRole("button", { name: "common.create" }));
+
+    await waitFor(() => expect(findCall("POST", `${BASE}/agents`)).toBeTruthy());
+    expect(findCall("POST", `${BASE}/agents`)!.body).toMatchObject({
+      name: "New Agent",
+      systemPrompt: "Be concise.",
+    });
+  });
+
+  /** B5: key không tên (name=null) hiển thị "—" và mở hộp thoại sửa với input trống. / B5: unnamed key (name=null) renders "—" and the edit dialog opens with an empty input. */
+  it("handles an unnamed API key null-safely in the table and edit dialog (B5)", async () => {
+    router.state.keys.push({
+      uuid: "key-null",
+      prefix: "ck_null",
+      name: null,
+      agent: { uuid: "agent-1", name: "Agent One", roles: ["developer_agent"] },
+      lastUsed: null,
+      expiresAt: null,
+      createdAt: CREATED_AT,
+    });
+    render(<AccountManagementPanel companyUuid={COMPANY_UUID} />);
+    await user.click(screen.getByTestId("tab-api-keys"));
+    await waitFor(() => expect(screen.getByText("prod key")).toBeTruthy());
+
+    // The name column renders "—" for null names; lastUsed/expiresAt also render "—"
+    // when null, so assert the name cell (index 1) specifically.
+    // Cột tên hiển thị "—" cho tên null; lastUsed/expiresAt cũng có thể "—" khi null,
+    // nên kiểm tra riêng ô cột tên (chỉ số 1).
+    const nullRowCells = within(rowFor("ck_null")).getAllByRole("cell");
+    expect(nullRowCells[1]!.textContent).toBe("—");
+
+    await user.click(screen.getByTestId("edit-key-key-null"));
+    const nameInput = (await screen.findByLabelText("apiKeys.nameLabel")) as HTMLInputElement;
+    expect(nameInput.value).toBe("");
+
+    await user.type(nameInput, "named now");
+    await user.click(screen.getByTestId("edit-submit"));
+    await waitFor(() => expect(findCall("PATCH", "/api-keys/key-null")).toBeTruthy());
+    expect(findCall("PATCH", "/api-keys/key-null")!.body).toMatchObject({ name: "named now" });
+  });
+
+  /** B6: thu hồi thất bại giữ hộp thoại mở và hiện lỗi trong role=alert bên trong dialog. / B6: revoke failure keeps the dialog open and shows the error in a role=alert inside the dialog. */
+  it("keeps the revoke dialog open and surfaces the error when DELETE fails (B6)", async () => {
+    router = makeRouter({ failRevoke: true });
+    calls = router.calls;
+    vi.stubGlobal("fetch", router.fetch);
+
+    render(<AccountManagementPanel companyUuid={COMPANY_UUID} />);
+    await user.click(screen.getByTestId("tab-api-keys"));
+    await waitFor(() => expect(screen.getByText("prod key")).toBeTruthy());
+
+    await user.click(screen.getByTestId("revoke-key-key-1"));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "apiKeys.actions.revoke" }));
+
+    await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toContain("revoke-failed"));
+    // Dialog stays open on failure; the key is still listed.
+    // Hộp thoại vẫn mở khi thất bại; key vẫn còn trong danh sách.
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(screen.getByText("prod key")).toBeTruthy();
   });
 });

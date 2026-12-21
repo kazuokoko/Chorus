@@ -3,13 +3,13 @@
 /**
  * Agents tab of the Superadmin account-management panel.
  * Tab Agent của bảng quản lý tài khoản Superadmin.
- * Lists company agents, creates/edits them (owner picker limited to active
- * local users, permission presets via AgentPermissionPicker, persona and
- * system prompt textareas) and deletes them behind a destructive confirmation
- * that names the target agent.
- * Liệt kê Agent của công ty, tạo/sửa (chọn chủ sở hữu chỉ với người dùng local
- * đang hoạt động, preset quyền qua AgentPermissionPicker, textarea persona và
- * system prompt) và xóa sau xác nhận hủy hoại nêu rõ Agent đích.
+ * Lists company agents, creates/edits them (owner picker limited to ALL
+ * active users of the company, permission presets via AgentPermissionPicker,
+ * persona and system prompt textareas) and deletes them behind a destructive
+ * confirmation that names the target agent.
+ * Liệt kê Agent của công ty, tạo/sửa (chọn chủ sở hữu là MỌI người dùng đang
+ * hoạt động của công ty, preset quyền qua AgentPermissionPicker, textarea
+ * persona và system prompt) và xóa sau xác nhận hủy hoại nêu rõ Agent đích.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
@@ -126,12 +126,19 @@ export function AgentsTab({ companyUuid }: AgentsTabProps) {
     [agentsUrl, t],
   );
 
-  /** Fetch active local users eligible as agent owners. / Tải người dùng local đang hoạt động đủ điều kiện làm chủ sở hữu Agent. */
+  /**
+   * Fetch all active users eligible as agent owners.
+   * Tải toàn bộ người dùng đang hoạt động đủ điều kiện làm chủ sở hữu Agent.
+   * The backend requireActiveOwner accepts ANY active undeleted user of the
+   * company (no kind/authType filter), so OIDC users must appear too.
+   * Backend requireActiveOwner chấp nhận MỌI user active của công ty
+   * (không lọc kind/authType), nên cả user OIDC phải xuất hiện.
+   */
   const loadOwners = useCallback(async () => {
     setOwnersLoading(true);
     try {
       const result = await apiGetPage<AdminAccountUserDto>(
-        `${accountsBase(companyUuid)}/users?kind=local&status=active&pageSize=${OWNER_PAGE_SIZE}`,
+        `${accountsBase(companyUuid)}/users?status=active&pageSize=${OWNER_PAGE_SIZE}`,
       );
       setOwners(result.items);
     } catch {
@@ -204,8 +211,11 @@ export function AgentsTab({ companyUuid }: AgentsTabProps) {
         permissions: form.permissions,
       };
       if (form.ownerUuid) body.ownerUuid = form.ownerUuid;
+      // systemPrompt is persisted on create AND update (backend
+      // createAdminAgent/updateAdminAgent both accept it).
+      // systemPrompt được lưu khi tạo lẫn cập nhật (backend chấp nhận cả hai).
+      body.systemPrompt = form.systemPrompt.trim() || null;
       if (editingUuid) {
-        body.systemPrompt = form.systemPrompt.trim() || null;
         await apiPatch<AdminAgentDto>(`${agentsUrl}/${encodeURIComponent(editingUuid)}`, body);
       } else {
         await apiPost<AdminAgentDto>(agentsUrl, body);

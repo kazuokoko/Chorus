@@ -196,6 +196,7 @@ export function ApiKeysTab({ companyUuid }: ApiKeysTabProps) {
   const [editError, setEditError] = useState<string | null>(null);
 
   const [pendingRevoke, setPendingRevoke] = useState<AdminApiKeyDto | null>(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
   const submitting = useRef(false);
 
   /** Fetch one page of API keys with the current agent filter. / Tải một trang API-key với bộ lọc Agent hiện tại. */
@@ -246,10 +247,16 @@ export function ApiKeysTab({ companyUuid }: ApiKeysTabProps) {
     setIssueOpen(true);
   }, [agents]);
 
-  /** Open the edit dialog pre-filled with the key metadata. / Mở hộp thoại sửa với metadata khóa điền sẵn. */
+  /**
+   * Open the edit dialog pre-filled with the key metadata.
+   * Mở hộp thoại sửa với metadata khóa điền sẵn.
+   * Unnamed keys carry a null name; the input starts empty instead of
+   * throwing on a null trim.
+   * Khóa không tên có name null; input bắt đầu rỗng thay vì lỗi khi trim null.
+   */
   const openEdit = useCallback((key: AdminApiKeyDto) => {
     setEditing(key);
-    setEditName(key.name);
+    setEditName(key.name ?? "");
     setEditExpiresAt(toDatetimeLocal(key.expiresAt));
     setEditError(null);
   }, []);
@@ -295,20 +302,29 @@ export function ApiKeysTab({ companyUuid }: ApiKeysTabProps) {
     }
   }, [apiKeysUrl, editing, editName, editExpiresAt, t]);
 
-  /** Revoke the pending key after confirmation. / Thu hồi khóa đang chờ sau khi xác nhận. */
+  /**
+   * Revoke the pending key after confirmation.
+   * Thu hồi khóa đang chờ sau khi xác nhận.
+   * On failure the confirmation stays open and shows the server error, so a
+   * failed revoke can never be mistaken for success; retry or cancel is left
+   * to the admin.
+   * Khi thất bại, hộp thoại xác nhận giữ nguyên và hiện lỗi server, tránh nhầm
+   * thất bại là thành công; admin chọn thử lại hoặc hủy.
+   */
   const handleRevoke = useCallback(async () => {
     if (submitting.current || !pendingRevoke) return;
     submitting.current = true;
+    setRevokeError(null);
     try {
       await apiDelete(`${apiKeysUrl}/${encodeURIComponent(pendingRevoke.uuid)}`);
       setPendingRevoke(null);
       void load(page);
-    } catch {
-      setPendingRevoke(null);
+    } catch (err) {
+      setRevokeError(err instanceof AdminApiError ? err.message : t("errors.network"));
     } finally {
       submitting.current = false;
     }
-  }, [apiKeysUrl, pendingRevoke, load, page]);
+  }, [apiKeysUrl, pendingRevoke, load, page, t]);
 
   /**
    * Format an ISO timestamp or render an em dash placeholder.
@@ -389,7 +405,7 @@ export function ApiKeysTab({ companyUuid }: ApiKeysTabProps) {
                 {keys.map((key) => (
                   <TableRow key={key.uuid}>
                     <TableCell className="font-mono">{key.prefix}…</TableCell>
-                    <TableCell>{key.name}</TableCell>
+                    <TableCell>{key.name || "—"}</TableCell>
                     <TableCell>{key.agent.name}</TableCell>
                     <TableCell>{formatDateTime(key.lastUsed)}</TableCell>
                     <TableCell>{formatDateTime(key.expiresAt)}</TableCell>
@@ -402,7 +418,7 @@ export function ApiKeysTab({ companyUuid }: ApiKeysTabProps) {
                         type="button"
                         variant="destructive"
                         size="sm"
-                        onClick={() => setPendingRevoke(key)}
+                        onClick={() => { setRevokeError(null); setPendingRevoke(key); }}
                         data-testid={`revoke-key-${key.uuid}`}
                       >
                         {t("apiKeys.actions.revoke")}
@@ -541,6 +557,7 @@ export function ApiKeysTab({ companyUuid }: ApiKeysTabProps) {
         })}
         confirmLabel={t("apiKeys.actions.revoke")}
         destructive
+        error={revokeError}
         onConfirm={() => void handleRevoke()}
       />
     </Card>

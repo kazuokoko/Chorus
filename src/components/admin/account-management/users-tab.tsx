@@ -123,16 +123,21 @@ export function UsersTab({ companyUuid }: UsersTabProps) {
     void load(1);
   }, [load]);
 
+  // Eligibility mirrors the backend: credential actions require a local
+  // credential (DTO localCredentialEnabled = hasLocalCredential, true for
+  // local users AND mixed OIDC accounts), never just kind === 'local'.
+  // Điều kiện khớp backend: hành động credentials cần localCredentialEnabled
+  // (true cho cả local lẫn tài khoản OIDC trộn), không chỉ kind === 'local'.
   const canInvite = useCallback(
-    (user: AdminAccountUserDto) => user.kind === "local" && user.status === "invited",
+    (user: AdminAccountUserDto) => user.localCredentialEnabled && user.status === "invited",
     [],
   );
   const canReset = useCallback(
-    (user: AdminAccountUserDto) => user.kind === "local" && user.status === "active" && user.localCredentialEnabled,
+    (user: AdminAccountUserDto) => user.localCredentialEnabled && user.status === "active",
     [],
   );
   const canForcePasswordChange = useCallback(
-    (user: AdminAccountUserDto) => user.kind === "local" && user.status === "active" && user.localCredentialEnabled,
+    (user: AdminAccountUserDto) => user.localCredentialEnabled && user.status === "active",
     [],
   );
 
@@ -191,9 +196,12 @@ export function UsersTab({ companyUuid }: UsersTabProps) {
         name: editForm.name.trim(),
         workspaceAdmin: editForm.workspaceAdmin,
       };
-      // OIDC accounts are profile-only: username/email edits are rejected server-side.
-      // Tài khoản OIDC chỉ sửa hồ sơ: thay đổi username/email bị server từ chối.
-      if (editing.kind === "local") {
+      // Identifier edits follow the backend hasLocalCredential check:
+      // local and mixed-credential accounts may edit username/email; pure
+      // OIDC accounts are profile-only (server rejects identifier edits).
+      // Sửa username/email theo hasLocalCredential của backend: tài khoản local
+      // và trộn được sửa; OIDC thuần chỉ sửa hồ sơ (server từ chối).
+      if (editing.localCredentialEnabled) {
         body.username = editForm.username.trim();
         body.email = editForm.email.trim();
       }
@@ -282,7 +290,11 @@ export function UsersTab({ companyUuid }: UsersTabProps) {
     }
   }, [load, page, pendingRemove, showRowError, usersUrl]);
 
-  const editingIsOidc = editing?.kind === "oidc";
+  // Identifier fields are editable whenever the account has a local
+  // credential (mirrors backend hasLocalCredential), not only kind === 'local'.
+  // Trường định danh editable khi tài khoản có local credential
+  // (khớp hasLocalCredential của backend), không chỉ kind === 'local'.
+  const editingHasLocalCredential = editing?.localCredentialEnabled === true;
   const statusBadgeClass = useMemo(
     () => ({
       active: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200",
@@ -512,17 +524,29 @@ export function UsersTab({ companyUuid }: UsersTabProps) {
               <DialogDescription>{t("users.editDialogDescription")}</DialogDescription>
             </DialogHeader>
             <div className="space-y-3">
-              {editingIsOidc ? (
-                <p className="text-sm text-muted-foreground">{t("users.oidcProfileOnlyHint")}</p>
+              {editingHasLocalCredential ? (
+                <>
+                  <div className="space-y-1">
+                    <Label htmlFor="edit-username">{t("users.usernameLabel")}</Label>
+                    <Input
+                      id="edit-username"
+                      value={editForm.username}
+                      onChange={(event) => setEditForm((prev) => ({ ...prev, username: event.target.value }))}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="edit-email">{t("users.emailLabel")}</Label>
+                    <Input
+                      id="edit-email"
+                      type="email"
+                      value={editForm.email}
+                      onChange={(event) => setEditForm((prev) => ({ ...prev, email: event.target.value }))}
+                      data-testid="edit-email-input"
+                    />
+                  </div>
+                </>
               ) : (
-                <div className="space-y-1">
-                  <Label htmlFor="edit-username">{t("users.usernameLabel")}</Label>
-                  <Input
-                    id="edit-username"
-                    value={editForm.username}
-                    onChange={(event) => setEditForm((prev) => ({ ...prev, username: event.target.value }))}
-                  />
-                </div>
+                <p className="text-sm text-muted-foreground">{t("users.oidcProfileOnlyHint")}</p>
               )}
               <div className="space-y-1">
                 <Label htmlFor="edit-name">{t("users.nameLabel")}</Label>

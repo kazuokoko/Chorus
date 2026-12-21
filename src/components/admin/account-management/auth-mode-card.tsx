@@ -166,7 +166,7 @@ export function AuthModeCard({ companyUuid }: AuthModeCardProps) {
               id="auth-oidc-issuer"
               value={issuer}
               onChange={(event) => setIssuer(event.target.value)}
-              placeholder="https://idp.example.com"
+              placeholder={t("authMode.issuerPlaceholder")}
             />
           </div>
           <div className="space-y-1">
