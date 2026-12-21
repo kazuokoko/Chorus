@@ -135,11 +135,14 @@ export async function findOrCreateUserByOidc(input: OidcUserInput) {
     return syncOidcName(user.id, companyUuid, name);
   }
 
-  // Check if user exists by email (might have been pre-created)
+  // Check if user exists by email (might have been pre-created). Tombstoned
+  // rows retain their email for history only (N5-R1): they must never be
+  // linkable nor shadow a live placeholder sharing the same address.
   const existingByEmail = await prisma.user.findFirst({
     where: {
       email,
       companyUuid,
+      deletedAt: null,
     },
   });
 
