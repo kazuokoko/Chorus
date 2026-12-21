@@ -34,6 +34,11 @@ export default function LoginPage() {
   const [roleChoices, setRoleChoices] = useState<IdentifyRoleOption[] | null>(
     null
   );
+  // Set when the visitor arrives here after a successful password change
+  // (?passwordChanged=1) so we can show the "sign in with your new password"
+  // banner. Được đặt khi khách đến đây sau khi đổi mật khẩu thành công
+  // (?passwordChanged=1) để hiện banner "đăng nhập lại bằng mật khẩu mới".
+  const [passwordChanged, setPasswordChanged] = useState(false);
 
   // If the visitor is ALREADY logged in, send them into the app instead of showing the
   // login form. This is the other half of the iOS-reopen fix: when a still-valid session
@@ -42,6 +47,14 @@ export default function LoginPage() {
   // We prime the cookie (matcher-covered request → middleware refreshes from the refresh
   // token) and then probe; an admin session goes to /admin, a user session to /projects.
   // A 401 / transient failure just falls through to render the form (the normal path).
+  // Read the ?passwordChanged=1 marker once on mount (client-only page).
+  // Đọc marker ?passwordChanged=1 một lần khi mount (trang chỉ phía client).
+  useEffect(() => {
+    if (window.location.search.includes("passwordChanged=1")) {
+      setPasswordChanged(true);
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     async function redirectIfAuthenticated() {
@@ -106,6 +119,17 @@ export default function LoginPage() {
         setError(localCompany
           ? t(response.status === 429 ? "login.local.rateLimited" : "login.local.invalidCredentials")
           : data.error?.message || t("login.defaultAuth.error"));
+        return;
+      }
+
+      // Forced password rotation: the server issued a restricted
+      // password_change session (not a full app session) for this account.
+      // Send the user straight to the non-dismissable change-password page
+      // instead of the app. Ép đổi mật khẩu bắt buộc: server phát hành phiên
+      // password_change hạn chế (không phải phiên app đầy đủ). Đưa người dùng
+      // tới trang đổi mật khẩu không thể bỏ qua thay vì vào app.
+      if (data.passwordChangeRequired === true) {
+        router.replace("/change-password");
         return;
       }
 
@@ -296,6 +320,19 @@ export default function LoginPage() {
               {showRolePicker ? t("login.rolePicker.subtitle", { count: choices.length }) : t("login.subtitle")}
             </p>
           </div>
+
+          {/* Post-change banner: shown when the visitor lands here after a
+              successful password change (self-service or forced rotation),
+              which invalidated the old session via the sessionVersion bump. */}
+          {passwordChanged && (
+            <p
+              role="status"
+              aria-live="polite"
+              className="mb-6 rounded-lg bg-primary/10 p-3 text-center text-sm text-foreground"
+            >
+              {t("forcedPassword.changedMessage")}
+            </p>
+          )}
 
           {localCompany ? (
             <form onSubmit={handlePasswordLogin} onKeyDown={(e) => {
