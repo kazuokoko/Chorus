@@ -184,6 +184,9 @@ describe("createAdminAccount", () => {
   const localInput = { authType: "local", username: "bob.new", email: "Bob@Example.com", name: "Bob" };
 
   it("creates an invited local account with a synthetic subject and invite link", async () => {
+    // The BLOCKER-2 duplicate-live-row check must find no live owner for a
+    // fresh address; the fixture's default findFirst would return a row.
+    fixture.tx.user.findFirst.mockResolvedValue(null);
     const result = await createAdminAccount(root, COMPANY_UUID, localInput);
     const createCall = fixture.tx.user.create.mock.calls[0][0];
     expect(createCall.data).toEqual(expect.objectContaining({
@@ -200,6 +203,20 @@ describe("createAdminAccount", () => {
     }));
     // Creation issues no access-change event for an existing session holder.
     expect(mocks.publishAccess).not.toHaveBeenCalled();
+  });
+
+  it("rejects a local account whose email already belongs to a live row (BLOCKER-2 regression)", async () => {
+    // A pre-provisioned OIDC row already carries this address. Creating a
+    // local twin would let findOrCreateUserByOidc select the local row and
+    // reject the OIDC user's first login with 401 (rejectEmailLinkTarget),
+    // so creation conflicts instead of duplicating live rows.
+    fixture.tx.user.findFirst.mockResolvedValue({ uuid: "existing-oidc-row" });
+    await expectError(
+      createAdminAccount(root, COMPANY_UUID, localInput),
+      "CONFLICT", 409, "An account with this email already exists in this workspace",
+    );
+    expect(fixture.tx.user.create).not.toHaveBeenCalled();
+    expect(fixture.tx.localUserAudit.create).not.toHaveBeenCalled();
   });
 
   it("rejects when the workspace local auth mode is disabled", async () => {
@@ -443,12 +460,16 @@ describe("issueAdminAccountCredential", () => {
     await expectError(issueAdminAccountCredential(root, COMPANY_UUID, "target-a", {}), "BAD_REQUEST", 400, "Invalid account input");
   });
 
-  it("rejects OIDC-only accounts that hold no Chorus credential", async () => {
+  it("rejects OIDC-only accounts for invite/reset until a first credential is issued", async () => {
     fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({
       authType: "oidc", oidcSub: "preprovision_x", localCredentialEnabled: false, passwordHash: null,
     }));
     await expectError(
       issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "reset" }),
+      "BAD_REQUEST", 400, "This account does not hold a Chorus credential",
+    );
+    await expectError(
+      issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "invite" }),
       "BAD_REQUEST", 400, "This account does not hold a Chorus credential",
     );
   });
@@ -459,6 +480,95 @@ describe("issueAdminAccountCredential", () => {
       issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "reset" }),
       "FORBIDDEN", 403, "Workspace local authentication is disabled",
     );
+  });
+
+  // --- BLOCKER-3: first-credential path to a mixed account ----------------------
+
+  it("issues the first local credential for an active OIDC account (BLOCKER-3)", async () => {
+    fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({
+      authType: "oidc", oidcSub: "idp|real-subject", localCredentialEnabled: false, passwordHash: null,
+    }));
+    const result = await issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "first-credential" });
+    // The credential flag flips within the locked transaction and the session
+    // generation bumps, so pre-existing OIDC sessions cannot reuse stale tokens.
+    expect(fixture.tx.user.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { uuid: "target-a" },
+      data: expect.objectContaining({ localCredentialEnabled: true, sessionVersion: { increment: 1 } }),
+    }));
+    expect(result.credentialLink?.url).toMatch(/^\/login\/local\/accept\?token=[A-Za-z0-9_-]{43}$/);
+    expect(result.credentialLink?.purpose).toBe("invite");
+    expect(result.user.localCredentialEnabled).toBe(true);
+    expect(fixture.tx.localUserAudit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ companyUuid: COMPANY_UUID, actorUuid: root.email, targetUuid: "target-a", action: "admin_first_credential_issued" }),
+    }));
+    expect(mocks.publishAccess).toHaveBeenCalledWith({ companyUuid: COMPANY_UUID, userUuid: "target-a" });
+  });
+
+  it("accepts preprovisioned placeholders as first-credential targets", async () => {
+    fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({
+      authType: "oidc", oidcSub: "preprovision_1234", localCredentialEnabled: false, passwordHash: null,
+    }));
+    const result = await issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "first-credential" });
+    expect(result.credentialLink?.purpose).toBe("invite");
+    expect(fixture.tx.localUserAudit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: "admin_first_credential_issued" }),
+    }));
+  });
+
+  it.each(["local_subject", "default_alice@example.com", ""])(
+    "rejects first-credential for an ineligible subject (%j): pure-local and default-auth rows are excluded",
+    async (oidcSub) => {
+      fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({
+        authType: "oidc", oidcSub, localCredentialEnabled: false, passwordHash: null,
+      }));
+      await expectError(
+        issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "first-credential" }),
+        "BAD_REQUEST", 400, "First local credential requires an active OIDC account",
+      );
+      expect(fixture.tx.user.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects first-credential for non-active accounts", async () => {
+    fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({
+      authType: "oidc", oidcSub: "idp|real-subject", localCredentialEnabled: false, passwordHash: null, status: "disabled",
+    }));
+    await expectError(
+      issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "first-credential" }),
+      "BAD_REQUEST", 400, "First local credential requires an active OIDC account",
+    );
+    expect(fixture.tx.user.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects first-credential when the account already holds a Chorus credential", async () => {
+    // Default fixture target: active local account that already has a password.
+    await expectError(
+      issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "first-credential" }),
+      "BAD_REQUEST", 400, "This account already holds a Chorus credential",
+    );
+    expect(fixture.tx.user.update).not.toHaveBeenCalled();
+  });
+
+  it("requires workspace local auth before first-credential issuance", async () => {
+    fixture.tx.company.findUnique.mockResolvedValue({ uuid: COMPANY_UUID, localAuthEnabled: false, oidcEnabled: true });
+    fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({
+      authType: "oidc", oidcSub: "idp|real-subject", localCredentialEnabled: false, passwordHash: null,
+    }));
+    await expectError(
+      issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "first-credential" }),
+      "FORBIDDEN", 403, "Workspace local authentication is disabled",
+    );
+    expect(fixture.tx.user.update).not.toHaveBeenCalled();
+  });
+
+  it("scopes first-credential lookups to the target company (tenant isolation)", async () => {
+    fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({
+      authType: "oidc", oidcSub: "idp|real-subject", localCredentialEnabled: false, passwordHash: null,
+    }));
+    await issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "first-credential" });
+    expect(fixture.tx.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ companyUuid: COMPANY_UUID, uuid: "target-a" }),
+    }));
   });
 
   it("rejects invite for non-invited users and reset for users without a password", async () => {

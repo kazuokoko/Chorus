@@ -199,9 +199,23 @@ export async function listAdminAccounts(
 // Local invited account: requires workspace localAuthEnabled, normalized
 // unique username/email, status 'invited', explicit local credential flag, and
 // a single-use invite link bound to this session generation.
+//
+// BLOCKER-2 fix (B1-local-account-locks-out-oidc-user): reject any LIVE row that
+// already carries this address, mirroring createOidcAccount. A duplicate local
+// row sharing a normalized email would be selected by findOrCreateUserByOidc's
+// email lookup and make the OIDC user's first login fail with 401
+// (rejectEmailLinkTarget). The correct ways to cover an existing OIDC account
+// are the explicit first-credential conversion below, or OIDC pre-provisioning.
+// Chửa tài khoản local: từ chối mọi dòng còn sống mang cùng địa chỉ (giống
+// createOidcAccount) để không tạo hàng trùng phá vỡ đăng nhập OIDC.
 async function createLocalAccount(tx: Tx, companyUuid: string, actor: SuperAdminAuthContext, body: {
   username: string; email: string; name?: string; workspaceAdmin?: boolean;
 }): Promise<{ user: User; credentialLink?: CredentialLink }> {
+  const existing = await tx.user.findFirst({
+    where: { companyUuid, deletedAt: null, OR: [{ email: body.email }, { localEmail: body.email }] },
+    select: { uuid: true },
+  });
+  if (existing) throw new ApiError("CONFLICT", "An account with this email already exists in this workspace", 409);
   const user = await tx.user.create({ data: {
     companyUuid, oidcSub: generateLocalSyntheticOidcSub(), authType: "local",
     username: body.username, email: body.email, localEmail: body.email, name: body.name,
@@ -331,6 +345,32 @@ export async function removeAdminAccount(
 
 // --- Credential issuance -----------------------------------------------------------
 
+// BLOCKER-3 fix (B1-no-path-to-mixed-account): eligibility for attaching the
+// FIRST Chorus-local credential to an OIDC account. Allowed subjects are real
+// IdP subjects and `preprovision_<uuid>` placeholders; synthetic local subjects
+// (`local_…`) are pure-local rows (they already hold a credential) and
+// `default_…` subjects are dev default-auth rows, both excluded. Note
+// hasTrustedOidcIdentity() alone is NOT sufficient: it rejects preprovision_
+// placeholders, which are exactly the OIDC users this flow must support.
+// Điều kiện đủ để gắn credential local đầu tiên: oidcSub thật hoặc
+// preprovision_, loại trừ local_ và default_.
+export function isFirstCredentialEligibleOidcSub(oidcSub: string | null | undefined): boolean {
+  if (typeof oidcSub !== "string" || oidcSub.length === 0) return false;
+  return !oidcSub.startsWith("local_") && !oidcSub.startsWith("default_");
+}
+
+// Issue a credential link for an admin-managed account.
+// Cấp liên kết credential cho tài khoản do Superadmin quản lý.
+//
+// Purposes:
+// - `invite`: invited user without a password yet — single-use invite link.
+// - `reset`: active user with a Chorus password — single-use reset link.
+// - `first-credential` (BLOCKER-3): active OIDC account that does NOT yet hold
+//   a Chorus credential. Requires company localAuthEnabled, then flips
+//   localCredentialEnabled=true within the same locked transaction and issues
+//   an invite-style single-use link bound to the fresh session generation.
+//   acceptLocalCredential() then accepts it unchanged (active + non-local +
+//   no passwordHash + hasLocalCredential).
 export async function issueAdminAccountCredential(
   auth: SuperAdminAuthContext,
   companyUuid: string,
@@ -338,13 +378,25 @@ export async function issueAdminAccountCredential(
   input: unknown,
 ): Promise<AdminAccountMutationResult> {
   requireSuperAdminContext(auth);
-  const { purpose } = parse(z.object({ purpose: z.enum(["invite", "reset"]) }).strict(), input);
+  const { purpose } = parse(z.object({ purpose: z.enum(["invite", "reset", "first-credential"]) }).strict(), input);
   const result = await adminManaged(auth, companyUuid, async (tx, company) => {
     const current = await targetAccount(tx, companyUuid, uuid);
-    // OIDC-only accounts hold no Chorus credential: they cannot receive a
-    // password reset unless a local credential was explicitly issued.
-    if (!hasLocalCredential(current)) throw invalid("This account does not hold a Chorus credential");
     requireLocalAuth(company);
+    if (purpose === "first-credential") {
+      // Explicit conversion path: only OIDC accounts without any local
+      // credential, active, and with an eligible subject.
+      if (hasLocalCredential(current)) throw invalid("This account already holds a Chorus credential");
+      if (current.status !== "active" || !isFirstCredentialEligibleOidcSub(current.oidcSub)) {
+        throw invalid("First local credential requires an active OIDC account");
+      }
+      const user = await incrementUserSessionVersion(tx, uuid, { localCredentialEnabled: true });
+      const credentialLink = await issueCredentialToken(tx, user, "invite");
+      await audit(tx, companyUuid, "super_admin", auth.email, uuid, "admin_first_credential_issued");
+      return { user, credentialLink };
+    }
+    // OIDC-only accounts hold no Chorus credential: they cannot receive a
+    // password reset unless a local credential was explicitly issued first.
+    if (!hasLocalCredential(current)) throw invalid("This account does not hold a Chorus credential");
     if (purpose === "invite" ? current.status !== "invited" : current.status !== "active" || !current.passwordHash) {
       throw invalid("Invitation requires an invited user; reset requires an active user");
     }
