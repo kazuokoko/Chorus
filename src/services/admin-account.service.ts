@@ -366,11 +366,22 @@ export function isFirstCredentialEligibleOidcSub(oidcSub: string | null | undefi
 // - `invite`: invited user without a password yet — single-use invite link.
 // - `reset`: active user with a Chorus password — single-use reset link.
 // - `first-credential` (BLOCKER-3): active OIDC account that does NOT yet hold
-//   a Chorus credential. Requires company localAuthEnabled, then flips
-//   localCredentialEnabled=true within the same locked transaction and issues
-//   an invite-style single-use link bound to the fresh session generation.
-//   acceptLocalCredential() then accepts it unchanged (active + non-local +
-//   no passwordHash + hasLocalCredential).
+//   a Chorus credential. Requires company localAuthEnabled, then binds the
+//   tenant-local identifier (`localEmail`, normalized from the account email)
+//   and flips localCredentialEnabled=true within the same locked transaction,
+//   issuing an invite-style single-use link bound to the fresh session
+//   generation. acceptLocalCredential() then accepts it unchanged (active +
+//   non-local + no passwordHash + hasLocalCredential). Binding the identifier
+//   is mandatory: local login and identify discover email credentials
+//   exclusively via the `localEmail` column, so a converted row without it
+//   could never authenticate through /api/auth/local/login.
+//   - `first-credential` (BLOCKER-3): tài khoản OIDC đang active CHƯA có
+//   credential Chorus nào. Yêu cầu công ty bật localAuthEnabled, rồi gắn định
+//   danh local của tenant (`localEmail`, chuẩn hóa từ email tài khoản) và đặt
+//   localCredentialEnabled=true trong cùng transaction có khóa, phát liên kết
+//   dùng-một-lần kiểu invite gắn với session generation mới. Việc gắn định
+//   danh là bắt buộc: đăng nhập local và identify chỉ định danh email qua cột
+//   `localEmail`, nên hàng chuyển đổi thiếu định danh này không thể xác thực.
 export async function issueAdminAccountCredential(
   auth: SuperAdminAuthContext,
   companyUuid: string,
@@ -389,7 +400,23 @@ export async function issueAdminAccountCredential(
       if (current.status !== "active" || !isFirstCredentialEligibleOidcSub(current.oidcSub)) {
         throw invalid("First local credential requires an active OIDC account");
       }
-      const user = await incrementUserSessionVersion(tx, uuid, { localCredentialEnabled: true });
+      // BLOCKER-1 fix (B1-first-credential-has-no-local-login-identifier):
+      // bind the tenant-local identifier at issuance. Local login and
+      // identify discover email credentials exclusively through `localEmail`
+      // (with localCredentialDbWhere); without this binding a converted row
+      // could never authenticate via /api/auth/local/login after acceptance.
+      // Mirror createLocalAccount: reject if another live workspace row
+      // already carries this identifier in email or localEmail (409).
+      // Chửa BLOCKER-1: gắn định danh local của tenant ngay khi phát
+      // credential; đăng nhập local/identify chỉ định danh email qua
+      // `localEmail`, thiếu bước này hàng chuyển đổi không thể đăng nhập.
+      const localEmail = normalizeLocalEmail(current.email);
+      const identifierConflict = await tx.user.findFirst({
+        where: { companyUuid, uuid: { not: uuid }, deletedAt: null, OR: [{ email: localEmail }, { localEmail: localEmail }] },
+        select: { uuid: true },
+      });
+      if (identifierConflict) throw new ApiError("CONFLICT", "An account with this email already exists in this workspace", 409);
+      const user = await incrementUserSessionVersion(tx, uuid, { localCredentialEnabled: true, localEmail });
       const credentialLink = await issueCredentialToken(tx, user, "invite");
       await audit(tx, companyUuid, "super_admin", auth.email, uuid, "admin_first_credential_issued");
       return { user, credentialLink };

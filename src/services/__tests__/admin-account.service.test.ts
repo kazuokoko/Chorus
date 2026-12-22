@@ -485,15 +485,23 @@ describe("issueAdminAccountCredential", () => {
   // --- BLOCKER-3: first-credential path to a mixed account ----------------------
 
   it("issues the first local credential for an active OIDC account (BLOCKER-3)", async () => {
-    fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({
-      authType: "oidc", oidcSub: "idp|real-subject", localCredentialEnabled: false, passwordHash: null,
-    }));
+    // Conversion-shaped row: a genuine OIDC-only account with no username or
+    // localEmail yet. The first mockResolvedValue call finds the target; the
+    // second null answers the BLOCKER-1 identifier-conflict scan.
+    fixture.tx.user.findFirst
+      .mockResolvedValueOnce(makeLocalUser({
+        authType: "oidc", oidcSub: "idp|real-subject", localCredentialEnabled: false, passwordHash: null,
+        username: null, localEmail: null,
+      }))
+      .mockResolvedValueOnce(null);
     const result = await issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "first-credential" });
-    // The credential flag flips within the locked transaction and the session
-    // generation bumps, so pre-existing OIDC sessions cannot reuse stale tokens.
+    // BLOCKER-1: issuance binds the tenant-local identifier so local login and
+    // identify can discover the converted row, and flips the credential flag
+    // within the locked transaction; the session generation bumps so
+    // pre-existing OIDC sessions cannot reuse stale tokens.
     expect(fixture.tx.user.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { uuid: "target-a" },
-      data: expect.objectContaining({ localCredentialEnabled: true, sessionVersion: { increment: 1 } }),
+      data: expect.objectContaining({ localCredentialEnabled: true, localEmail: "alice@example.com", sessionVersion: { increment: 1 } }),
     }));
     expect(result.credentialLink?.url).toMatch(/^\/login\/local\/accept\?token=[A-Za-z0-9_-]{43}$/);
     expect(result.credentialLink?.purpose).toBe("invite");
@@ -505,9 +513,12 @@ describe("issueAdminAccountCredential", () => {
   });
 
   it("accepts preprovisioned placeholders as first-credential targets", async () => {
-    fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({
-      authType: "oidc", oidcSub: "preprovision_1234", localCredentialEnabled: false, passwordHash: null,
-    }));
+    fixture.tx.user.findFirst
+      .mockResolvedValueOnce(makeLocalUser({
+        authType: "oidc", oidcSub: "preprovision_1234", localCredentialEnabled: false, passwordHash: null,
+        username: null, localEmail: null,
+      }))
+      .mockResolvedValueOnce(null);
     const result = await issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "first-credential" });
     expect(result.credentialLink?.purpose).toBe("invite");
     expect(fixture.tx.localUserAudit.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -562,13 +573,66 @@ describe("issueAdminAccountCredential", () => {
   });
 
   it("scopes first-credential lookups to the target company (tenant isolation)", async () => {
-    fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({
-      authType: "oidc", oidcSub: "idp|real-subject", localCredentialEnabled: false, passwordHash: null,
-    }));
+    fixture.tx.user.findFirst
+      .mockResolvedValueOnce(makeLocalUser({
+        authType: "oidc", oidcSub: "idp|real-subject", localCredentialEnabled: false, passwordHash: null,
+        username: null, localEmail: null,
+      }))
+      .mockResolvedValueOnce(null);
     await issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "first-credential" });
     expect(fixture.tx.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ companyUuid: COMPANY_UUID, uuid: "target-a" }),
     }));
+    // The BLOCKER-1 identifier-conflict scan must stay tenant-scoped too.
+    expect(fixture.tx.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ companyUuid: COMPANY_UUID, deletedAt: null }),
+    }));
+  });
+
+  // --- BLOCKER-1: tenant-bound local identifier at issuance ---------------------
+
+  it("binds a normalized tenant localEmail for the converted row (BLOCKER-1)", async () => {
+    // Mixed-case email proves normalization; the conflict scan answers null.
+    fixture.tx.user.findFirst
+      .mockResolvedValueOnce(makeLocalUser({
+        authType: "oidc", oidcSub: "idp|real-subject", localCredentialEnabled: false, passwordHash: null,
+        email: " Alice@Example.COM ", username: null, localEmail: null,
+      }))
+      .mockResolvedValueOnce(null);
+    const result = await issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "first-credential" });
+    expect(fixture.tx.user.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ localEmail: "alice@example.com" }),
+    }));
+    expect(result.user.email).toBe("alice@example.com");
+  });
+
+  it("conflicts (409) when another live workspace row already carries the identifier (BLOCKER-1)", async () => {
+    fixture.tx.user.findFirst
+      .mockResolvedValueOnce(makeLocalUser({
+        authType: "oidc", oidcSub: "idp|real-subject", localCredentialEnabled: false, passwordHash: null,
+        username: null, localEmail: null,
+      }))
+      .mockResolvedValueOnce({ uuid: "existing-local-row" });
+    await expectError(
+      issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "first-credential" }),
+      "CONFLICT", 409, "An account with this email already exists in this workspace",
+    );
+    expect(fixture.tx.user.update).not.toHaveBeenCalled();
+    expect(fixture.tx.localUserAudit.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects first-credential with 400 when the OIDC email is missing or invalid (BLOCKER-1)", async () => {
+    for (const email of [null, "not-an-email"]) {
+      fixture.tx.user.findFirst.mockResolvedValueOnce(makeLocalUser({
+        authType: "oidc", oidcSub: "idp|real-subject", localCredentialEnabled: false, passwordHash: null,
+        email, username: null, localEmail: null,
+      }));
+      await expectError(
+        issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "first-credential" }),
+        "BAD_REQUEST", 400, email === null ? "Email is required" : "Valid email is required",
+      );
+      expect(fixture.tx.user.update).not.toHaveBeenCalled();
+    }
   });
 
   it("rejects invite for non-invited users and reset for users without a password", async () => {

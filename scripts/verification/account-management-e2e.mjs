@@ -173,12 +173,20 @@ try {
   const b3Off = await api(`/api/admin/companies/${b.company.uuid}/auth-mode`, { method: "PATCH", cookie: adminCookie, body: { localAuthEnabled: false } });
   check("B3 fixture: local auth toggled off", b3Off.status === 200 && b3Off.json.data.localAuthEnabled === false);
   const b3Disabled = await api(`/api/admin/companies/${b.company.uuid}/accounts/users/${oidcAccount.json.data.user.uuid}/credentials`, { method: "POST", cookie: adminCookie, body: { purpose: "first-credential" } });
-  check("B3: first credential denied while local auth disabled (400)", b3Disabled.status === 400);
+  // requireLocalAuth raises FORBIDDEN (403) before any purpose-specific
+  // validation — the harness must assert the actual contract, not 400.
+  // requireLocalAuth ném FORBIDDEN (403) trước mọi kiểm tra theo purpose.
+  check("B3: first credential denied while local auth disabled (403)", b3Disabled.status === 403);
   const b3Back = await api(`/api/admin/companies/${b.company.uuid}/auth-mode`, { method: "PATCH", cookie: adminCookie, body: { localAuthEnabled: true } });
   check("B3 fixture: local auth toggled back on", b3Back.status === 200 && b3Back.json.data.localAuthEnabled === true);
   const b3Issue = await api(`/api/admin/companies/${b.company.uuid}/accounts/users/${oidcAccount.json.data.user.uuid}/credentials`, { method: "POST", cookie: adminCookie, body: { purpose: "first-credential" } });
   check("B3: first local credential issued for eligible OIDC account", b3Issue.status === 200 && /^\/login\/local\/accept\?token=[A-Za-z0-9_-]{43}$/.test(b3Issue.json.data.credentialLink.url) && b3Issue.json.data.credentialLink.purpose === "invite" && b3Issue.json.data.user.localCredentialEnabled === true);
   check("B3: credential-issuing POST carries no-store + no-referrer", b3Issue.noStore && b3Issue.noReferrer);
+  // BLOCKER-1: issuance must bind the tenant-local identifier (localEmail)
+  // on the converted row, otherwise local login cannot find it (401).
+  // BLOCKER-1: khi phát credential phải gắn localEmail vào hàng chuyển đổi.
+  const b3Bind = await db.query('SELECT "localEmail" FROM "User" WHERE uuid=$1', [oidcAccount.json.data.user.uuid]);
+  check("B3: converted row has tenant-bound localEmail after issuance", b3Bind.rows[0]?.localEmail === `oidc-${suffix}@corp.example`);
   check("B3: first credential accepted with password", (await acceptWith(b3Issue.json.data.credentialLink, password)).status === 200);
   const b3Login = await login(b.company.uuid, `oidc-${suffix}@corp.example`);
   check("B3: mixed account logs in with the local credential", b3Login.status === 200 && b3Login.cookie.includes("user_session="));
@@ -212,7 +220,14 @@ try {
   check("member logs in after reset", memberCookie2.includes("user_session="));
 
   // --- 7. Forced password rotation -------------------------------------
-  check("forced rotation requires active password holder (OIDC 409)", (await api(`/api/admin/companies/${b.company.uuid}/accounts/users/${oidcAccount.json.data.user.uuid}/force-password-change`, { method: "POST", cookie: adminCookie })).status === 409);
+  // Section 5b (B3) converted oidcAccount into a mixed account that now holds
+  // a password, so the "no Chorus password -> 409" probe needs its own
+  // OIDC-only fixture account instead of reusing the converted row.
+  // Mục 5b (B3) đã chuyển oidcAccount thành tài khoản hỗn hợp có mật khẩu,
+  // nên probe "không có mật khẩu Chorus -> 409" cần tài khoản OIDC riêng.
+  const pureOidc = await api(`/api/admin/companies/${b.company.uuid}/accounts/users`, { method: "POST", cookie: adminCookie, body: { authType: "oidc", email: `rotate-${suffix}@corp.example` } });
+  assert.equal(pureOidc.status, 200, "forced-rotation OIDC fixture provisioned");
+  check("forced rotation requires active password holder (OIDC 409)", (await api(`/api/admin/companies/${b.company.uuid}/accounts/users/${pureOidc.json.data.user.uuid}/force-password-change`, { method: "POST", cookie: adminCookie })).status === 409);
   const forced = await api(`/api/admin/companies/${a.company.uuid}/accounts/users/${memberUuid}/force-password-change`, { method: "POST", cookie: adminCookie });
   check("Superadmin forces password change", forced.status === 200);
   check("forced rotation invalidates existing sessions", (await api("/api/auth/me", { cookie: memberCookie2 })).status === 401);
