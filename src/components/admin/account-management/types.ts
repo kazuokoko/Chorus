@@ -33,6 +33,8 @@ export interface AdminAccountUserDto {
   authType: string;
   preprovisioned: boolean;
   localCredentialEnabled: boolean;
+  /** Presentation-safe presence flag: a Chorus password has been accepted (never the hash). / Cờ hiện diện: mật khẩu Chorus đã được chấp nhận (không bao giờ là hash). */
+  passwordSet: boolean;
   passwordChangeRequired: boolean;
 }
 

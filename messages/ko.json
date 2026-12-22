@@ -531,6 +531,7 @@
           "resetPassword": "비밀번호 재설정",
           "forcePasswordChange": "비밀번호 변경 강제",
           "issueFirstCredential": "첫 로컬 자격 증명 발급",
+          "reissueFirstCredential": "자격 증명 링크 재발급",
           "enable": "활성화",
           "disable": "비활성화",
           "remove": "제거"

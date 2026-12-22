@@ -560,6 +560,48 @@ describe("issueAdminAccountCredential", () => {
     expect(fixture.tx.user.update).not.toHaveBeenCalled();
   });
 
+  // B1-R1: converted-but-not-yet-accepted rows must be re-issuable (lost/expired link).
+  // B1-R1: hàng đã chuyển đổi nhưng chưa chấp nhận phải phát lại được (liên kết mất/hết hạn).
+  it("re-issues the credential link for a converted but not-yet-accepted account (B1-R1)", async () => {
+    // Converted row: credential flag set, identifier already bound, no password accepted yet.
+    // Hàng đã chuyển đổi: đã bật credential, đã gắn định danh, chưa chấp nhận mật khẩu.
+    fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({
+      authType: "oidc", oidcSub: "idp|real-subject", localCredentialEnabled: true,
+      passwordHash: null, username: null, localEmail: "alice@example.com",
+    }));
+    const result = await issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "first-credential" });
+    // No identifier conflict scan on the re-issue path: only the target lookup ran.
+    // Nhánh phát lại không quét trùng định danh: chỉ có một lần findFirst (tra mục tiêu).
+    expect(fixture.tx.user.findFirst).toHaveBeenCalledTimes(1);
+    // Session generation bumps (revoking stale/expired links) without re-binding localEmail.
+    // Tăng thế hệ phiên (thu hồi liên kết cũ/hết hạn) mà không gắn lại localEmail.
+    expect(fixture.tx.user.update).toHaveBeenCalledWith({
+      where: { uuid: "target-a" },
+      data: { sessionVersion: { increment: 1 } },
+    });
+    expect(result.credentialLink?.url).toMatch(/^\/login\/local\/accept\?token=[A-Za-z0-9_-]{43}$/);
+    expect(result.credentialLink?.purpose).toBe("invite");
+    expect(result.user.localCredentialEnabled).toBe(true);
+    expect(fixture.tx.localUserAudit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ companyUuid: COMPANY_UUID, actorUuid: root.email, targetUuid: "target-a", action: "admin_first_credential_issued" }),
+    }));
+    expect(mocks.publishAccess).toHaveBeenCalledWith({ companyUuid: COMPANY_UUID, userUuid: "target-a" });
+  });
+
+  it("keeps rejecting first-credential once a password has been accepted (B1-R1)", async () => {
+    // Converted row WITH an accepted password: re-issue must not bypass reset.
+    // Hàng đã chuyển đổi nhưng ĐÃ chấp nhận mật khẩu: phát lại không được thay thế reset.
+    fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({
+      authType: "oidc", oidcSub: "idp|real-subject", localCredentialEnabled: true,
+      passwordHash: "accepted-secret-hash", username: null, localEmail: "alice@example.com",
+    }));
+    await expectError(
+      issueAdminAccountCredential(root, COMPANY_UUID, "target-a", { purpose: "first-credential" }),
+      "BAD_REQUEST", 400, "This account already holds a Chorus credential",
+    );
+    expect(fixture.tx.user.update).not.toHaveBeenCalled();
+  });
+
   it("requires workspace local auth before first-credential issuance", async () => {
     fixture.tx.company.findUnique.mockResolvedValue({ uuid: COMPANY_UUID, localAuthEnabled: false, oidcEnabled: true });
     fixture.tx.user.findFirst.mockResolvedValue(makeLocalUser({

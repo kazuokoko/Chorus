@@ -66,6 +66,7 @@ function userFixture(overrides: Partial<AdminAccountUserDto>): AdminAccountUserD
     authType: "local",
     preprovisioned: false,
     localCredentialEnabled: true,
+    passwordSet: true,
     passwordChangeRequired: false,
     ...overrides,
   };
@@ -861,5 +862,50 @@ describe("AccountManagementPanel", () => {
     // Snapshot localAuthEnabled=false không bao giờ bật nút, nên kiểm tra null là ổn định.
     // A localAuthEnabled=false snapshot can never enable the button, so the null check is stable.
     expect(screen.queryByText("users.actions.issueFirstCredential")).toBeNull();
+  });
+
+  /**
+   * B1-R1: tài khoản đã chuyển đổi nhưng CHƯA chấp nhận mật khẩu
+   * (localCredentialEnabled=true, passwordSet=false, active, oidc) phải giữ
+   * action phát lại liên kết credential; reset/force ẩn vì backend đòi
+   * passwordHash. POST vẫn gửi purpose `first-credential`.
+   * B1-R1: a converted-but-not-yet-accepted account (localCredentialEnabled
+   * true, passwordSet false, active, oidc) keeps the re-issue action; reset/
+   * force stay hidden because the backend requires passwordHash. The POST
+   * still sends purpose `first-credential`.
+   */
+  it("offers the re-issue action for a converted-but-unaccepted OIDC account (B1-R1)", async () => {
+    router.state.users.push(
+      userFixture({
+        uuid: "u-converted",
+        username: "",
+        email: "converted@example.com",
+        name: "Converted Guy",
+        kind: "oidc",
+        authType: "oidc",
+        localCredentialEnabled: true,
+        passwordSet: false,
+      }),
+    );
+    calls = router.calls;
+    vi.stubGlobal("fetch", router.fetch);
+
+    render(<AccountManagementPanel companyUuid={COMPANY_UUID} />);
+    await waitFor(() => expect(screen.getByText("converted@example.com")).toBeTruthy());
+    await waitFor(() => expect(findCall("GET", AUTH_MODE_URL)).toBeTruthy());
+
+    const convertedRow = rowFor("converted@example.com");
+    const button = await waitFor(() =>
+      within(convertedRow).getByText("users.actions.reissueFirstCredential"),
+    );
+    // Reset/force phải ẩn: hàng chưa có passwordHash. / Reset/force hidden: no passwordHash yet.
+    expect(within(convertedRow).queryByText("users.actions.resetPassword")).toBeNull();
+    expect(within(convertedRow).queryByText("users.actions.forcePasswordChange")).toBeNull();
+
+    await user.click(button);
+    await waitFor(() => expect(findCall("POST", `${BASE}/users/u-converted/credentials`)).toBeTruthy());
+    expect(findCall("POST", `${BASE}/users/u-converted/credentials`)!.body).toMatchObject({
+      purpose: "first-credential",
+    });
   });
 });

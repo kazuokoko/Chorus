@@ -108,6 +108,11 @@ export function publicAdminAccount(user: User): AdminAccountUserDto {
     // subject until the first trusted login links the real IdP sub.
     preprovisioned: !isLocal && isSyntheticOidcSub(user.oidcSub) && user.oidcSub.startsWith("preprovision_"),
     localCredentialEnabled: hasLocalCredential(user),
+    // B1-R1: expose only the presence boolean, never the hash, so the UI can
+    // distinguish "converted but not yet accepted" from "password accepted".
+    // B1-R1: chỉ lộ trạng thái hiện diện của mật khẩu, không lộ hash, để UI
+    // phân biệt "đã chuyển đổi chưa chấp nhận" với "đã chấp nhận mật khẩu".
+    passwordSet: Boolean(user.passwordHash),
     passwordChangeRequired: Boolean(user.passwordChangeRequiredAt),
   };
 }
@@ -394,11 +399,33 @@ export async function issueAdminAccountCredential(
     const current = await targetAccount(tx, companyUuid, uuid);
     requireLocalAuth(company);
     if (purpose === "first-credential") {
-      // Explicit conversion path: only OIDC accounts without any local
-      // credential, active, and with an eligible subject.
-      if (hasLocalCredential(current)) throw invalid("This account already holds a Chorus credential");
+      // Explicit conversion path: active OIDC accounts with an eligible
+      // subject. B1-R1 fix: a converted-but-not-yet-accepted account
+      // (localCredentialEnabled=true, passwordHash still null) MUST be
+      // re-issuable — its invite link can be lost or expire, and every other
+      // purpose is unreachable for it (invite needs status=invited, reset
+      // needs a passwordHash). Only an account that already ACCEPTED a
+      // password (passwordHash set) is hard-rejected here; it must use reset.
+      // B1-R1: tài khoản đã chuyển đổi nhưng chưa chấp nhận mật khẩu phải phát
+      // lại được (liên kết invite có thể mất/hết hạn); chỉ từ chối khi
+      // passwordHash đã được đặt (khi đó dùng reset).
+      if (current.passwordHash) throw invalid("This account already holds a Chorus credential");
       if (current.status !== "active" || !isFirstCredentialEligibleOidcSub(current.oidcSub)) {
         throw invalid("First local credential requires an active OIDC account");
+      }
+      if (hasLocalCredential(current)) {
+        // Re-issue path: the tenant identifier was already bound at first
+        // issuance and the email is immutable, so skip the conflict scan and
+        // re-bind. incrementUserSessionVersion revokes all outstanding
+        // (stale/expired) links in the same transaction, then a fresh
+        // invite-purpose token is issued bound to the new session generation.
+        // Nhánh phát lại: định danh đã gắn từ lần phát đầu, email bất biến nên
+        // bỏ qua quét trùng; tăng session generation thu hồi các liên kết cũ,
+        // rồi phát token invite mới gắn với thế hệ phiên mới.
+        const user = await incrementUserSessionVersion(tx, uuid);
+        const credentialLink = await issueCredentialToken(tx, user, "invite");
+        await audit(tx, companyUuid, "super_admin", auth.email, uuid, "admin_first_credential_issued");
+        return { user, credentialLink };
       }
       // BLOCKER-1 fix (B1-first-credential-has-no-local-login-identifier):
       // bind the tenant-local identifier at issuance. Local login and

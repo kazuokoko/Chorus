@@ -531,6 +531,7 @@
           "resetPassword": "パスワードをリセット",
           "forcePasswordChange": "パスワード変更を強制",
           "issueFirstCredential": "最初のローカル認証情報を発行",
+          "reissueFirstCredential": "認証情報リンクを再発行",
           "enable": "有効化",
           "disable": "無効化",
           "remove": "削除"

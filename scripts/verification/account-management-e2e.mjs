@@ -195,6 +195,34 @@ try {
   const b3Audit = await db.query('SELECT action FROM "LocalUserAudit" WHERE "targetUuid"=$1 AND action=$2', [oidcAccount.json.data.user.uuid, "admin_first_credential_issued"]);
   check("B3: first-credential issuance audited", b3Audit.rows.length >= 1);
 
+  // B1-R1 (round-1 review blocker): recovery path when the first credential
+  // link expires or is lost for a converted-but-not-yet-accepted account —
+  // Superadmin can re-issue; the token stays single-use and generation-bound.
+  // B1-R1 (blocker review round 1): đường khôi phục khi link credential đầu
+  // tiên hết hạn hoặc thất lạc trên tài khoản đã chuyển đổi chưa chấp nhận —
+  // Superadmin cấp lại được; token vẫn single-use và ràng theo sessionVersion.
+  const b1r1Account = await api(`/api/admin/companies/${b.company.uuid}/accounts/users`, { method: "POST", cookie: adminCookie, body: { authType: "oidc", email: `reissue-${suffix}@corp.example` } });
+  assert.equal(b1r1Account.status, 200, "B1-R1 re-issue OIDC fixture provisioned");
+  const b1r1Uuid = b1r1Account.json.data.user.uuid;
+  check("B1-R1 DTO exposes passwordSet=false before acceptance", b1r1Account.json.data.user.passwordSet === false);
+  const b1r1Issue = await api(`/api/admin/companies/${b.company.uuid}/accounts/users/${b1r1Uuid}/credentials`, { method: "POST", cookie: adminCookie, body: { purpose: "first-credential" } });
+  check("B1-R1: first credential issued (link not yet accepted)", b1r1Issue.status === 200 && /^\/login\/local\/accept\?token=[A-Za-z0-9_-]{43}$/.test(b1r1Issue.json.data.credentialLink.url));
+  const b1r1Before = await db.query('SELECT "passwordHash","localCredentialEnabled","sessionVersion" FROM "User" WHERE uuid=$1', [b1r1Uuid]);
+  check("B1-R1 fixture: converted row has no password yet", b1r1Before.rows[0].passwordHash === null && b1r1Before.rows[0].localCredentialEnabled === true);
+  const b1r1Expire = await db.query('UPDATE "UserCredentialToken" SET "expiresAt"=$2::timestamp WHERE "tokenHash"=$1', [createHash("sha256").update(token(b1r1Issue.json.data.credentialLink)).digest("hex"), new Date(Date.now() - 60_000).toISOString()]);
+  assert.equal(b1r1Expire.rowCount, 1, "B1-R1 expiry fixture updated");
+  check("B1-R1: expired link denied", (await accept(b1r1Issue.json.data.credentialLink)).status >= 400);
+  const b1r1Reissue = await api(`/api/admin/companies/${b.company.uuid}/accounts/users/${b1r1Uuid}/credentials`, { method: "POST", cookie: adminCookie, body: { purpose: "first-credential" } });
+  check("B1-R1: Superadmin can re-issue the first credential link", b1r1Reissue.status === 200 && /^\/login\/local\/accept\?token=[A-Za-z0-9_-]{43}$/.test(b1r1Reissue.json.data.credentialLink.url) && b1r1Reissue.json.data.credentialLink.purpose === "invite" && b1r1Reissue.noStore && b1r1Reissue.noReferrer);
+  const b1r1After = await db.query('SELECT "sessionVersion","passwordHash" FROM "User" WHERE uuid=$1', [b1r1Uuid]);
+  check("B1-R1: re-issue is generation-bound (sessionVersion bumped)", b1r1After.rows[0].sessionVersion === b1r1Before.rows[0].sessionVersion + 1);
+  check("B1-R1: stale/expired link still denied after re-issue", (await accept(b1r1Issue.json.data.credentialLink)).status >= 400);
+  check("B1-R1: re-issued link accepted", (await accept(b1r1Reissue.json.data.credentialLink)).status === 200);
+  check("B1-R1: re-issued link replay denied (single-use)", (await accept(b1r1Reissue.json.data.credentialLink)).status >= 400);
+  check("B1-R1: account logs in with the re-issued credential", (await login(b.company.uuid, `reissue-${suffix}@corp.example`)).status === 200);
+  const b1r1Audit = await db.query('SELECT count(*)::int AS n FROM "LocalUserAudit" WHERE "targetUuid"=$1 AND action=$2', [b1r1Uuid, "admin_first_credential_issued"]);
+  check("B1-R1: both issuances audited", b1r1Audit.rows[0].n >= 2);
+
   // --- 6. Accept invitation + reset lifecycle ---------------------------
   // The section-4 rename PATCH reissued the invite link (every account edit
   // revokes stale tokens per updateAdminAccount), so accept via that link.

@@ -160,12 +160,16 @@ export function UsersTab({ companyUuid }: UsersTabProps) {
     (user: AdminAccountUserDto) => user.localCredentialEnabled && user.status === "invited",
     [],
   );
+  // B1-R1: reset and forced rotation need an ACCEPTED password on the backend
+  // (passwordHash), so hide both buttons for converted-but-unaccepted rows.
+  // B1-R1: reset và ép đổi mật khẩu cần mật khẩu đã chấp nhận ở backend
+  // (passwordHash), nên ẩn hai nút với hàng đã chuyển đổi chưa chấp nhận.
   const canReset = useCallback(
-    (user: AdminAccountUserDto) => user.localCredentialEnabled && user.status === "active",
+    (user: AdminAccountUserDto) => user.localCredentialEnabled && user.status === "active" && user.passwordSet,
     [],
   );
   const canForcePasswordChange = useCallback(
-    (user: AdminAccountUserDto) => user.localCredentialEnabled && user.status === "active",
+    (user: AdminAccountUserDto) => user.localCredentialEnabled && user.status === "active" && user.passwordSet,
     [],
   );
   // BLOCKER-3: an active OIDC account without a local credential can receive a
@@ -176,11 +180,15 @@ export function UsersTab({ companyUuid }: UsersTabProps) {
   // credential local đầu tiên khi công ty bật xác thực local. Backend kiểm tra
   // lại điều kiện (subject thật hoặc pre-provision, không nhận subject tổng hợp
   // local_/default_) và là nguồn quyết định cuối cùng.
+  // B1-R1: a converted-but-unaccepted row (localCredentialEnabled but no
+  // password yet) also keeps this action so the link can be re-issued when
+  // lost or expired. / B1-R1: hàng đã chuyển đổi chưa chấp nhận vẫn giữ hành
+  // động này để phát lại liên kết khi bị mất hoặc hết hạn.
   const canIssueFirstCredential = useCallback(
     (user: AdminAccountUserDto) =>
       user.kind === "oidc" &&
-      !user.localCredentialEnabled &&
       user.status === "active" &&
+      (!user.localCredentialEnabled || !user.passwordSet) &&
       authModeSnapshot?.localAuthEnabled === true,
     [authModeSnapshot],
   );
@@ -460,7 +468,10 @@ export function UsersTab({ companyUuid }: UsersTabProps) {
                       )}
                       {canIssueFirstCredential(user) && (
                         <Button type="button" variant="outline" size="sm" disabled={busyUuid === user.uuid} onClick={() => void issueCredential(user, "first-credential")}>
-                          {t("users.actions.issueFirstCredential")}
+                          {/* B1-R1: converted-but-unaccepted rows get a re-issue label. / B1-R1: hàng đã chuyển đổi chưa chấp nhận dùng nhãn phát lại. */}
+                          {user.localCredentialEnabled
+                            ? t("users.actions.reissueFirstCredential")
+                            : t("users.actions.issueFirstCredential")}
                         </Button>
                       )}
                       {canForcePasswordChange(user) && (

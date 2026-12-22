@@ -16,6 +16,8 @@ export interface AdminAccountUserDto extends LocalUserDto {
   preprovisioned: boolean;
   /** Explicit mixed-mode credential flag (legacy authType 'local' counts too). */
   localCredentialEnabled: boolean;
+  /** Presentation-safe boolean: a Chorus password has been accepted (never the hash itself). / Cho hiển thị: mật khẩu Chorus đã được chấp nhận (không bao giờ trả chính giá trị hash). */
+  passwordSet: boolean;
   /** Server-enforced rotation pending: ordinary authorization must fail. */
   passwordChangeRequired: boolean;
 }

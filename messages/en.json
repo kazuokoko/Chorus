@@ -533,7 +533,8 @@
           "enable": "Enable",
           "disable": "Disable",
           "remove": "Remove",
-          "issueFirstCredential": "Issue first local credential"
+          "issueFirstCredential": "Issue first local credential",
+          "reissueFirstCredential": "Re-issue credential link"
         }
       },
       "agents": {

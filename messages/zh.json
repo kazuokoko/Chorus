@@ -533,7 +533,8 @@
           "enable": "启用",
           "disable": "停用",
           "remove": "移除",
-          "issueFirstCredential": "签发首个本地凭据"
+          "issueFirstCredential": "签发首个本地凭据",
+          "reissueFirstCredential": "重新签发凭据链接"
         }
       },
       "agents": {

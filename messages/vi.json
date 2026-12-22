@@ -531,6 +531,7 @@
           "resetPassword": "Đặt lại mật khẩu",
           "forcePasswordChange": "Buộc đổi mật khẩu",
           "issueFirstCredential": "Cấp credential local đầu tiên",
+          "reissueFirstCredential": "Cấp lại liên kết credential",
           "enable": "Kích hoạt",
           "disable": "Vô hiệu hoá",
           "remove": "Xoá"
