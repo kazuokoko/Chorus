@@ -40,6 +40,7 @@ import {
   type ProjectAccessLevel,
   type ProjectVisibility,
 } from "./project-access-tab";
+import { ProjectWorkflowTab } from "./project-workflow-tab";
 
 interface ProjectAccessInfo {
   visibility: ProjectVisibility;
@@ -63,10 +64,14 @@ export function ProjectSettingsModal({
   const router = useRouter();
   const initialSettings = searchParams.get("settings");
   const [open, setOpen] = useState(
-    initialSettings === "agent-cwds" || initialSettings === "team",
+    initialSettings === "agent-cwds" || initialSettings === "team" || initialSettings === "workflow",
   );
   const [activeTab, setActiveTab] = useState(
-    initialSettings === "team" ? "team" : "general",
+    initialSettings === "team"
+      ? "team"
+      : initialSettings === "workflow"
+        ? "workflow"
+        : "general",
   );
   const [teamDirty, setTeamDirty] = useState(false);
   const [teamBusy, setTeamBusy] = useState(false);
@@ -136,6 +141,12 @@ export function ProjectSettingsModal({
   // Fail closed: also disabled while access is loading or could not be read
   // (the hint shows only once access is known; a load error is shown instead).
   const settingsLocked = lockedByAccess || !access;
+  const canEditWorkflow = Boolean(
+    access &&
+      (access.visibility === "public"
+        ? access.accessLevel !== "viewer"
+        : access.accessLevel === "editor" || access.accessLevel === "admin"),
+  );
 
   const handleVisibilityChange = (visibility: ProjectVisibility) => {
     setAccess((prev) => (prev ? { ...prev, visibility } : prev));
@@ -195,7 +206,12 @@ export function ProjectSettingsModal({
           {t("dashboard.settings")}
         </Button>
       </DialogTrigger>
-      <DialogContent aria-describedby={undefined} className="flex max-h-[90svh] flex-col gap-0 overflow-hidden rounded-2xl border-0 p-0 sm:max-w-[620px]">
+      <DialogContent
+        aria-describedby={undefined}
+        className={`flex max-h-[90svh] flex-col gap-0 overflow-hidden rounded-2xl border-0 p-0 ${
+          activeTab === "workflow" ? "sm:max-w-[720px]" : "sm:max-w-[620px]"
+        }`}
+      >
         <DialogHeader className="px-7 py-6">
           <DialogTitle className="text-[20px] font-semibold tracking-tight text-foreground">
             {t("projectSettings.title")}
@@ -210,6 +226,7 @@ export function ProjectSettingsModal({
             <TabsTrigger value="general">{t("projectAccess.tabs.general")}</TabsTrigger>
             <TabsTrigger value="access">{t("projectAccess.tabs.access")}</TabsTrigger>
             <TabsTrigger value="team">{t("projectTeam.tab")}</TabsTrigger>
+            <TabsTrigger value="workflow">{t("projectSettings.workflow.tab")}</TabsTrigger>
           </TabsList>
         </div>
         <TabsContent value="general" className="min-h-0 overflow-y-auto">
@@ -394,6 +411,15 @@ export function ProjectSettingsModal({
         <TabsContent value="team" className="min-h-0 overflow-y-auto">
           <div className="p-5 sm:p-7">
             <ProjectTeamTab projectUuid={projectUuid} onDirtyChange={setTeamDirty} onBusyChange={setTeamBusy} />
+          </div>
+        </TabsContent>
+        <TabsContent value="workflow" className="min-h-0 overflow-y-auto">
+          <div className="p-5 sm:p-7">
+            <ProjectWorkflowTab
+              projectUuid={projectUuid}
+              canEdit={canEditWorkflow}
+              onWorkflowChanged={() => router.refresh()}
+            />
           </div>
         </TabsContent>
         </Tabs>

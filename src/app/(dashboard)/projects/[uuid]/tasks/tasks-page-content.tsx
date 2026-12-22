@@ -4,6 +4,7 @@
 import { getTranslations } from "next-intl/server";
 import { Clock } from "lucide-react";
 import { listTasks } from "@/services/task.service";
+import { getProjectWorkflowWithBindings } from "@/services/workflow-ui.service";
 import { requireProjectPageAccess, requireEntityInProject } from "../access-guard";
 import { TaskViewToggle } from "./task-view-toggle";
 
@@ -25,13 +26,16 @@ export async function TasksPageContent({
     await requireEntityInProject(auth, "task", initialSelectedTaskUuid, projectUuid);
   }
 
-  // Get all Tasks
-  const { tasks } = await listTasks({
-    companyUuid: auth.companyUuid,
-    projectUuid,
-    skip: 0,
-    take: 1000,
-  });
+  // Get all Tasks and effective project workflow in parallel
+  const [{ tasks }, workflowData] = await Promise.all([
+    listTasks({
+      companyUuid: auth.companyUuid,
+      projectUuid,
+      skip: 0,
+      take: 1000,
+    }),
+    getProjectWorkflowWithBindings(auth.companyUuid, projectUuid),
+  ]);
 
   const totalHours = tasks.reduce((sum, task) => sum + (task.storyPoints || 0), 0);
 
@@ -58,7 +62,14 @@ export async function TasksPageContent({
       </div>
 
       {/* Task Views: Kanban / DAG */}
-      <TaskViewToggle projectUuid={projectUuid} initialTasks={tasks} currentUserUuid={auth.actorUuid} initialSelectedTaskUuid={initialSelectedTaskUuid} />
+      <TaskViewToggle
+        projectUuid={projectUuid}
+        initialTasks={tasks}
+        initialWorkflow={workflowData.workflow}
+        initialBindingSummaries={workflowData.bindingSummaries}
+        currentUserUuid={auth.actorUuid}
+        initialSelectedTaskUuid={initialSelectedTaskUuid}
+      />
     </div>
   );
 }
