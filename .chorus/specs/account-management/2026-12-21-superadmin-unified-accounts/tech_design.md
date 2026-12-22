@@ -2,7 +2,7 @@
 title: "Tech Design: Superadmin Unified Account Management"
 spec: ../spec.md
 proposalUuid: bb3ad7ed-e97a-4f65-9a8c-3343b6c694f4
-documentUuid:
+documentUuid: c5fd92d8-e2b5-4ff6-bcf8-9afcb9419477
 ---
 
 # Tech Design: Superadmin Unified Account Management
@@ -62,7 +62,7 @@ Suggested route layout:
 - `GET/PATCH /api/admin/companies/[uuid]/auth-mode` — read/update independent local/OIDC toggles and related OIDC config.
 - `GET/POST /api/admin/companies/[uuid]/accounts/users` — list/create human users.
 - `GET/PATCH/DELETE /api/admin/companies/[uuid]/accounts/users/[userUuid]` — detail/edit/remove.
-- `POST /api/admin/companies/[uuid]/accounts/users/[userUuid]/credentials` — issue invite/reset or clear/rotate local credential state, with a strict purpose schema.
+- `POST /api/admin/companies/[uuid]/accounts/users/[userUuid]/credentials` — issue invite/reset links for an account that already has `localCredentialEnabled`, with a strict `invite|reset` purpose schema. The delivered iteration does not expose a clear/conversion action for an OIDC-only account.
 - `POST /api/admin/companies/[uuid]/accounts/users/[userUuid]/force-password-change` — set forced rotation and invalidate normal sessions.
 - `GET/POST /api/admin/companies/[uuid]/accounts/agents` — list/create Agents.
 - `GET/PATCH/DELETE /api/admin/companies/[uuid]/accounts/agents/[agentUuid]` — detail/edit/delete.
@@ -107,8 +107,8 @@ A client-side redirect alone is insufficient; ordinary application APIs must not
 Extend existing credential acceptance to mixed users by replacing local-only assumptions with `localCredentialEnabled` and company `localAuthEnabled` checks. Preserve the workspace row lock, token generation binding, atomic consumption, expiry, single-use behavior, no-referrer handling, and generic failure responses.
 
 ## Human lifecycle rules
-- Creating a local/mixed local credential requires company local auth enabled, normalized unique username/email, and invitation-token issuance.
-- OIDC pre-provisioning creates or edits non-secret profile data only; no local password is created unless local credential issuance is explicitly requested in a local-enabled company.
+- Creating a pure local credential account requires company local auth enabled, normalized unique username/email, and invitation-token issuance. Existing mixed rows are honored through `localCredentialEnabled`; explicitly attaching the first local credential to an OIDC-only row is deferred because no audited conversion route/UI shipped in this iteration.
+- OIDC pre-provisioning creates or edits non-secret profile data only; it never creates a local password. A future explicit conversion flow may attach a local credential in a local-enabled company, but that flow is deferred.
 - Editing identifiers, status, or Workspace Admin flag increments session generation and revokes stale links.
 - Removal follows the existing tombstone rule: clear login identifiers/passwords, preserve UUID/email display needed for historical attribution, prevent authentication, release normalized identifiers for a fresh non-inheriting account.
 - Disable/enable behavior mirrors current local semantics across all human users: disable invalidates access; enable does not resurrect old sessions.
@@ -164,6 +164,20 @@ Add all strings to `messages/en.json` and `messages/zh.json`. Use semantic color
 3. Backfill/verify data, then remove local-only assumptions in authentication and management flows.
 4. Keep non-administrative workspace-local credential acceptance compatible during migration; internally it may call the shared credential primitives. Workspace-administrative legacy mutations are then locked server-side so Workspace Admins can no longer create/edit/reset/disable/enable/remove accounts or change Workspace Admin privilege; the legacy UI must hide or disable those controls with localized explanatory copy. Credential acceptance, login, and self-service password change remain available.
 5. Regression-test existing local-only behavior before enabling mixed-mode behavior, including explicit coverage that Workspace Admins are forbidden from legacy account-management mutations.
+
+
+## Implementation outcome notes (2026-12-22)
+The delivered implementation follows the service decomposition above with these concrete decisions:
+
+- `src/services/credential-primitives.ts` is the single implementation of normalization, bcrypt policy, token issuance/consumption, session-generation invalidation, last-effective-admin protection, credential-free audit writes, forced rotation, and password-change completion.
+- `src/services/admin-account.service.ts` owns Superadmin human-account administration plus `changeOwnPassword` / `getOwnSecurityState`; `src/services/admin-agent.service.ts` owns Agent/API-key administration. Both require Superadmin context and explicit company scoping.
+- Auth modes are independent. Enabling OIDC requires issuer+client ID; disabling either mode publishes account-access change state but deletes no identities or credentials.
+- Local login mints a one-hour full `user_session` normally, or a 15-minute `password_change`-scoped session when rotation is required. Ordinary APIs use the default fail-closed resolution path; only `/api/users/me/security` and `/api/users/me/password` resolve the restricted scope. Successful rotation increments the generation again and requires fresh login.
+- OIDC pre-provisioning uses `preprovision_<uuid>` placeholders. Trusted login can link those placeholders by email. Pure local users retain synthetic `local_<uuid>` subjects. Tombstoned OIDC subjects are namespaced with `tombstone_<userUuid>:` so a recreated account is not shadowed by the tombstone.
+- The administration UI and backend recognize existing mixed rows (`kind=oidc` + `localCredentialEnabled=true`) and show credential actions for them. No delivered route attaches the first local credential to an account that is currently OIDC-only; this is an explicit deferred gap in conversion UX/API, not a documented operator workaround.
+- Legacy `/api/workspace/users` mutations are retired before input parsing with a standard forbidden response for every actor. Credential acceptance, login discovery, local login, and self-service password change remain available.
+- `docs/design.pen` was not updated because Pencil MCP tooling was unavailable. This deviation is disclosed in the PRD and remains open; no raw edit of the encrypted artifact was attempted.
+- Final verification at commit `1dd4681` passed lint, typecheck, full Vitest, production build, a 100-check isolated HTTP suite, and a 9-check/40-screenshot browser suite using disposable PGlite/application ports.
 
 ## Test plan
 - Unit/service tests: validation, mixed-mode eligibility, tombstones, last-admin guard, forced rotation state transitions, token invalidation, owner reassignment, permission updates.

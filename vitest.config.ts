@@ -16,6 +16,13 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     setupFiles: ['./vitest.setup.ts'],
+    // Raise the default 5000ms timeout: the full suite (~13.9k tests across
+    // 642 files) is CPU-bound under parallel workers; on loaded machines
+    // (load avg > 6) tests intermittently hit the 5s default and fail with
+    // "Test timed out in 5000ms" even though they pass solo. 15s gives ample
+    // headroom without masking genuine hangs (real hangs still fail, just later).
+    testTimeout: 15000,
+    hookTimeout: 15000,
     include: ['src/**/__tests__/**/*.test.{ts,tsx}', 'cli/**/__tests__/**/*.test.mjs'],
     exclude: ['node_modules', '.next', 'packages'],
     coverage: {
