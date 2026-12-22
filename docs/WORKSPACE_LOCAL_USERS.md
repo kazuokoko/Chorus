@@ -19,6 +19,8 @@ The first release has one fixed administrative capability, **Workspace Admin**, 
 
 `Company.localAuthEnabled` and `Company.oidcEnabled` are independent Superadmin-controlled toggles. Enabling OIDC requires an issuer and client ID. Disabling either mode blocks that authentication path but never deletes identities, credentials, session-version state, or historical audit rows.
 
+Authentication mode has exactly one writer: `updateCompanyAuthMode` (the auth-mode card / `PATCH /api/admin/companies/:uuid/auth-mode`), audited as `company_auth_mode_updated`. The company profile edit surface changes the workspace name only and rejects any auth field (`localAuthEnabled`, `oidcEnabled`, `oidcIssuer`, `oidcClientId`, `emailDomains`) with a `BAD_REQUEST` that points to the auth-mode endpoint. A disabled login method therefore stays disabled until the Superadmin explicitly re-enables it on the auth-mode surface; ordinary profile edits never mutate authentication state. Allowed email domains remain editable in every authentication mode from the auth-mode card.
+
 | Company state | Meaning |
 |---|---|
 | `localAuthEnabled=true`, `oidcEnabled=false` | Local-only interactive authentication |
@@ -28,7 +30,9 @@ The first release has one fixed administrative capability, **Workspace Admin**, 
 
 A mixed-capable human row has a trusted OIDC subject and `localCredentialEnabled=true` with tenant-bound local identifiers. Pure local users carry a synthetic `local_<uuid>` subject in the required `oidcSub` column. Pre-provisioned OIDC users carry a `preprovision_<uuid>` placeholder until the first trusted IdP login links the real subject.
 
-**Current implementation boundary:** the Superadmin create flow can create a pure local invited account or pre-provision an OIDC-only profile. It recognizes and manages existing mixed rows, and credential actions are driven by `localCredentialEnabled` rather than `authType`, but this iteration does **not** expose a conversion action that attaches the first Chorus-local credential to an account that is currently OIDC-only. Do not describe such conversion as supported; it is a deferred follow-up rather than an operator procedure.
+The Superadmin create flow can create a pure local invited account or pre-provision an OIDC-only profile, and it recognizes and manages existing mixed rows. Credential actions are driven by `localCredentialEnabled` rather than `authType`.
+
+**First local credential issuance (2026-12-22, whole-Idea review round 1):** in local-enabled companies, the Superadmin can explicitly attach the first Chorus-local credential to an eligible OIDC account via `POST …/accounts/users/:uuid/credentials` with `purpose:"first-credential"` or the **Issue first local credential** action on the Users tab. Eligibility requires an active OIDC account that does not already hold a Chorus credential, carrying a trusted or pre-provisioned subject (never a synthetic `local_`/`default_` subject), with company local auth enabled at issuance time. Issuance increments the session generation, sets `localCredentialEnabled=true`, issues a single-use invitation link (returned with purpose normalized to `invite`), and audits as `admin_first_credential_issued`. The account keeps its external OIDC subject — SSO continues to work and the IdP password is never touched. Once the credential exists, ordinary invite/reset/forced-rotation actions apply.
 
 Ordinary login starts with a username or email, including deployments with `DEFAULT_USER` enabled. If it identifies multiple workspaces/roles, the user selects the intended candidate; a single match skips selection. Only then does the user enter a local password or continue through the selected workspace's SSO redirect. Discovery intentionally exposes only applicable workspace names/UUIDs and OIDC configuration needed for the redirect, not member profiles or administrator status. SSO identity and password ownership remain with the IdP. To change identity, the user returns to discovery and any entered password is cleared.
 
@@ -37,13 +41,14 @@ Ordinary login starts with a username or email, including deployments with `DEFA
 From the Superadmin **Users** tab:
 
 - Local-credential users can be created in companies with local auth enabled. They start as `invited`; the server returns a controlled relative invitation path and never stores plaintext passwords.
-- OIDC users can be pre-provisioned in companies with OIDC enabled. This creates non-secret profile data only: no Chorus password, local credential, or credential link. Duplicate live email addresses in the same company are rejected.
+- OIDC users can be pre-provisioned in companies with OIDC enabled. This creates non-secret profile data only: no Chorus password, local credential, or credential link.
+- Duplicate live email addresses in the same company are rejected at creation time with `409 CONFLICT`: both local account creation and OIDC pre-provisioning check the requested email against existing live rows' `email` and `localEmail` columns. This prevents duplicate live rows that would silently break OIDC email-based identity linking (a local row shadowing a pre-provisioned OIDC account caused repeated `401` logins in review probing). The OIDC login-link guards remain in place as defense-in-depth; the create-time conflict is the primary guarantee.
 - Local and mixed-credential account identifiers can be edited subject to normalized per-company uniqueness. OIDC-only login identifiers belong to the IdP and are rejected as edits in Chorus; safe profile fields such as display name remain editable.
 - Disable/enable and account edits increment the session generation and revoke stale credential links. Re-enabling a passwordless local invitation returns it to `invited` and issues a fresh invitation link; it does not create an active passwordless account. Re-enabling an established account permits a new login but does not revive old sessions. Direct activation of an invited local account is rejected.
 - Removal is a tombstone: the UUID remains for historical assignment/activity attribution, secrets and normalized login identifiers are cleared, authentication is denied, and the identifiers can be reused by a fresh non-inheriting account. A re-created account receives a new UUID and does not inherit Workspace Admin status, memberships, Agent ownership, keys, sessions, links, or history.
 - Lifecycle transactions lock the company row, reload current target state, and protect the last effective Workspace Admin. The server-side guard is authoritative; hiding UI controls is not authorization.
 
-OIDC-only users cannot receive a Chorus reset or forced rotation unless they already hold a Chorus-local credential. Chorus never resets or changes a password inside an external IdP.
+OIDC-only users cannot receive a Chorus reset or forced rotation unless they already hold a Chorus-local credential; the Superadmin can first attach one via the first-credential issuance flow above, after which standard credential actions apply. Chorus never resets or changes a password inside an external IdP.
 
 ## Passwords, self-service change, and forced rotation
 

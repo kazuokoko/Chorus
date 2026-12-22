@@ -36,11 +36,11 @@ The 2026-12-21 Superadmin unified-account change is implemented and isolated-ver
 
 Explicit boundaries and deferred behavior:
 
-- The administration API/UI recognizes and manages existing mixed users, but does **not** yet expose an operation that attaches the first Chorus-local credential to an account that is currently OIDC-only. Credential issuance for such an account is rejected until a future conversion flow sets `localCredentialEnabled` through an explicit audited path.
+- The administration API/UI recognizes and manages existing mixed users, and — as delivered on 2026-12-22 in whole-Idea review round 1 — Superadmin can attach the first Chorus-local credential to an eligible OIDC-only account through the audited `first-credential` purpose (`POST …/accounts/users/:uuid/credentials` plus the Users-tab action). Eligibility requires an active OIDC account without a Chorus credential (trusted or pre-provisioned subject, never synthetic `local_`/`default_`) and company local auth enabled; issuance sets `localCredentialEnabled=true`, increments the session generation, issues a single-use invitation link, and audits as `admin_first_credential_issued`.
 - Automatic email/SMTP delivery remains deferred; invitation/reset delivery is copy-only through a trusted operator channel.
 - The legacy Settings → Users page was not removed. Its mutation APIs are server-side retired with a standard forbidden response, while the page is a deprecated informational placeholder and the compatibility GET list remains Workspace-Admin-gated.
 - `docs/design.pen` was not updated for this change because the Pencil MCP tooling was unavailable and the file cannot be raw-edited. Browser evidence covers the implemented UI in English/Chinese and light/dark themes, but the design artifact remains a tooling-dependent follow-up.
-- [ ] Superadmin can explicitly attach the first Chorus-local credential to an existing OIDC-only account through an audited UI/API conversion flow.
+- [x] Superadmin can explicitly attach the first Chorus-local credential to an existing OIDC-only account through an audited UI/API conversion flow.
 
 ## Non-goals
 - Automatic SMTP/email delivery of invitation or reset links.

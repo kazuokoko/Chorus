@@ -19,6 +19,8 @@ Chorus 支持租户本地用户名/密码凭据与 OIDC 单点登录并存。账
 
 `Company.localAuthEnabled` 与 `Company.oidcEnabled` 是由 Superadmin 控制的两个独立开关。启用 OIDC 必须提供 issuer 和 client ID。关闭任一模式只会阻止对应认证路径，不会删除身份、凭据、会话版本状态或历史审计记录。
 
+认证模式只有一个写入方：`updateCompanyAuthMode`（认证模式卡片 / `PATCH /api/admin/companies/:uuid/auth-mode`），审计记录为 `company_auth_mode_updated`。公司资料编辑只允许修改 Workspace 名称，并对任何认证字段（`localAuthEnabled`、`oidcEnabled`、`oidcIssuer`、`oidcClientId`、`emailDomains`）返回 `BAD_REQUEST` 并指向认证模式端点。因此被禁用的登录方式保持禁用，直到 Superadmin 在认证模式界面显式重新启用；普通资料编辑绝不改动认证状态。允许的邮箱域名在任何认证模式下都可在认证模式卡片中编辑。
+
 | 公司状态 | 含义 |
 |---|---|
 | `localAuthEnabled=true`、`oidcEnabled=false` | 仅本地交互式认证 |
@@ -28,7 +30,9 @@ Chorus 支持租户本地用户名/密码凭据与 OIDC 单点登录并存。账
 
 具备 mixed 能力的人员记录同时拥有可信 OIDC subject、`localCredentialEnabled=true` 以及租户绑定的本地标识。纯本地用户在必填的 `oidcSub` 列中保存合成的 `local_<uuid>`。预创建的 OIDC 用户先保存 `preprovision_<uuid>` 占位符，直到首次可信 IdP 登录链接真实 subject。
 
-**当前实现边界：** Superadmin 创建流程可以创建纯本地受邀账号，也可以预创建 OIDC-only 用户资料。系统能识别并管理已有 mixed 记录，凭据操作由 `localCredentialEnabled` 而不是仅由 `authType` 决定；但本迭代**没有**提供把第一个 Chorus 本地凭据附加到当前 OIDC-only 账号的转换操作。不要把该转换描述为已支持能力；它是后续跟进项，不是运维流程。
+Superadmin 创建流程可以创建纯本地受邀账号，也可以预创建 OIDC-only 用户资料，并能识别和管理已有 mixed 记录；凭据操作由 `localCredentialEnabled` 而不是仅由 `authType` 决定。
+
+**首个本地凭据签发（2026-12-22，Idea 整体评审第 1 轮）：** 在启用本地认证的公司中，Superadmin 可以通过 `POST …/accounts/users/:uuid/credentials`（`purpose:"first-credential"`）或 Users 标签中的 **签发首个本地凭据** 操作，把第一个 Chorus 本地凭据显式附加到符合条件的 OIDC 账号。条件：账号为 active 的 OIDC 账号且尚未持有 Chorus 凭据，subject 为可信或预创建（`preprovision_`）——绝不允许合成 `local_`/`default_` subject——并且签发时公司启用本地认证。签发会递增会话版本、设置 `localCredentialEnabled=true`、签发一次性邀请链接（返回时 purpose 归一化为 `invite`），并审计为 `admin_first_credential_issued`。账号保留其外部 OIDC subject——SSO 继续可用，IdP 密码绝不改动。凭据建立后，普通的邀请/重置/强制轮换操作即可使用。
 
 普通登录始终先输入用户名或邮箱，即使部署启用了 `DEFAULT_USER`。匹配多个 Workspace/身份时先选择，单命中自动跳过选择；确定后才输入本地密码或进入所选 Workspace 的 SSO 跳转。发现接口只暴露适用的 Workspace 名称/UUID 和完成 OIDC 跳转所需的配置，不公开成员资料或管理员状态。SSO 身份和密码仍由 IdP 管理。修改账号需返回识别步骤，返回时清空已输入密码。
 
@@ -37,13 +41,14 @@ Chorus 支持租户本地用户名/密码凭据与 OIDC 单点登录并存。账
 在 Superadmin 的 **Users** 标签中：
 
 - 可在启用本地认证的公司创建本地凭据用户。新用户初始为 `invited`；服务端返回受控的相对邀请路径，绝不保存明文密码。
-- 可在启用 OIDC 的公司预创建 OIDC 用户。该操作只创建非敏感资料：没有 Chorus 密码、本地凭据或凭据链接。同一公司内重复的存续邮箱会被拒绝。
+- 可在启用 OIDC 的公司预创建 OIDC 用户。该操作只创建非敏感资料：没有 Chorus 密码、本地凭据或凭据链接。
+- 同一公司内重复的存续邮箱在创建时即被拒绝并返回 `409 CONFLICT`：本地账号创建与 OIDC 预创建都会将请求邮箱与现有存续行的 `email` 和 `localEmail` 列比对。这防止产生会静默破坏 OIDC 基于邮箱的身份链接的重复存续行（评审探测中，本地行遮蔽预创建 OIDC 账号曾导致连续 `401` 登录失败）。OIDC 登录链接守卫仍保留作为纵深防御；创建时的冲突拒绝是主要保证。
 - 本地及 mixed 凭据账号的标识可按公司内规范化唯一性规则编辑。OIDC-only 登录标识属于 IdP，Chorus 拒绝编辑；显示名称等安全资料字段仍可编辑。
 - 停用/启用及账号编辑会递增会话版本并撤销过期凭据链接。重新启用尚未设置密码的本地邀请时，账号回到 `invited` 并签发新邀请链接，不会变成无密码活跃账号。重新启用已建立密码的账号允许重新登录，但不会恢复旧会话。直接激活 invited 本地账号会被拒绝。
 - 移除采用 tombstone：UUID 保留用于历史任务/活动归属，秘密和规范化登录标识被清除，认证被拒绝，标识可由全新的、不继承历史的账号复用。重建账号使用新 UUID，不继承 Workspace Admin 状态、成员关系、Agent ownership、密钥、会话、链接或历史。
 - 生命周期事务锁定公司行、重新读取目标当前状态，并保护最后一位有效 Workspace Admin。服务端保护才是授权依据，隐藏 UI 控件不是授权措施。
 
-OIDC-only 用户除非已经持有 Chorus 本地凭据，否则不能接收 Chorus 重置链接或被强制轮换。Chorus 永远不会重置或修改外部 IdP 中的密码。
+OIDC-only 用户除非已经持有 Chorus 本地凭据，否则不能接收 Chorus 重置链接或被强制轮换；Superadmin 可先通过上述首个凭据签发流程为其附加凭据，之后标准凭据操作即可使用。Chorus 永远不会重置或修改外部 IdP 中的密码。
 
 ## 密码、自助修改与强制轮换
 
