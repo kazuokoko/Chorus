@@ -56,6 +56,7 @@ let templateService: typeof import("../workflow-template.service");
 let transitionService: typeof import("../workflow-transition.service");
 let agentService: typeof import("../workflow-agent.service");
 let taskService: typeof import("../task.service");
+let notificationListener: typeof import("../notification-listener");
 
 async function waitFor<T>(fn: () => Promise<T | null | false>, timeoutMs = 8000, intervalMs = 40): Promise<T> {
   const deadline = Date.now() + timeoutMs;
@@ -86,10 +87,14 @@ beforeAll(async () => {
   taskService = await import("../task.service");
   // Importing the listener subscribes it to the real event bus — the same
   // auto-wiring production relies on.
-  await import("../notification-listener");
+  notificationListener = await import("../notification-listener");
 }, 60_000);
 
 afterAll(async () => {
+  // The production listener is deliberately fire-and-forget; integration
+  // teardown is the one place where those asynchronous notification writes must
+  // be quiesced explicitly, otherwise they can race PGlite pool shutdown.
+  await notificationListener?.waitForNotificationListenerIdleForTests();
   await db?.$disconnect();
   await pool?.end();
   await server?.stop();
