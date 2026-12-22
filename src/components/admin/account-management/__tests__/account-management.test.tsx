@@ -198,11 +198,18 @@ function makeRouter(options: RouterOptions = {}) {
   };
   const calls: CallRecord[] = [];
 
-  /** Credential-link payload honoring the per-test URL override. / Payload liên kết credentials tôn trọng ghi đè URL theo test. */
-  const credentialLinkPayload = (purpose: "invite" | "reset") => ({
+  /**
+   * Credential-link payload honoring the per-test URL override.
+   * Mirrors backend semantics: a `first-credential` issuance returns purpose
+   * `invite` (the link is the standard local-credential accept link).
+   * Payload liên kết credentials tôn trọng ghi đè URL theo test.
+   * Khớp ngữ nghĩa backend: cấp `first-credential` trả purpose `invite`
+   * (liên kết chính là liên kết chấp nhận credential local tiêu chuẩn).
+   */
+  const credentialLinkPayload = (purpose: "invite" | "reset" | "first-credential") => ({
     url: options.credentialLinkUrl ?? SERVER_LINK_PATH,
     expiresAt: CREATED_AT,
-    purpose,
+    purpose: purpose === "first-credential" ? "invite" : purpose,
   });
 
   /** Route one fetch call against mutable fixture state. / Định tuyến một lời gọi fetch theo trạng thái fixture có thể thay đổi. */
@@ -251,7 +258,7 @@ function makeRouter(options: RouterOptions = {}) {
         const uuid = rest.slice(0, -"/credentials".length);
         const user = state.users.find((u) => u.uuid === uuid);
         if (!user) return envelopeError(404, "NOT_FOUND", "user not found");
-        return ok({ user, credentialLink: credentialLinkPayload((body?.purpose ?? "invite") as "invite" | "reset") });
+        return ok({ user, credentialLink: credentialLinkPayload((body?.purpose ?? "invite") as "invite" | "reset" | "first-credential") });
       }
       if (rest.endsWith("/force-password-change") && method === "POST") {
         if (options.forceConflict) return envelopeError(409, "CONFLICT", "Force change conflict");
@@ -646,6 +653,30 @@ describe("AccountManagementPanel", () => {
     await waitFor(() => expect(screen.getByText("authMode.saved")).toBeTruthy());
   });
 
+  /**
+   * B1: email domains chỉnh sửa ngay trong thẻ auth-mode ở MỌI chế độ xác thực;
+   * PATCH auth-mode gửi emailDomains và hiển thị trạng thái đã lưu.
+   * B1: email domains are editable in the auth-mode card in EVERY auth mode;
+   * the PATCH auth-mode call sends emailDomains and shows the saved state.
+   */
+  it("edits email domains from the auth-mode card in every mode (B1)", async () => {
+    render(<AccountManagementPanel companyUuid={COMPANY_UUID} />);
+    const domainsInput = (await waitFor(() => {
+      const el = document.getElementById("auth-email-domains");
+      if (!el) throw new Error("domains input not mounted yet");
+      return el;
+    })) as HTMLInputElement;
+
+    await user.type(domainsInput, "partner.example.com");
+    await user.click(screen.getByRole("button", { name: "authMode.saveDomains" }));
+
+    await waitFor(() => expect(findCall("PATCH", AUTH_MODE_URL)).toBeTruthy());
+    expect(findCall("PATCH", AUTH_MODE_URL)!.body).toMatchObject({
+      emailDomains: ["partner.example.com"],
+    });
+    await waitFor(() => expect(screen.getByText("authMode.saved")).toBeTruthy());
+  });
+
   /** Lỗi tải danh sách người dùng: hiển thị thông báo lỗi server trong role=alert. / Lỗi tải danh sách người dùng: hiển thị thông báo lỗi server trong role=alert. */
   it("surfaces a users list error via role=alert", async () => {
     router = makeRouter({ failUsers: true });
@@ -783,5 +814,52 @@ describe("AccountManagementPanel", () => {
     // Hộp thoại vẫn mở khi thất bại; key vẫn còn trong danh sách.
     expect(screen.getByRole("alertdialog")).toBeTruthy();
     expect(screen.getByText("prod key")).toBeTruthy();
+  });
+
+  /**
+   * B3: khi công ty bật local auth, tài khoản OIDC active chưa có credential
+   * local nhận action cấp credential đầu tiên; POST gửi purpose
+   * `first-credential` và hộp thoại hiện liên kết đã compose theo origin.
+   * B3: when the company enables local auth, an active OIDC account without a
+   * local credential gets the first-credential action; the POST sends purpose
+   * `first-credential` and the dialog shows the origin-composed link.
+   */
+  it("issues the first local credential for an eligible OIDC account (B3)", async () => {
+    render(<AccountManagementPanel companyUuid={COMPANY_UUID} />);
+    // UsersTab tải users và auth-mode song song; chờ cả hai trước khi kiểm tra nút.
+    // UsersTab fetches users and auth-mode concurrently; wait for both first.
+    await waitFor(() => expect(screen.getByText("oidc-guy@example.com")).toBeTruthy());
+    await waitFor(() => expect(findCall("GET", AUTH_MODE_URL)).toBeTruthy());
+
+    const button = await waitFor(() =>
+      within(rowFor("oidc-guy@example.com")).getByText("users.actions.issueFirstCredential"),
+    );
+    await user.click(button);
+
+    await waitFor(() => expect(findCall("POST", `${BASE}/users/u-oidc/credentials`)).toBeTruthy());
+    expect(findCall("POST", `${BASE}/users/u-oidc/credentials`)!.body).toMatchObject({
+      purpose: "first-credential",
+    });
+    const input = (await screen.findByLabelText("credentialLink.inputLabel")) as HTMLInputElement;
+    expect(input.value).toBe(composedUrl());
+  });
+
+  /**
+   * B3 âm tính: công ty tắt local auth thì không hiện action cấp credential
+   * đầu tiên cho tài khoản OIDC (predicate bắt buộc localAuthEnabled === true).
+   * B3 negative: with local auth disabled the first-credential action is hidden
+   * for OIDC accounts (the predicate requires localAuthEnabled === true).
+   */
+  it("hides the first-credential action when local auth is disabled (B3)", async () => {
+    router.state.authMode.localAuthEnabled = false;
+    calls = router.calls;
+    vi.stubGlobal("fetch", router.fetch);
+
+    render(<AccountManagementPanel companyUuid={COMPANY_UUID} />);
+    await waitFor(() => expect(screen.getByText("oidc-guy@example.com")).toBeTruthy());
+    await waitFor(() => expect(findCall("GET", AUTH_MODE_URL)).toBeTruthy());
+    // Snapshot localAuthEnabled=false không bao giờ bật nút, nên kiểm tra null là ổn định.
+    // A localAuthEnabled=false snapshot can never enable the button, so the null check is stable.
+    expect(screen.queryByText("users.actions.issueFirstCredential")).toBeNull();
   });
 });

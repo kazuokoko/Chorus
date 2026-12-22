@@ -14,8 +14,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { accountsBase, AdminApiError, apiDelete, apiGetPage, apiPatch, apiPost } from "./api";
-import type { AdminAccountMutationResult, AdminAccountUserDto, AdminAccountCredentialLink, PageMeta } from "./types";
+import { accountsBase, AdminApiError, apiDelete, apiGet, apiGetPage, apiPatch, apiPost } from "./api";
+import type { AdminAccountMutationResult, AdminAccountUserDto, AdminAccountCredentialLink, CompanyAuthModeSnapshot, PageMeta } from "./types";
 import { ConfirmDialog } from "./confirm-dialog";
 import { CredentialLinkDialog } from "./credential-link-dialog";
 import { PaginationControls } from "./pagination-controls";
@@ -96,6 +96,13 @@ export function UsersTab({ companyUuid }: UsersTabProps) {
   const [rowError, setRowError] = useState<{ uuid: string; message: string } | null>(null);
   const [busyUuid, setBusyUuid] = useState<string | null>(null);
   const submitting = useRef(false);
+  // Auth-mode snapshot for BLOCKER-3: issuing the first local credential to an
+  // OIDC-only account requires the company to have local auth enabled. The
+  // backend remains the source of truth; this snapshot only gates the UI action.
+  // Snapshot chế độ xác thực cho BLOCKER-3: cấp credential local đầu tiên cho
+  // tài khoản chỉ-OIDC cần công ty bật xác thực local. Backend vẫn là nguồn sự
+  // thật; snapshot này chỉ điều khiển nút trên UI.
+  const [authModeSnapshot, setAuthModeSnapshot] = useState<CompanyAuthModeSnapshot | null>(null);
 
   /** Fetch one page of users with the current filters. / Tải một trang người dùng theo bộ lọc hiện tại. */
   const load = useCallback(
@@ -123,6 +130,27 @@ export function UsersTab({ companyUuid }: UsersTabProps) {
     void load(1);
   }, [load]);
 
+  // Fetch the company auth-mode snapshot once on mount so the first-credential
+  // button can reflect the workspace local-auth toggle. Failure is non-fatal:
+  // the backend rejects the issuance anyway when local auth is disabled.
+  // Tải snapshot chế độ xác thực của công ty một lần khi mount để nút cấp
+  // credential đầu tiên phản ánh công tắc xác thực local của workspace. Lỗi
+  // không nghiêm trọng: backend vẫn từ chối nếu xác thực local bị tắt.
+  useEffect(() => {
+    let cancelled = false;
+    apiGet<CompanyAuthModeSnapshot>(`/api/admin/companies/${encodeURIComponent(companyUuid)}/auth-mode`)
+      .then((snapshot) => {
+        if (!cancelled) setAuthModeSnapshot(snapshot);
+      })
+      .catch(() => {
+        // Leave the snapshot null; the first-credential button stays hidden.
+        // Giữ snapshot null; nút credential đầu tiên sẽ được ẩn.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [companyUuid]);
+
   // Eligibility mirrors the backend: credential actions require a local
   // credential (DTO localCredentialEnabled = hasLocalCredential, true for
   // local users AND mixed OIDC accounts), never just kind === 'local'.
@@ -139,6 +167,22 @@ export function UsersTab({ companyUuid }: UsersTabProps) {
   const canForcePasswordChange = useCallback(
     (user: AdminAccountUserDto) => user.localCredentialEnabled && user.status === "active",
     [],
+  );
+  // BLOCKER-3: an active OIDC account without a local credential can receive a
+  // first Chorus-local credential when the company has local auth enabled. The
+  // backend re-checks eligibility (real or pre-provisioned subject, never
+  // synthetic local_/default_ subjects) and is authoritative on success.
+  // BLOCKER-3: tài khoản OIDC active chưa có local credential có thể nhận
+  // credential local đầu tiên khi công ty bật xác thực local. Backend kiểm tra
+  // lại điều kiện (subject thật hoặc pre-provision, không nhận subject tổng hợp
+  // local_/default_) và là nguồn quyết định cuối cùng.
+  const canIssueFirstCredential = useCallback(
+    (user: AdminAccountUserDto) =>
+      user.kind === "oidc" &&
+      !user.localCredentialEnabled &&
+      user.status === "active" &&
+      authModeSnapshot?.localAuthEnabled === true,
+    [authModeSnapshot],
   );
 
   /** Show a server error message for a specific row. / Hiển thị thông báo lỗi server cho một dòng cụ thể. */
@@ -233,9 +277,16 @@ export function UsersTab({ companyUuid }: UsersTabProps) {
     [load, page, showRowError, usersUrl],
   );
 
-  /** Issue an invite or reset credential link for a user. / Cấp liên kết credentials mời hoặc đặt lại cho người dùng. */
+  /**
+   * Issue an invite, reset or first-credential link for a user.
+   * Cấp liên kết credentials mời, đặt lại hoặc đầu tiên cho người dùng.
+   * 'first-credential' is the BLOCKER-3 path that attaches the first Chorus-
+   * local credential to an eligible active OIDC account.
+   * 'first-credential' là đường dẫn BLOCKER-3 gắn credential local đầu tiên
+   * cho tài khoản OIDC active đủ điều kiện.
+   */
   const issueCredential = useCallback(
-    async (user: AdminAccountUserDto, purpose: "invite" | "reset") => {
+    async (user: AdminAccountUserDto, purpose: "invite" | "reset" | "first-credential") => {
       setBusyUuid(user.uuid);
       setRowError(null);
       try {
@@ -405,6 +456,11 @@ export function UsersTab({ companyUuid }: UsersTabProps) {
                       {canReset(user) && (
                         <Button type="button" variant="outline" size="sm" disabled={busyUuid === user.uuid} onClick={() => void issueCredential(user, "reset")}>
                           {t("users.actions.resetPassword")}
+                        </Button>
+                      )}
+                      {canIssueFirstCredential(user) && (
+                        <Button type="button" variant="outline" size="sm" disabled={busyUuid === user.uuid} onClick={() => void issueCredential(user, "first-credential")}>
+                          {t("users.actions.issueFirstCredential")}
                         </Button>
                       )}
                       {canForcePasswordChange(user) && (

@@ -284,15 +284,57 @@ describe("POST /api/admin/companies/[uuid]/accounts/users/[userUuid]/credentials
     await expect(response.json()).resolves.toEqual({ success: true, data: result });
   });
 
-  it("rejects credential-less (OIDC-only) accounts with 400", async () => {
+  /**
+   * B3: route chuyển nguyên vẹn purpose `first-credential` xuống service;
+   * service cấp credential local đầu tiên cho tài khoản OIDC đủ điều kiện và
+   * trả liên kết purpose `invite`.
+   * B3: the route forwards the `first-credential` purpose verbatim to the
+   * service; the service issues the first local credential for an eligible
+   * OIDC account and returns an `invite`-purpose link.
+   */
+  it("passes the first-credential purpose through to the service (B3)", async () => {
+    const body = { purpose: "first-credential" };
+    const result = {
+      user: { uuid: "user-a", kind: "oidc", localCredentialEnabled: true },
+      credentialLink: {
+        url: "/login/local/accept?token=y",
+        expiresAt: "2026-12-22T00:00:00.000Z",
+        purpose: "invite",
+      },
+    };
+    mocks.issueAdminAccountCredential.mockResolvedValue(result);
+
+    const response = await POSTCredential(
+      jsonRequest("/api/admin/companies/tenant-a/accounts/users/user-a/credentials", body),
+      userContext,
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.issueAdminAccountCredential).toHaveBeenCalledWith(root, "tenant-a", "user-a", body);
+    await expect(response.json()).resolves.toEqual({ success: true, data: result });
+  });
+
+  /**
+   * B3: khi service từ chối mục tiêu first-credential không đủ điều kiện
+   * (ví dụ tài khoản OIDC không active), route truyền nguyên trạng 400.
+   * B3: when the service rejects an ineligible first-credential target
+   * (e.g. a non-active OIDC account), the route propagates the 400 as-is.
+   */
+  it("propagates a 400 for an ineligible first-credential target (B3)", async () => {
     mocks.issueAdminAccountCredential.mockRejectedValue(
-      new ApiError("BAD_REQUEST", "This account does not hold a Chorus credential", 400),
+      new ApiError("BAD_REQUEST", "First local credential requires an active OIDC account", 400),
     );
     const response = await POSTCredential(
-      jsonRequest("/api/admin/companies/tenant-a/accounts/users/user-a/credentials", { purpose: "reset" }),
+      jsonRequest("/api/admin/companies/tenant-a/accounts/users/user-a/credentials", {
+        purpose: "first-credential",
+      }),
       userContext,
     );
     expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      success: false,
+      error: { code: "BAD_REQUEST", message: "First local credential requires an active OIDC account" },
+    });
   });
 });
 

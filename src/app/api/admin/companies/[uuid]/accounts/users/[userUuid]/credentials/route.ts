@@ -1,8 +1,10 @@
 // src/app/api/admin/companies/[uuid]/accounts/users/[userUuid]/credentials/route.ts
-// Superadmin-only credential issuance (invite/reset). Strict purpose schema;
-// OIDC-only accounts hold no Chorus credential and are rejected. The returned
-// link is copy-only, single-use and expiring, so responses carry no-store +
-// no-referrer.
+// Superadmin-only credential issuance. Purposes: invite, reset, and
+// first-credential (BLOCKER-3: explicitly attach the first Chorus-local
+// credential to an eligible active OIDC account when the company has local
+// auth enabled). Invite/reset on accounts without a Chorus credential remain
+// rejected. The returned link is copy-only, single-use and expiring, so
+// responses carry no-store + no-referrer.
 
 import { NextRequest } from "next/server";
 import { parseBody, withErrorHandler } from "@/lib/api-handler";
