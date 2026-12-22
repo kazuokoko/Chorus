@@ -999,6 +999,13 @@ interface ProjectWorkflowStatusInput {
   isInitial?: boolean;
   isTerminal?: boolean;
   archived?: boolean;
+  /**
+   * FR-1: when archiving a status that tasks currently use, the editor must
+   * pick a migration target (same lifecycle category, non-archived, different
+   * status). Tasks on the archived status are remapped in the same audited
+   * transaction. Ignored for non-archive updates.
+   */
+  migrationTargetStatusUuid?: string | null;
 }
 
 function validateStatusInput(input: ProjectWorkflowStatusInput, creating: boolean) {
@@ -1147,7 +1154,48 @@ export async function updateProjectWorkflowStatus(
   }
   const resolved = await materializeAndResolveStatus(companyUuid, projectUuid, statusUuid, actor.actorUuid ?? null, db);
 
-  const status = await db.$transaction(async (tx: Db) => {
+  const { status, migratedTaskCount } = await db.$transaction(async (tx: Db) => {
+    // FR-1: archiving is blocked while tasks still use the status unless the
+    // editor supplies a migration target — mirrors deleteProjectWorkflowStatus
+    // so deletion and archival share the same protection.
+    let archiveMigratedTaskCount = 0;
+    if (input.archived === true) {
+      const current = await tx.workflowStatus.findFirst({
+        where: { companyUuid, scopeType: "project", scopeUuid: projectUuid, uuid: resolved.status.uuid as string },
+      });
+      if (!current) throw new WorkflowValidationError("status_not_found", "Workflow status not found in project override");
+      const tasksInUse = await tx.task.findMany({
+        where: { companyUuid, projectUuid, workflowStatusUuid: current.uuid },
+        select: { uuid: true },
+      });
+      if (tasksInUse.length > 0) {
+        if (!input.migrationTargetStatusUuid) {
+          throw new WorkflowValidationError("status_in_use", "Workflow status is in use; provide migrationTargetStatusUuid");
+        }
+        const target = await tx.workflowStatus.findFirst({
+          where: {
+            companyUuid,
+            scopeType: "project",
+            scopeUuid: projectUuid,
+            uuid: input.migrationTargetStatusUuid,
+            archivedAt: null,
+          },
+        });
+        if (!target) throw new WorkflowValidationError("migration_target_not_found", "Migration target workflow status not found");
+        if (target.uuid === current.uuid) {
+          throw new WorkflowValidationError("invalid_migration_target", "Migration target must differ from the archived status");
+        }
+        if (target.lifecycleCategory !== current.lifecycleCategory) {
+          throw new WorkflowValidationError("invalid_migration_target", "Migration target must have the same lifecycle category");
+        }
+        await tx.task.updateMany({
+          where: { companyUuid, projectUuid, workflowStatusUuid: current.uuid },
+          data: { workflowStatusUuid: target.uuid },
+        });
+        archiveMigratedTaskCount = tasksInUse.length;
+      }
+    }
+
     const updated = await tx.workflowStatus.update({
       where: { uuid: resolved.status.uuid as string },
       data,
@@ -1161,7 +1209,7 @@ export async function updateProjectWorkflowStatus(
       }),
     ]);
     validateWorkflowGraph(statuses, transitions);
-    return updated;
+    return { status: updated, migratedTaskCount: archiveMigratedTaskCount };
   });
 
   await auditWorkflowConfigured(companyUuid, projectUuid, actor, {
@@ -1169,6 +1217,12 @@ export async function updateProjectWorkflowStatus(
     statusUuid: status.uuid,
     key: status.key,
     archived: Boolean(status.archivedAt),
+    ...(input.archived
+      ? {
+          migrationTargetStatusUuid: input.migrationTargetStatusUuid ?? null,
+          migratedTaskCount,
+        }
+      : {}),
   });
   emitProjectWorkflowChanged(companyUuid, projectUuid);
   return {

@@ -1626,7 +1626,7 @@ describe("revokeProposal", () => {
       acceptanceCriterion: { deleteMany: vi.fn() },
       taskDependency: { deleteMany: vi.fn() },
       comment: { deleteMany: vi.fn() },
-      task: { updateMany: vi.fn() },
+      task: { updateMany: vi.fn(), findUnique: vi.fn().mockResolvedValue(null) },
       document: { deleteMany: vi.fn() },
       proposal: { update: vi.fn() },
     };
@@ -1707,7 +1707,7 @@ describe("revokeProposal", () => {
       acceptanceCriterion: { deleteMany: vi.fn() },
       taskDependency: { deleteMany: vi.fn() },
       comment: { deleteMany: vi.fn() },
-      task: { updateMany: vi.fn() },
+      task: { updateMany: vi.fn(), findUnique: vi.fn().mockResolvedValue(null) },
       document: { deleteMany: vi.fn() },
       proposal: { update: vi.fn() },
     };
@@ -1735,7 +1735,7 @@ describe("revokeProposal", () => {
       acceptanceCriterion: { deleteMany: vi.fn() },
       taskDependency: { deleteMany: vi.fn() },
       comment: { deleteMany: vi.fn() },
-      task: { updateMany: vi.fn() },
+      task: { updateMany: vi.fn(), findUnique: vi.fn().mockResolvedValue(null) },
       document: { deleteMany: vi.fn() },
       proposal: { update: vi.fn() },
     };

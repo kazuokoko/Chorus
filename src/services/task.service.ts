@@ -858,7 +858,16 @@ export async function applyTaskUpdateInTx(
   uuid: string,
   data: TaskUpdateParams,
   actorContext?: { actorType: string; actorUuid: string },
-  options?: { skipWorkflowProjection?: boolean },
+  options?: {
+    skipWorkflowProjection?: boolean;
+    /**
+     * Post-commit event sink. Callbacks queued here (e.g. the canonical
+     * workflow_status_entered publisher from reverse projection) must only be
+     * invoked after the enclosing transaction commits; activity listeners read
+     * through the global Prisma client and would otherwise miss in-flight rows.
+     */
+    postCommitSink?: Array<() => void>;
+  },
 ) {
   // Direct Feature link (D2): validate against the current row's project/proposal.
   if (data.ideaUuid !== undefined) {
@@ -945,7 +954,7 @@ export async function applyTaskUpdateInTx(
     anchorProjectUuid &&
     options?.skipWorkflowProjection !== true
   ) {
-    await projectCoreStatusChangeIntoWorkflow(tx, {
+    const projection = await projectCoreStatusChangeIntoWorkflow(tx, {
       companyUuid: anchorCompanyUuid,
       projectUuid: anchorProjectUuid,
       taskUuid: uuid,
@@ -954,6 +963,9 @@ export async function applyTaskUpdateInTx(
       actorType: actorContext?.actorType,
       actorUuid: actorContext?.actorUuid,
     });
+    if (projection.publish && options?.postCommitSink) {
+      options.postCommitSink.push(projection.publish);
+    }
   }
 
   return updated;
@@ -972,9 +984,15 @@ export async function updateTask(
     oldDescription = existing?.description ?? null;
   }
 
+  // Reverse projection may queue canonical workflow_status_entered publishes;
+  // drain them only after the transaction commits so listeners can read the
+  // activity row through the global client.
+  const postCommitPublishers: Array<() => void> = [];
   const task = await prisma.$transaction(async (tx) =>
-    applyTaskUpdateInTx(tx, uuid, data, actorContext),
+    applyTaskUpdateInTx(tx, uuid, data, actorContext, { postCommitSink: postCommitPublishers }),
   );
+
+  for (const publish of postCommitPublishers) publish();
 
   eventBus.emitChange({ companyUuid: task.companyUuid, projectUuid: task.project.uuid, entityType: "task", entityUuid: task.uuid, action: "updated" });
 

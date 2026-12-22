@@ -907,11 +907,14 @@ async function handleWorkflowStatusEnteredActivity(event: ActivityEvent): Promis
       rawTargets.map((t) => ({ type: "agent", uuid: t.agentUuid })),
     );
     const allowedAgentUuids = new Set(accessible.map((r) => r.uuid));
-    const eligible = rawTargets.filter(
-      (t) =>
-        allowedAgentUuids.has(t.agentUuid) &&
-        !(event.actorType === "agent" && t.agentUuid === event.actorUuid),
-    );
+    // FR-7: entering an agent-bound status intentionally re-triggers the
+    // bound agent — including the very agent that performed the transition.
+    // Self-exclusion here would silently drop wakes (e.g. an agent moving its
+    // own task into a bound column and never being notified). Loop risk is
+    // bounded: only actorKind 'workflow_agent' consumes the automation
+    // circuit/budget (FR-13), and legacy projection entries do not consume it
+    // at all, so a bound agent can never drive an unbounded wake loop.
+    const eligible = rawTargets.filter((t) => allowedAgentUuids.has(t.agentUuid));
 
     const eligiblePrimary = eligible.find((t) => t.role === "primary") ?? null;
     const eligibleBackup = eligible.find((t) => t.role === "backup") ?? null;

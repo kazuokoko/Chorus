@@ -123,6 +123,10 @@ const fixture = vi.hoisted(() => {
     workflowStatusAgentBinding: {
       findMany: vi.fn(async ({ where }: { where: Record<string, unknown> }) =>
         state.bindings.filter((row) => matches(row, where)).map((row) => ({ ...row }))),
+      // Used by the legacy reverse projection (workflow-projection.service) to
+      // resolve the delivery recipient for workflow_status_entered emissions.
+      findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) =>
+        state.bindings.find((row) => matches(row, where)) ?? null),
     },
     workflowAutomationCircuit: {
       findUnique: vi.fn(async ({ where }: { where: { taskUuid: string } }) => {
