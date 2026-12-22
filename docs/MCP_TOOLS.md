@@ -690,6 +690,115 @@ Each round is the shared elaboration round shape (`uuid`, `roundNumber`, `status
 - `outgoingTransitions`: every directed edge from the current status with target metadata, automation policy, protected-final flag, caller-specific `allowed`, and `rejectionReason`
 - `allowedTransitions`, `outgoingTransitionCount`, and `explicitTargetRequired` (`true` when more than one outgoing edge exists)
 
+**Example request**:
+
+```json
+{
+  "taskUuid": "7f8a2d64-5d1f-4b59-b694-98f65f4f58de"
+}
+```
+
+**Example response** (truncated; UUIDs are illustrative):
+
+```json
+{
+  "taskUuid": "7f8a2d64-5d1f-4b59-b694-98f65f4f58de",
+  "projectUuid": "6f5358e4-3b6f-4f6d-a4f2-c5f82d26d891",
+  "coreStatus": "to_verify",
+  "workflowStatusUuid": "status-review",
+  "storedWorkflowStatusUuid": "status-review",
+  "workflowStatusResolvedLazily": false,
+  "workflowStatus": {
+    "uuid": "status-review",
+    "key": "review",
+    "label": "Review",
+    "lifecycleCategory": "verification",
+    "enterCoreStatus": "to_verify",
+    "isInitial": false,
+    "isTerminal": false,
+    "sortOrder": 30
+  },
+  "activeBinding": {
+    "uuid": "binding-review",
+    "statusUuid": "status-review",
+    "enabled": true,
+    "primaryAgentUuid": "agent-primary",
+    "primaryAgentInstanceUuid": "instance-primary",
+    "backupAgentUuid": "agent-backup",
+    "backupAgentInstanceUuid": null,
+    "logicalPrimaryAgentUuid": "agent-primary",
+    "logicalBackupAgentUuid": "agent-backup",
+    "instructions": "Review the implementation and move it forward only when the evidence is complete."
+  },
+  "actor": {
+    "actorUuid": "agent-primary",
+    "actorKind": "workflow_agent",
+    "bindingRole": "primary",
+    "assigneeLogicalAgentUuid": "agent-implementer",
+    "canTransition": true
+  },
+  "automation": {
+    "mode": "full_auto",
+    "maxConsecutive": 8,
+    "budget": 8,
+    "consecutiveAutomatedCount": 2,
+    "paused": false,
+    "pausedAt": null
+  },
+  "outgoingTransitions": [
+    {
+      "uuid": "transition-approve",
+      "key": "approve",
+      "label": "Approve",
+      "fromStatusUuid": "status-review",
+      "toStatusUuid": "status-done",
+      "toStatusKey": "done",
+      "toStatusLabel": "Done",
+      "targetLifecycleCategory": "done",
+      "targetCoreStatus": "done",
+      "automationPolicy": "final_completion_allowed",
+      "protectedFinal": true,
+      "allowed": true,
+      "rejectionReason": null
+    },
+    {
+      "uuid": "transition-needs-work",
+      "key": "needs_work",
+      "label": "Needs work",
+      "fromStatusUuid": "status-review",
+      "toStatusUuid": "status-in-progress",
+      "toStatusKey": "in_progress",
+      "toStatusLabel": "In Progress",
+      "targetLifecycleCategory": "in_progress",
+      "targetCoreStatus": "in_progress",
+      "automationPolicy": "manual_only",
+      "protectedFinal": false,
+      "allowed": false,
+      "rejectionReason": "manual_only_transition"
+    }
+  ],
+  "allowedTransitions": [
+    {
+      "uuid": "transition-approve",
+      "key": "approve",
+      "label": "Approve",
+      "fromStatusUuid": "status-review",
+      "toStatusUuid": "status-done",
+      "toStatusKey": "done",
+      "toStatusLabel": "Done",
+      "targetLifecycleCategory": "done",
+      "targetCoreStatus": "done",
+      "automationPolicy": "final_completion_allowed",
+      "protectedFinal": true,
+      "allowed": true,
+      "rejectionReason": null
+    }
+  ],
+  "outgoingTransitionCount": 2,
+  "explicitTargetRequired": true
+}
+```
+
 ### chorus_workflow_transition_task
 
 **Description**: Execute one directed dynamic-workflow transition for a task through the scoped workflow authority. Registration requires `task:write`; runtime authorization permits either the active primary/backup workflow-bound logical agent (instance pins resolve to their owning logical agent) or the task assignee through the legacy-compatible lane. The task's `assigneeType`/`assigneeUuid` never changes as a side effect.
@@ -712,6 +821,52 @@ Each round is the shared elaboration round shape (`uuid`, `roundNumber`, `status
 - Edge automation policy and project automation mode are enforced (`manual_gates`, `agent_handoff`, `full_auto`). `manual_only` edges reject agents.
 - Protected final transitions remain human-gated except in the configured automated-final path. Automated final completion additionally requires every required acceptance criterion to be dev-passed with non-empty evidence and writes `workflow_final_completion_auto` audit.
 - Authorization and validation failures are audited as `workflow_transition_rejected`; state, circuit, task, and audit writes share the transition transaction.
+
+**Example request** — continue from the read above while protecting against a concurrent move:
+
+```json
+{
+  "taskUuid": "7f8a2d64-5d1f-4b59-b694-98f65f4f58de",
+  "targetStatusUuid": "status-done",
+  "transitionUuid": "transition-approve",
+  "expectedWorkflowStatusUuid": "status-review",
+  "sessionUuid": "e34e1dc4-ded2-4a71-b1d8-8ee4546d52f5"
+}
+```
+
+**Example success response** (the embedded `task` object is omitted here for brevity):
+
+```json
+{
+  "ok": true,
+  "taskUuid": "7f8a2d64-5d1f-4b59-b694-98f65f4f58de",
+  "projectUuid": "6f5358e4-3b6f-4f6d-a4f2-c5f82d26d891",
+  "fromWorkflowStatusUuid": "status-review",
+  "toWorkflowStatusUuid": "status-done",
+  "transitionUuid": "transition-approve",
+  "transitionKey": "approve",
+  "fromCoreStatus": "to_verify",
+  "toCoreStatus": "done",
+  "coreStatusChanged": true,
+  "automation": {
+    "automated": true,
+    "consecutiveAutomatedCount": 3,
+    "budget": 8,
+    "paused": false,
+    "reset": false
+  }
+}
+```
+
+**Example tool error** when the board or another agent moved first:
+
+```json
+{
+  "error": "Task workflow status changed before the transition was executed",
+  "code": "stale_source",
+  "details": null
+}
+```
 
 ### chorus_get_activity
 

@@ -69,5 +69,44 @@ describe("workflow MCP tool documentation parity", () => {
         expect(text).toContain("expectedWorkflowStatusUuid");
       }
     });
+
+    it(`${surface.name} overview and develop skill document workflow wake/transition semantics`, () => {
+      for (const file of [surface.overview, surface.develop]) {
+        const normalized = read(file).toLowerCase().replace(/\s+/g, " ");
+
+        expect(normalized).toMatch(/trigger-only/);
+        expect(normalized).toContain("task assignee never changes");
+
+        expect(normalized).toContain("stale_source");
+        expect(normalized).toMatch(/targetstatusuuid|transitionuuid/);
+        expect(normalized).toMatch(/explicittargetrequired/);
+
+        expect(normalized).toContain("backup");
+        expect(normalized).toContain("notify-only");
+        expect(normalized).toMatch(/never arbitrarily rerouted/);
+        expect(normalized).toMatch(/visibly stalled/);
+
+        expect(normalized).toMatch(/automation is paused/);
+        expect(normalized).toMatch(/no further automated wakes/);
+        expect(normalized).toContain("resume");
+        expect(normalized).toMatch(/manual (human )?transition/);
+
+        expect(normalized).toContain("manual_gates");
+        expect(normalized).toContain("agent_handoff");
+        expect(normalized).toContain("full_auto");
+        expect(normalized).toContain("dev-passed");
+        expect(normalized).toContain("non-empty evidence");
+        expect(normalized).toContain("task:admin");
+        expect(normalized).toContain("manual_only");
+      }
+    });
+
+    it(`${surface.name} develop skill documents the operational sequence`, () => {
+      const normalized = read(surface.develop).toLowerCase().replace(/\s+/g, " ");
+      expect(normalized).toContain("chorus_report_work");
+      expect(normalized).toContain("chorus_report_criteria_self_check");
+      expect(normalized).toMatch(/comment and stop/);
+      expect(normalized).toMatch(/never force the move through `chorus_update_task`/);
+    });
   }
 });
