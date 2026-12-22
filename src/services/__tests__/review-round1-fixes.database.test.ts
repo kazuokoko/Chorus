@@ -8,8 +8,10 @@
  *  B1 — legacy status mutators (task.service updateTask) must project the
  *       core transition back into the workflow board and emit the canonical
  *       'workflow_status_entered' activity, so bound agents are woken
- *       (FR-4 / FR-7). The projection lane is NOT automation: it must not
- *       consume the workflow automation circuit budget (FR-13).
+ *       (FR-4 / FR-7). Since the round-2 fix, agent-driven legacy entries
+ *       share the FR-13 automation circuit budget with the transition lane
+ *       (human-driven legacy entries reset it); see
+ *       review-round2-fixes.database.test.ts for the loop-guard coverage.
  *  B2 — the two remaining direct Task.status writers (bulk agent release,
  *       proposal revocation) must project into the board too.
  *  B3 — archiving a project workflow status that tasks still use must be
@@ -245,9 +247,12 @@ describe("review round-1 blocker regressions (task ae8a6589)", () => {
     expect(value.actorKind).toBeNull();
     expect(value.entryEventKey).toBeTruthy();
     expect(await wakes(t)).toBe(1);
-    // FR-13: the legacy projection lane is not automation — no circuit row.
+    // FR-13 (round-2): agent-driven legacy entries share the automation
+    // circuit — the row exists, consumed one unit of budget, not paused.
     const circuit = await db.workflowAutomationCircuit.findFirst({ where: { taskUuid: t } });
-    expect(circuit).toBeNull();
+    expect(circuit).not.toBeNull();
+    expect(circuit!.consecutiveAutomatedCount).toBe(1);
+    expect(circuit!.pausedAt).toBeNull();
   });
 
   // B4: FR-7 — the agent that performed the transition itself is still woken
@@ -348,8 +353,12 @@ describe("review round-1 blocker regressions (task ae8a6589)", () => {
     expect(entered.length).toBeGreaterThanOrEqual(1);
     const value = entered[entered.length - 1].value as Record<string, unknown>;
     expect(value.source).toBe("legacy_projection");
+    // FR-13 (round-2): revocation is a human ('user') legacy move — it resets
+    // the automation circuit instead of consuming budget.
     const circuit = await db.workflowAutomationCircuit.findFirst({ where: { taskUuid: t } });
-    expect(circuit).toBeNull();
+    expect(circuit).not.toBeNull();
+    expect(circuit!.consecutiveAutomatedCount).toBe(0);
+    expect(circuit!.pausedAt).toBeNull();
   });
 
   // FR-7: repeated entry into the same bound status after leaving it

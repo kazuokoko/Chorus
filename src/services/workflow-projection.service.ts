@@ -7,8 +7,10 @@
 import { randomUUID } from "node:crypto";
 import { createActivityInTx } from "@/services/activity.service";
 import {
+  clampAutomationMaxConsecutive,
   coreStatusToLifecycleCategory,
   getEffectiveWorkflow,
+  isAutomationPaused,
   resolveWorkflowStatusForLifecycleCategory,
 } from "@/services/workflow.service";
 
@@ -112,9 +114,11 @@ export interface ReverseProjectionResult {
   compatibilityWarning: boolean;
   lifecycleCategory: string;
   /**
-   * Publishes the canonical workflow_status_entered activity event. Must be
-   * called AFTER the enclosing transaction commits (listeners read through the
-   * global Prisma client). Present only when changed === true.
+   * Publishes the canonical workflow_status_entered activity event and — when
+   * the entry exhausted the FR-13 automation budget — the accompanying
+   * workflow_automation_paused audit event. Must be called AFTER the enclosing
+   * transaction commits (listeners read through the global Prisma client).
+   * Present only when changed === true.
    */
   publish?: () => void;
 }
@@ -225,13 +229,70 @@ export async function projectCoreStatusChangeIntoWorkflow(
     });
   }
 
+  // FR-13 automation loop guard, legacy lane. The legacy projection lane
+  // shares the same per-task automation circuit (WorkflowAutomationCircuit) as
+  // the transition lane, so agent-driven legacy status changes consume the
+  // project's automation budget and are suppressed (wake, not the status
+  // change) once the circuit is paused or the budget is reached. The legacy
+  // params carry only actorType/actorUuid (no actorKind), so the closest
+  // equivalent of the transition lane's actor classification is used here:
+  // - actorType 'agent' behaves like an automated transition (counts toward
+  //   the budget, suppressed while paused);
+  // - actorType 'user'/'super_admin' behaves like a manual human/editor move
+  //   (resets the counter and clears pausedAt, per FR-13 recovery);
+  // - any other actor ('system'/unknown) neither counts nor resets.
+  // The core status change itself always succeeds; only the bound-agent wake
+  // is suppressed, and the audit records the paused state truthfully.
+  const budget = clampAutomationMaxConsecutive(effective.automationMaxConsecutive);
+  const legacyActorType = params.actorType ?? "system";
+  const agentDriven = legacyActorType === "agent";
+  const humanManualReset = legacyActorType === "user" || legacyActorType === "super_admin";
+
+  const circuit = await tx.workflowAutomationCircuit.upsert({
+    where: { taskUuid: params.taskUuid },
+    create: {
+      companyUuid: params.companyUuid,
+      taskUuid: params.taskUuid,
+      consecutiveAutomatedCount: 0,
+    },
+    update: {},
+  });
+  const circuitWasPaused = isAutomationPaused(circuit, budget);
+
+  // Entries made while the circuit is already paused consume no additional
+  // budget (the transition lane rejects them outright; here the status change
+  // still succeeds but the wake stays suppressed). A manual human/editor move
+  // resets the counter and clears pausedAt even from a paused state.
+  const nextCount = agentDriven && !circuitWasPaused
+    ? circuit.consecutiveAutomatedCount + 1
+    : humanManualReset
+      ? 0
+      : circuit.consecutiveAutomatedCount;
+  const pauseNow = agentDriven && !circuitWasPaused && nextCount >= budget;
+  const automationPaused = pauseNow || (circuitWasPaused && !humanManualReset);
+
+  const entryEventKey = `${params.taskUuid}:projection:${target.uuid}:${nextCount}:${randomUUID()}`;
+
+  await tx.workflowAutomationCircuit.update({
+    where: { taskUuid: params.taskUuid },
+    data: {
+      consecutiveAutomatedCount: nextCount,
+      pausedAt: pauseNow ? new Date() : humanManualReset ? null : circuit.pausedAt,
+      lastEntryEventKey: agentDriven
+        ? entryEventKey
+        : humanManualReset
+          ? null
+          : circuit.lastEntryEventKey,
+    },
+  });
+
   // FR-7 parity with the transition lane: entering an agent-bound workflow
   // status from a legacy core-status mutator must emit the same canonical
   // workflow_status_entered audit/notification payload so the bound agent is
-  // woken. The legacy projection lane never consumes automation budget (only
-  // actorKind === 'workflow_agent' does, per FR-13), so no circuit fields are
-  // needed here; entryEventKey uniqueness keeps repeated legacy entries
-  // re-triggering per FR-7 while remaining dedupe-safe.
+  // woken. entryEventKey uniqueness keeps repeated legacy entries re-triggering
+  // per FR-7 while remaining dedupe-safe; when automationPaused is true the
+  // notification listener suppresses the wake (early return on
+  // automationPaused/stalledOutcome) while the status change still commits.
   const binding = await tx.workflowStatusAgentBinding.findFirst({
     where: {
       companyUuid: params.companyUuid,
@@ -285,10 +346,16 @@ export async function projectCoreStatusChangeIntoWorkflow(
         actorType: actorTypeForActivity(params.actorType ?? "system"),
         actorUuid: params.actorUuid ?? "",
       },
-      automationPaused: false,
-      automationBudget: null,
-      stalledOutcome: null,
-      entryEventKey: `${params.taskUuid}:projection:${target.uuid}:${randomUUID()}`,
+      automationPaused,
+      automationBudgetCount: nextCount,
+      automationMaxConsecutive: budget,
+      automationBudget: {
+        count: nextCount,
+        maxConsecutive: budget,
+        paused: automationPaused,
+      },
+      stalledOutcome: automationPaused ? "automation_paused" : null,
+      entryEventKey,
       automationBindingUuid: binding?.uuid ?? null,
       binding: binding
         ? {
@@ -303,9 +370,58 @@ export async function projectCoreStatusChangeIntoWorkflow(
         : null,
       instructions: binding?.instructions ?? null,
       outgoingTransitions,
-      deliveryRecipientRole: bindingRecipientRole(binding),
+      deliveryRecipientRole: automationPaused ? "none" : bindingRecipientRole(binding),
     },
   });
+
+  // Mirror the transition lane's pause audit: when this entry exhausted the
+  // budget, record a separate workflow_automation_paused event after the
+  // status-entry event so the pause is visible in the activity stream.
+  const postCommitPublish: (() => void)[] = [entered.publish];
+  if (pauseNow) {
+    const paused = await createActivityInTx(tx, {
+      companyUuid: params.companyUuid,
+      projectUuid: params.projectUuid,
+      targetType: "task",
+      targetUuid: params.taskUuid,
+      actorType: actorTypeForActivity(legacyActorType),
+      actorUuid: params.actorUuid ?? "",
+      action: "workflow_automation_paused",
+      value: {
+        taskUuid: params.taskUuid,
+        projectUuid: params.projectUuid,
+        fromWorkflowStatusUuid: current?.uuid ?? null,
+        fromWorkflowStatusKey: current?.key ?? null,
+        fromWorkflowStatusLabel: current?.label ?? null,
+        toWorkflowStatusUuid: target.uuid,
+        toWorkflowStatusKey: target.key ?? null,
+        toWorkflowStatusLabel: target.label ?? null,
+        coreFromStatus: params.fromCoreStatus,
+        coreToStatus: params.toCoreStatus,
+        lifecycleCategory,
+        actorType: actorTypeForActivity(legacyActorType),
+        actorUuid: params.actorUuid ?? "",
+        actorKind: null,
+        source: "legacy_projection",
+        provenance: {
+          source: "legacy_projection",
+          actorKind: null,
+          actorType: actorTypeForActivity(legacyActorType),
+          actorUuid: params.actorUuid ?? "",
+        },
+        automationBudgetCount: nextCount,
+        automationMaxConsecutive: budget,
+        automationPaused: true,
+        automationBudget: {
+          count: nextCount,
+          maxConsecutive: budget,
+          paused: true,
+        },
+        reason: "automation_budget_reached",
+      },
+    });
+    postCommitPublish.push(paused.publish);
+  }
 
   return {
     workflowStatusUuid: target.uuid,
@@ -313,6 +429,11 @@ export async function projectCoreStatusChangeIntoWorkflow(
     usedConfiguredPath,
     compatibilityWarning: Boolean(current && !usedConfiguredPath),
     lifecycleCategory,
-    publish: entered.publish,
+    // Keep a single publish callback so the three projection callers
+    // (task.service.ts, proposal.service.ts, agent-assignment-release.service.ts)
+    // need no changes; the callback chains every post-commit publish in order.
+    publish: () => {
+      for (const publish of postCommitPublish) publish();
+    },
   };
 }

@@ -911,9 +911,12 @@ async function handleWorkflowStatusEnteredActivity(event: ActivityEvent): Promis
     // bound agent — including the very agent that performed the transition.
     // Self-exclusion here would silently drop wakes (e.g. an agent moving its
     // own task into a bound column and never being notified). Loop risk is
-    // bounded: only actorKind 'workflow_agent' consumes the automation
-    // circuit/budget (FR-13), and legacy projection entries do not consume it
-    // at all, so a bound agent can never drive an unbounded wake loop.
+    // bounded by the FR-13 automation circuit, which BOTH lanes now share:
+    // transition-lane entries with actorKind 'workflow_agent' and agent-driven
+    // legacy projection entries (actorType 'agent') consume the same
+    // per-task budget, so once the budget is reached the projection lane
+    // records automationPaused and this handler's early return above
+    // suppresses further wakes until an explicit human/editor recovery.
     const eligible = rawTargets.filter((t) => allowedAgentUuids.has(t.agentUuid));
 
     const eligiblePrimary = eligible.find((t) => t.role === "primary") ?? null;
