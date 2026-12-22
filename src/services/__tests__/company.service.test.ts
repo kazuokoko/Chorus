@@ -521,26 +521,28 @@ describe("updateCompany", () => {
     { oidcIssuer: null },
     { oidcClientId: null },
     { oidcEnabled: false },
+    { localAuthEnabled: true },
     { name: "Renamed", emailDomains: [], oidcIssuer: null, oidcClientId: null, oidcEnabled: false },
-  ])("rejects even empty local OIDC configuration fields: %j", async (payload) => {
+  ])("rejects every auth field even when empty, on both local and OIDC workspaces: %j", async (payload) => {
     mockPrisma.company.findUnique.mockResolvedValue(makeCompany({ localAuthEnabled: true, emailDomains: [] }));
-    await expect(updateCompany(1, payload)).rejects.toMatchObject({ code: "BAD_REQUEST", status: 400 });
+    await expect(updateCompany(1, payload as never)).rejects.toMatchObject({ code: "BAD_REQUEST", status: 400 });
     expect(mockPrisma.company.update).not.toHaveBeenCalled();
   });
 
-  it("retains full OIDC update support", async () => {
-    const payload = { name: "Renamed SSO", emailDomains: ["EXAMPLE.COM"], oidcIssuer: "https://new-id.example.com", oidcClientId: "new-client", oidcEnabled: true };
+  it("points callers at the single auth-mode writer instead of silently converting", async () => {
+    // B1 single-writer guard: the profile writer never touches auth mode; the
+    // error must name updateCompanyAuthMode as the only supported path.
+    // Rà soát đơn-người-viết của B1: lỗi phải trỏ tới updateCompanyAuthMode.
+    await expect(updateCompany(1, { localAuthEnabled: true } as never)).rejects.toThrow(
+      "Authentication mode cannot be changed through company editing; use updateCompanyAuthMode",
+    );
     mockPrisma.company.findUnique.mockResolvedValue(makeCompany({ localAuthEnabled: false, oidcEnabled: true }));
-    mockPrisma.company.update.mockResolvedValue(makeCompany({ ...payload, localAuthEnabled: false }));
-    await expect(updateCompany(1, payload)).resolves.toMatchObject({ name: "Renamed SSO", localAuthEnabled: false, oidcEnabled: true });
-    expect(mockPrisma.company.update).toHaveBeenCalledWith(expect.objectContaining({ data: { ...payload, emailDomains: ["example.com"] } }));
-  });
-
-  it("rejects authentication mode conversion and local OIDC edits", async () => {
-    await expect(updateCompany(1, { localAuthEnabled: true } as never)).rejects.toThrow("Authentication mode");
-    mockPrisma.company.findUnique.mockResolvedValue(makeCompany({ localAuthEnabled: true }));
-    await expect(updateCompany(1, { oidcEnabled: true })).rejects.toThrow("cannot be converted");
-    await expect(updateCompany(1, { oidcIssuer: "https://idp.example" })).rejects.toThrow("cannot be converted");
+    await expect(updateCompany(1, { oidcEnabled: false } as never)).rejects.toThrow(
+      "Authentication mode cannot be changed through company editing",
+    );
+    await expect(updateCompany(1, { oidcIssuer: "https://idp.example" } as never)).rejects.toThrow(
+      "Authentication mode cannot be changed through company editing",
+    );
     expect(mockPrisma.company.update).not.toHaveBeenCalled();
   });
   it("should update company fields", async () => {
@@ -558,24 +560,10 @@ describe("updateCompany", () => {
     );
   });
 
-  it("should lowercase email domains on update", async () => {
-    const updated = makeCompany({ emailDomains: ["example.com"] });
-    mockPrisma.company.update.mockResolvedValue(updated);
-
-    await updateCompany(1, {
-      emailDomains: ["EXAMPLE.COM"],
-    });
-
-    expect(mockPrisma.company.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          emailDomains: ["example.com"],
-        }),
-      })
-    );
-  });
-
-  it("should not modify email domains when not provided", async () => {
+  it("never mutates email domains or other auth state on a profile update", async () => {
+    // B1: email domains are owned by updateCompanyAuthMode / the auth-mode
+    // surface, so a profile rename must write `name` only.
+    // B1: tên miền thuộc updateCompanyAuthMode, đổi tên hồ sơ chỉ ghi `name`.
     const updated = makeCompany();
     mockPrisma.company.update.mockResolvedValue(updated);
 
@@ -586,6 +574,15 @@ describe("updateCompany", () => {
         data: { name: "Updated Name" },
       })
     );
+  });
+
+  it("returns 404 when the company row does not exist", async () => {
+    mockPrisma.company.findUnique.mockResolvedValue(null);
+    await expect(updateCompany(99, { name: "Ghost" })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      status: 404,
+    });
+    expect(mockPrisma.company.update).not.toHaveBeenCalled();
   });
 });
 

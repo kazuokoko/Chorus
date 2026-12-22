@@ -132,23 +132,33 @@ export async function createCompany(data: CompanyCreateInput) {
 }
 
 // ===== Update =====
+/**
+ * Update the workspace profile. Name-only surface (B1 fix): authentication
+ * fields (localAuthEnabled, oidcEnabled, oidcIssuer, oidcClientId,
+ * emailDomains) are rejected regardless of the current auth mode. Auth state
+ * has a single writer: updateCompanyAuthMode, which audits the change and
+ * publishes the account-access event after commit.
+ *
+ * @param id - Company row id.
+ * @param data - Profile update input; only `name` is honored.
+ * @returns Updated company row (public fields).
+ * @throws ApiError BAD_REQUEST 400 when any auth field is present.
+ * @throws ApiError NOT_FOUND 404 when the company does not exist.
+ */
 export async function updateCompany(id: number, data: CompanyUpdateInput) {
-  // Process email domains (lowercase)
+  const AUTH_FIELDS = ["localAuthEnabled", "oidcEnabled", "oidcIssuer", "oidcClientId", "emailDomains"] as const;
+  if (AUTH_FIELDS.some((field) => field in data)) {
+    throw new ApiError(
+      "BAD_REQUEST",
+      "Authentication mode cannot be changed through company editing; use updateCompanyAuthMode",
+      400,
+    );
+  }
   const updateData: CompanyUpdateInput = { ...data };
-  if (data.emailDomains) {
-    updateData.emailDomains = data.emailDomains.map((d) => d.toLowerCase());
-  }
-
-  if ("localAuthEnabled" in data) {
-    throw new ApiError("BAD_REQUEST", "Authentication mode cannot be changed through company editing", 400);
-  }
   return prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT "uuid" FROM "Company" WHERE "id" = ${id} FOR UPDATE`;
     const company = await tx.company.findUnique({ where: { id } });
     if (!company) throw new ApiError("NOT_FOUND", "Company not found", 404);
-    if (company.localAuthEnabled && (data.oidcEnabled !== undefined || data.oidcIssuer !== undefined || data.oidcClientId !== undefined || data.emailDomains !== undefined)) {
-      throw new ApiError("BAD_REQUEST", "Local workspaces cannot be converted to OIDC", 400);
-    }
     return tx.company.update({
       where: { id }, data: updateData,
       select: {

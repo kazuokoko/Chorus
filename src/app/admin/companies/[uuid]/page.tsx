@@ -7,7 +7,6 @@ import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
 import {
   Card,
   CardContent,
@@ -22,7 +21,6 @@ import {
   FolderKanban,
   ArrowLeft,
   Trash2,
-  Key,
 } from "lucide-react";
 import { formatDateTime } from "@/lib/format-date";
 import { InitialAdminInvitation } from "@/components/initial-admin-invitation";
@@ -57,11 +55,10 @@ export default function CompanyDetailPage({
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
-  // Form state
+  // Form state — profile form is name-only (B1 fix). Authentication fields
+  // (email domains, OIDC config) are edited exclusively through the
+  // AuthModeCard in the account management panel, the single audited writer.
   const [name, setName] = useState("");
-  const [emailDomains, setEmailDomains] = useState("");
-  const [oidcIssuer, setOidcIssuer] = useState("");
-  const [oidcClientId, setOidcClientId] = useState("");
 
   useEffect(() => {
     fetchCompany();
@@ -76,9 +73,6 @@ export default function CompanyDetailPage({
         const c = data.data;
         setCompany(c);
         setName(c.name);
-        setEmailDomains(c.emailDomains.join(", "));
-        setOidcIssuer(c.oidcIssuer || "");
-        setOidcClientId(c.oidcClientId || "");
       } else {
         setError(data.error?.message || t("admin.companyNotFound"));
       }
@@ -96,28 +90,15 @@ export default function CompanyDetailPage({
     setSaving(true);
 
     try {
-      // Parse email domains
-      const domains = emailDomains
-        .split(",")
-        .map((d) => d.trim())
-        .filter((d) => d.length > 0);
-
-      // OIDC is enabled if both issuer and clientId are provided
-      const oidcEnabled = !!(oidcIssuer.trim() && oidcClientId.trim());
-
+      // Name-only payload (B1 fix): the profile endpoint rejects every
+      // authentication field, so a stale save can never re-enable a disabled
+      // login method. Auth mode / email domains are edited via the auth-mode
+      // surface (AuthModeCard), the single audited writer.
       const response = await fetch(`/api/admin/companies/${uuid}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: name.trim(),
-          // Local workspaces can be renamed, but their authentication mode is
-          // immutable. Even empty OIDC/domain fields are rejected by the API.
-          ...(!company?.localAuthEnabled && {
-            emailDomains: domains,
-            oidcIssuer: oidcIssuer.trim() || null,
-            oidcClientId: oidcClientId.trim() || null,
-            oidcEnabled,
-          }),
         }),
       });
 
@@ -290,78 +271,8 @@ export default function CompanyDetailPage({
                 disabled={saving}
               />
             </div>
-
-            {!company.localAuthEnabled && (
-              <div className="space-y-2">
-                <Label htmlFor="emailDomains">{t("admin.emailDomains")}</Label>
-                <Input
-                  id="emailDomains"
-                  value={emailDomains}
-                  onChange={(e) => setEmailDomains(e.target.value)}
-                  placeholder={t("admin.emailDomainsPlaceholder")}
-                  disabled={saving}
-                />
-                <p className="text-xs text-muted-foreground">
-                  {t("admin.emailDomainsHelp")}
-                </p>
-              </div>
-            )}
           </CardContent>
         </Card>
-
-        {/* OIDC Configuration */}
-        {!company.localAuthEnabled && (
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Key className="h-4 w-4" />
-                  <CardTitle className="text-sm font-medium">
-                    {t("admin.oidcConfig")}
-                  </CardTitle>
-                </div>
-                {company.oidcEnabled ? (
-                  <Badge variant="success">{t("admin.oidcEnabled")}</Badge>
-                ) : (
-                  <Badge variant="warning">{t("admin.oidcNotConfigured")}</Badge>
-                )}
-              </div>
-              <CardDescription>
-                {t("admin.oidcConfigDesc")}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="oidcIssuer">{t("admin.oidcIssuerUrl")}</Label>
-                <Input
-                  id="oidcIssuer"
-                  type="url"
-                  value={oidcIssuer}
-                  onChange={(e) => setOidcIssuer(e.target.value)}
-                  placeholder={t("admin.oidcIssuerUrlPlaceholder")}
-                  disabled={saving}
-                />
-                <p className="text-xs text-muted-foreground">
-                  {t("admin.oidcIssuerUrlHelp")}
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="oidcClientId">{t("admin.clientId")}</Label>
-                <Input
-                  id="oidcClientId"
-                  value={oidcClientId}
-                  onChange={(e) => setOidcClientId(e.target.value)}
-                  placeholder={t("admin.clientIdPlaceholder")}
-                  disabled={saving}
-                />
-                <p className="text-xs text-muted-foreground">
-                  {t("admin.clientIdHelp")}
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-        )}
 
         {/* Messages */}
         {error && (

@@ -54,12 +54,13 @@ export interface CompanyCreateInput {
 }
 
 // Company update input
+/**
+ * Company profile update input. Name-only (B1 fix): authentication fields are
+ * rejected at the route and service layers; auth state is written exclusively
+ * through CompanyAuthModeUpdateInput / updateCompanyAuthMode.
+ */
 export interface CompanyUpdateInput {
   name?: string;
-  emailDomains?: string[];
-  oidcIssuer?: string | null;
-  oidcClientId?: string | null;
-  oidcEnabled?: boolean;
 }
 
 // Candidate workspace entry for oidc_multi_match responses.

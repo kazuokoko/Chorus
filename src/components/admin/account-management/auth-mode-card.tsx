@@ -37,6 +37,7 @@ export function AuthModeCard({ companyUuid }: AuthModeCardProps) {
   const [snapshot, setSnapshot] = useState<CompanyAuthModeSnapshot | null>(null);
   const [issuer, setIssuer] = useState("");
   const [clientId, setClientId] = useState("");
+  const [emailDomains, setEmailDomains] = useState("");
   const [loading, setLoading] = useState(true);
   const [savingField, setSavingField] = useState<string | null>(null);
   const [savingConfig, setSavingConfig] = useState(false);
@@ -54,6 +55,7 @@ export function AuthModeCard({ companyUuid }: AuthModeCardProps) {
         setSnapshot(data);
         setIssuer(data.oidcIssuer ?? "");
         setClientId(data.oidcClientId ?? "");
+        setEmailDomains(data.emailDomains.join(", "));
         setError(null);
       })
       .catch((err: unknown) => {
@@ -115,6 +117,36 @@ export function AuthModeCard({ companyUuid }: AuthModeCardProps) {
     }
   }, [clientId, companyUuid, issuer, t]);
 
+  /**
+   * Save the email-domain allowlist through the auth-mode writer (B1 fix).
+   * Lưu danh sách tên miền email qua write duy nhất của auth-mode (B1 fix).
+   * Empty input clears the list; the server validates/trims/lowercases each
+   * entry. This replaces the removed profile-form domains field so domains
+   * stay editable in every auth mode including mixed mode.
+   */
+  const saveEmailDomains = useCallback(async () => {
+    const domains = emailDomains
+      .split(",")
+      .map((d) => d.trim())
+      .filter((d) => d.length > 0);
+    setSavingConfig(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const updated = await apiPatch<CompanyAuthModeSnapshot>(
+        `/api/admin/companies/${encodeURIComponent(companyUuid)}/auth-mode`,
+        { emailDomains: domains },
+      );
+      setSnapshot(updated);
+      setEmailDomains(updated.emailDomains.join(", "));
+      setSuccess(t("authMode.saved"));
+    } catch (err) {
+      setError(err instanceof AdminApiError ? err.message : t("errors.network"));
+    } finally {
+      setSavingConfig(false);
+    }
+  }, [companyUuid, emailDomains, t]);
+
   if (loading) {
     return (
       <Card>
@@ -158,6 +190,20 @@ export function AuthModeCard({ companyUuid }: AuthModeCardProps) {
             disabled={savingField !== null}
             onCheckedChange={(value) => void patchField("oidcEnabled", value)}
           />
+        </div>
+        {/* Email domains — single auth-mode writer for every mode (B1 fix). / Tên miền email — write duy nhất cho mọi chế độ xác thực (B1 fix). */}
+        <div className="space-y-1">
+          <Label htmlFor="auth-email-domains">{t("authMode.domainsLabel")}</Label>
+          <Input
+            id="auth-email-domains"
+            value={emailDomains}
+            onChange={(event) => setEmailDomains(event.target.value)}
+            placeholder={t("authMode.domainsPlaceholder")}
+          />
+          <p className="text-xs text-muted-foreground">{t("authMode.domainsHint")}</p>
+          <Button type="button" variant="outline" disabled={savingConfig} onClick={() => void saveEmailDomains()}>
+            {savingConfig ? t("common.saving") : t("authMode.saveDomains")}
+          </Button>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1">
