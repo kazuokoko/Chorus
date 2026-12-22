@@ -283,6 +283,10 @@ describe("review round-1 blocker regressions (task ae8a6589)", () => {
     const circuit = await db.workflowAutomationCircuit.findUniqueOrThrow({ where: { taskUuid: t } });
     expect(circuit.consecutiveAutomatedCount).toBe(8);
     expect(circuit.pausedAt).not.toBeNull();
+    // The circuit was already paused before this move, so no NEW pause record
+    // is written (parity with the engine lane: pauseNow is only true when the
+    // cap is freshly reached).
+    expect(await activitiesFor(t, "workflow_automation_paused")).toHaveLength(0);
   });
 
   // Review round-1 blocker Q2: alternating agent legacy moves bounded by the
@@ -310,6 +314,20 @@ describe("review round-1 blocker regressions (task ae8a6589)", () => {
     const circuit = await db.workflowAutomationCircuit.findUniqueOrThrow({ where: { taskUuid: t } });
     expect(circuit.consecutiveAutomatedCount).toBe(8);
     expect(circuit.pausedAt).not.toBeNull();
+    // Review round-2 blocker fix: hitting the budget cap on the legacy
+    // projection lane must write exactly one visible `workflow_automation_paused`
+    // audit record with the engine's budget fields, just like the transition
+    // engine lane does.
+    const pausedRows = await activitiesFor(t, "workflow_automation_paused");
+    expect(pausedRows).toHaveLength(1);
+    const pausedValue = pausedRows[0].value as Record<string, unknown>;
+    expect(pausedValue.reason).toBe("automation_budget_reached");
+    expect(pausedValue.source).toBe("legacy_projection");
+    expect(pausedValue.taskUuid).toBe(t);
+    expect(pausedValue.automationBudgetCount).toBe(8);
+    expect(pausedValue.automationMaxConsecutive).toBe(8);
+    expect(pausedValue.automationPaused).toBe(true);
+    expect(pausedValue.automationBudget).toEqual({ count: 8, maxConsecutive: 8, paused: true });
   });
 
   // B4: FR-7 — the agent that performed the transition itself is still woken

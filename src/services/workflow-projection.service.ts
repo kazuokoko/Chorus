@@ -360,12 +360,71 @@ export async function projectCoreStatusChangeIntoWorkflow(
     },
   });
 
+  // FR-13 parity with the transition lane: when this entry pushes the circuit
+  // to its budget cap, the pause must be visible in the workflow history just
+  // like the engine lane's `workflow_automation_paused` record. The core move
+  // is already committed by the caller's transaction, so the pause record is
+  // written in the same transaction and published after commit together with
+  // the entry event.
+  let pausedPublish: (() => void) | null = null;
+  if (pauseNow) {
+    const paused = await createActivityInTx(tx, {
+      companyUuid: params.companyUuid,
+      projectUuid: params.projectUuid,
+      targetType: "task",
+      targetUuid: params.taskUuid,
+      actorType: actorTypeForActivity(params.actorType ?? "system"),
+      actorUuid: params.actorUuid ?? "",
+      action: "workflow_automation_paused",
+      value: {
+        taskUuid: params.taskUuid,
+        projectUuid: params.projectUuid,
+        fromWorkflowStatusUuid: current?.uuid ?? null,
+        fromWorkflowStatusKey: current?.key ?? null,
+        fromWorkflowStatusLabel: current?.label ?? null,
+        toWorkflowStatusUuid: target.uuid,
+        toWorkflowStatusKey: target.key ?? null,
+        toWorkflowStatusLabel: target.label ?? null,
+        coreFromStatus: params.fromCoreStatus,
+        coreToStatus: params.toCoreStatus,
+        lifecycleCategory,
+        actorType: actorTypeForActivity(params.actorType ?? "system"),
+        actorUuid: params.actorUuid ?? "",
+        actorKind: null,
+        source: "legacy_projection",
+        provenance: {
+          source: "legacy_projection",
+          actorKind: null,
+          actorType: actorTypeForActivity(params.actorType ?? "system"),
+          actorUuid: params.actorUuid ?? "",
+        },
+        automationBudgetCount: nextCount,
+        automationMaxConsecutive: automationBudget,
+        automationPaused,
+        automationBudget: {
+          count: nextCount,
+          maxConsecutive: automationBudget,
+          paused: automationPaused,
+        },
+        reason: "automation_budget_reached",
+      },
+    });
+    pausedPublish = paused.publish;
+  }
+
   return {
     workflowStatusUuid: target.uuid,
     changed: true,
     usedConfiguredPath,
     compatibilityWarning: Boolean(current && !usedConfiguredPath),
     lifecycleCategory,
-    publish: entered.publish,
+    // Both audit events (entry, and the pause record when the budget cap is
+    // newly reached) must publish only after the enclosing transaction commits.
+    publish: pausedPublish
+      ? () => {
+          entered.publish();
+          pausedPublish?.();
+        }
+      : entered.publish,
   };
 }
