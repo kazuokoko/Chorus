@@ -1242,9 +1242,12 @@ eventBus.on("activity", (event: ActivityEvent & { _remote?: boolean }) => {
   // tearing down their database instead of racing asynchronous notification work.
   const pending = handleActivity(event);
   pendingActivityHandlers.add(pending);
-  void pending.finally(() => {
+  const forget = () => {
     pendingActivityHandlers.delete(pending);
-  });
+  };
+  // Handle fulfillment and rejection in place: unlike `.finally()`, this never
+  // creates a second rejected promise just because the handler itself failed.
+  void pending.then(forget, forget);
 });
 
 nlLogger.info("Subscribed to activity events");

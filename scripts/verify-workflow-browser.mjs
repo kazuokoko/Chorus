@@ -271,7 +271,6 @@ const expectedColumns = {
   en: ["To Do", "In Progress", "To Verify", "Done"],
   zh: [zhMessages.status.todo, zhMessages.status.inProgress, zhMessages.status.toVerify, zhMessages.status.done],
 };
-const wfTab = { en: enMessages.projectSettings.workflow.tab, zh: zhMessages.projectSettings.workflow.tab };
 
 async function waitTaskInColumn(page, title, columnKey, timeoutMs = 10000) {
   await page.waitForFunction(({ title, columnKey }) => {
@@ -622,11 +621,22 @@ try {
     page.on("pageerror", (error) => failures.push(`pageerror zh invalid: ${error.message}`));
     await page.goto(`${base}/projects/${projectUuid}/tasks`, { waitUntil: "load" });
     await page.waitForTimeout(1400);
+    await waitTaskInColumn(page, invalidZhTitle, "todo");
     await dragTaskToColumn(page, invalidZhTitle, "done");
     const invalidZhText = zhMessages.workflowBoard.invalidTransition
       .replace("{from}", zhMessages.status.todo)
       .replace("{to}", zhMessages.status.done);
-    await page.getByText(invalidZhText, { exact: false }).first().waitFor({ state: "visible", timeout: 8000 });
+    const invalidZhVisible = await page.getByText(invalidZhText, { exact: false }).first()
+      .waitFor({ state: "visible", timeout: 8000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!invalidZhVisible) {
+      await shot(page, "zh-dark-invalid-drag-missing-error");
+      const body = await page.locator("body").innerText();
+      console.error("zh invalid-drag diagnostic body excerpt:", body.slice(Math.max(0, body.indexOf(invalidZhTitle) - 500), body.indexOf(invalidZhTitle) + 1500));
+      console.error("zh invalid-drag expected text:", invalidZhText);
+    }
+    check("invalid Chinese drag localized error is visible", invalidZhVisible);
     await waitTaskInColumn(page, invalidZhTitle, "todo");
     await waitTaskNotInColumn(page, invalidZhTitle, "done");
     check("invalid Chinese drag shows localized error and reverts to the source column", true);
