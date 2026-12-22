@@ -773,7 +773,7 @@ export function ProjectWorkflowTab({
               onValueChange={setAutomationMode}
               disabled={!canEdit || busy}
             >
-              <SelectTrigger>
+              <SelectTrigger aria-label={t("projectSettings.workflow.automationModeLabel")}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -793,6 +793,7 @@ export function ProjectWorkflowTab({
               type="number"
               min={1}
               max={20}
+              aria-label={t("projectSettings.workflow.automationBudgetLabel")}
               value={automationBudget}
               onChange={(e) => setAutomationBudget(e.target.value)}
               disabled={!canEdit || busy}
@@ -1059,7 +1060,7 @@ export function ProjectWorkflowTab({
                 <Input
                   value={statusKey}
                   onChange={(e) => setStatusKey(e.target.value)}
-                  placeholder="reopened"
+                  placeholder={t("projectSettings.workflow.statusKeyPlaceholder")}
                 />
               </div>
             )}
@@ -1068,7 +1069,7 @@ export function ProjectWorkflowTab({
               <Input
                 value={statusLabel}
                 onChange={(e) => setStatusLabel(e.target.value)}
-                placeholder="Reopened"
+                placeholder={t("projectSettings.workflow.statusLabelPlaceholder")}
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -1202,7 +1203,7 @@ export function ProjectWorkflowTab({
               <div className="space-y-1.5">
                 <Label>{t("projectSettings.workflow.fromStatusLabel")}</Label>
                 <Select value={edgeFromUuid} onValueChange={setEdgeFromUuid}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label={t("projectSettings.workflow.fromStatusLabel")}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1217,7 +1218,7 @@ export function ProjectWorkflowTab({
               <div className="space-y-1.5">
                 <Label>{t("projectSettings.workflow.toStatusLabel")}</Label>
                 <Select value={edgeToUuid} onValueChange={setEdgeToUuid}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label={t("projectSettings.workflow.toStatusLabel")}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1236,7 +1237,7 @@ export function ProjectWorkflowTab({
                 <Input
                   value={edgeKey}
                   onChange={(e) => setEdgeKey(e.target.value)}
-                  placeholder="reopen"
+                  placeholder={t("projectSettings.workflow.transitionKeyPlaceholder")}
                 />
               </div>
               <div className="space-y-1.5">
@@ -1244,7 +1245,7 @@ export function ProjectWorkflowTab({
                 <Input
                   value={edgeLabel}
                   onChange={(e) => setEdgeLabel(e.target.value)}
-                  placeholder="Reopen"
+                  placeholder={t("projectSettings.workflow.transitionLabelPlaceholder")}
                 />
               </div>
             </div>
@@ -1306,7 +1307,7 @@ export function ProjectWorkflowTab({
                   await loadInstancesForAgent(val, setPrimaryInstances);
                 }}
               >
-                <SelectTrigger>
+                <SelectTrigger aria-label={t("projectSettings.workflow.primaryAgentLabel")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -1362,7 +1363,7 @@ export function ProjectWorkflowTab({
                   await loadInstancesForAgent(val, setBackupInstances);
                 }}
               >
-                <SelectTrigger>
+                <SelectTrigger aria-label={t("projectSettings.workflow.backupAgentLabel")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

@@ -147,8 +147,9 @@ describe("ProjectWorkflowTab", () => {
 
     expect(await screen.findByTestId("workflow-mode-badge")).toHaveTextContent("项目自定义");
     await user.click(screen.getByRole("button", { name: "添加列" }));
-    await user.type(screen.getByPlaceholderText("reopened"), "reopened");
-    await user.type(screen.getByPlaceholderText("Reopened"), "Reopened");
+    const workflowMessages = zh.projectSettings.workflow;
+    await user.type(screen.getByPlaceholderText(workflowMessages.statusKeyPlaceholder), "reopened");
+    await user.type(screen.getByPlaceholderText(workflowMessages.statusLabelPlaceholder), "Reopened");
     await user.click(screen.getByRole("button", { name: "保存" }));
 
     expect(await screen.findByTestId("workflow-status-row-reopened")).toBeInTheDocument();

@@ -1208,13 +1208,46 @@ export async function handleActivity(event: ActivityEvent): Promise<void> {
   }
 }
 
+const pendingActivityHandlers = new Set<Promise<void>>();
+
+/**
+ * Wait until every locally queued activity notification handler has settled,
+ * including handlers enqueued recursively while earlier ones settle. / Chờ
+ * toàn bộ handler notification của activity đang xếp hàng local settle xong,
+ * kể cả handler được enqueue đệ quy trong lúc handler trước đang settle.
+ *
+ * Exported for real-database integration tests, which must not close their
+ * database pool while the intentionally fire-and-forget listener is still
+ * using it. Production request paths do not await the listener. / Export cho
+ * integration test dùng database thật vì test không được đóng pool khi listener
+ * fire-and-forget vẫn đang dùng pool; request path production không await listener.
+ *
+ * @returns Resolves after the listener is locally idle; handler failures are
+ *   already logged and swallowed by `handleActivity`. / Resolve sau khi listener
+ *   idle local; lỗi handler đã được `handleActivity` log và nuốt.
+ */
+export async function waitForNotificationListenerIdleForTests(): Promise<void> {
+  while (pendingActivityHandlers.size > 0) {
+    await Promise.allSettled([...pendingActivityHandlers]);
+  }
+}
+
 // Subscribe to activity events
 eventBus.on("activity", (event: ActivityEvent & { _remote?: boolean }) => {
   // Skip events relayed from other instances via Redis — the originating
   // instance already created notifications, so processing again would duplicate.
   if (event._remote) return;
-  // Fire-and-forget — don't block the activity creation flow
-  handleActivity(event);
+  // Fire-and-forget — don't block the activity creation flow. Keep a test-only
+  // settlement handle so integration tests can quiesce the listener before
+  // tearing down their database instead of racing asynchronous notification work.
+  const pending = handleActivity(event);
+  pendingActivityHandlers.add(pending);
+  const forget = () => {
+    pendingActivityHandlers.delete(pending);
+  };
+  // Handle fulfillment and rejection in place: unlike `.finally()`, this never
+  // creates a second rejected promise just because the handler itself failed.
+  void pending.then(forget, forget);
 });
 
 nlLogger.info("Subscribed to activity events");
