@@ -204,10 +204,13 @@ Chorus renders the link as a compact citation: hover or keyboard focus reveals t
 |------|---------|
 | `chorus_list_tasks` | List project Tasks (filterable by status/priority/proposalUuids, paginated) |
 | `chorus_get_task` | Get a single Task's details and context |
+| `chorus_get_task_workflow` | Read effective dynamic workflow state, active binding/instructions, automation state, and caller-specific allowed transitions |
 | `chorus_get_available_tasks` | Get claimable Tasks (status=open, optional proposalUuids filter) |
 | `chorus_get_unblocked_tasks` | Get tasks ready to start — all dependencies resolved (done/closed). `to_verify` is NOT considered resolved. |
 
 **Proposal filtering** — `chorus_list_tasks`, `chorus_get_available_tasks`, and `chorus_get_unblocked_tasks` all accept an optional `proposalUuids` parameter (array of proposal UUID strings).
+
+**Dynamic workflow execution** — when a task enters an agent-bound custom workflow column, inspect it with `chorus_get_task` plus `chorus_get_task_workflow`, then execute only a caller-allowed outgoing edge with `chorus_workflow_transition_task`. Pass `targetStatusUuid` or `transitionUuid` whenever `explicitTargetRequired` is true, and pass `expectedWorkflowStatusUuid` when continuing from a prior read so a concurrent move fails closed as `stale_source`. Workflow-bound execution never changes the task assignee. `manual_only` edges, protected final human gates, acceptance evidence, dependencies, and the automation budget remain enforced; when no edge is allowed, stop with a task comment explaining the blocker instead of forcing a legacy status mutation.
 
 ### Assignments
 

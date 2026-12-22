@@ -517,6 +517,36 @@ describe("MCP central project access", () => {
     expect(eventBus.emitPresence).not.toHaveBeenCalled();
   });
 
+  it.each(["chorus_get_task_workflow", "chorus_workflow_transition_task"] as const)(
+    "authorizes %s against the task project at viewer level",
+    async (toolName) => {
+      const hidden = authorizeToolProjectAccess(
+        toolName,
+        { taskUuid: "task-private" },
+        auth("nonmember"),
+        getToolProjectAccessPolicy(toolName),
+      );
+      await expect(hidden).rejects.toThrow("Task not found");
+
+      const authorized = await authorizeToolProjectAccess(
+        toolName,
+        { taskUuid: "task-private" },
+        auth("viewer"),
+        getToolProjectAccessPolicy(toolName),
+      );
+      expect(authorized).toEqual([{ entityType: "task", entityUuid: "task-private", projectUuid: "private" }]);
+    },
+  );
+
+  it("chorus_workflow_transition_task still requires task:write before project resolution", async () => {
+    await expect(authorizeToolProjectAccess(
+      "chorus_workflow_transition_task",
+      { taskUuid: "task-private" },
+      auth("viewer", ["task:read"]),
+      getToolProjectAccessPolicy("chorus_workflow_transition_task"),
+    )).rejects.toThrow("Missing agent capability: task:write");
+  });
+
   it.each([
     ["chorus_move_idea", { ideaUuid: "idea-public", targetProjectUuid: "private" }],
     ["chorus_update_task", { taskUuid: "task-public", addDependsOn: ["task-private"] }],

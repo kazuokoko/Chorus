@@ -202,10 +202,13 @@ Chorus renders the link as a compact citation: hover or keyboard focus reveals t
 |------|---------|
 | `chorus_list_tasks` | List project Tasks (filterable by status/priority/proposalUuids, paginated) |
 | `chorus_get_task` | Get a single Task's details and context |
+| `chorus_get_task_workflow` | Read effective dynamic workflow state, active binding/instructions, automation state, and caller-specific allowed transitions |
 | `chorus_get_available_tasks` | Get claimable Tasks (status=open, optional proposalUuids filter) |
 | `chorus_get_unblocked_tasks` | Get tasks ready to start — all dependencies resolved (done/closed). `to_verify` is NOT considered resolved. |
 
 **Proposal filtering** — `chorus_list_tasks`, `chorus_get_available_tasks`, and `chorus_get_unblocked_tasks` all accept an optional `proposalUuids` parameter (array of proposal UUID strings).
+
+**Dynamic workflow execution** — when a task enters an agent-bound custom workflow column, inspect it with `chorus_get_task` plus `chorus_get_task_workflow`, then execute only a caller-allowed outgoing edge with `chorus_workflow_transition_task`. Pass `targetStatusUuid` or `transitionUuid` whenever `explicitTargetRequired` is true, and pass `expectedWorkflowStatusUuid` when continuing from a prior read so a concurrent move fails closed as `stale_source`. Workflow-bound execution never changes the task assignee. `manual_only` edges, protected final human gates, acceptance evidence, dependencies, and the automation budget remain enforced; when no edge is allowed, stop with a task comment explaining the blocker instead of forcing a legacy status mutation.
 
 ### Assignments
 
@@ -354,7 +357,7 @@ The table below shows default tool availability for each preset (no custom permi
 | `chorus_checkin` | (public) | Yes | Yes | Yes |
 | `chorus_add_comment` / `chorus_get_comments` | (public) | Yes | Yes | Yes |
 | `chorus_update_task` (field edits + status) | (public; assignee required for status) | Yes | Yes | Yes |
-| `chorus_claim_task` / `chorus_release_task` / `chorus_submit_for_verify` / `chorus_report_work` / `chorus_report_criteria_self_check` | `task:write` | Yes | **Yes** (0.7.0+) | Yes |
+| `chorus_claim_task` / `chorus_release_task` / `chorus_submit_for_verify` / `chorus_report_work` / `chorus_report_criteria_self_check` / `chorus_workflow_transition_task` | `task:write` | Yes | **Yes** (0.7.0+) | Yes |
 | `chorus_claim_idea` / `chorus_release_idea` / `chorus_move_idea` / `chorus_pm_create_idea` / `chorus_edit_idea` / `chorus_pm_start_elaboration` / `chorus_pm_skip_elaboration` | `idea:write` | No | Yes | Yes |
 | `chorus_pm_create_proposal` / `chorus_pm_*_proposal` / `chorus_pm_*_draft` / `chorus_create_tasks` / `chorus_pm_assign_task` / `chorus_update_task` (dependency edits via `addDependsOn`/`removeDependsOn`) | `proposal:write` | No | Yes | Yes |
 | `chorus_pm_create_document` / `chorus_pm_update_document` / `chorus_create_report` | `document:write` | No | Yes | Yes |

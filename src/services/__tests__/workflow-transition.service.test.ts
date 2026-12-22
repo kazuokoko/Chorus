@@ -125,6 +125,10 @@ const fixture = vi.hoisted(() => {
         state.bindings.filter((row) => matches(row, where)).map((row) => ({ ...row }))),
     },
     workflowAutomationCircuit: {
+      findUnique: vi.fn(async ({ where }: { where: { taskUuid: string } }) => {
+        const row = state.circuits.find((item) => item.taskUuid === where.taskUuid);
+        return row ? { ...row } : null;
+      }),
       upsert: vi.fn(async ({ where, create, update }: { where: { taskUuid: string }; create: Record<string, unknown>; update: Record<string, unknown> }) => {
         let row = state.circuits.find((item) => item.taskUuid === where.taskUuid);
         if (!row) {
@@ -288,6 +292,10 @@ import {
   transitionTaskWorkflow,
   WorkflowTransitionError,
 } from "@/services/workflow-transition.service";
+import {
+  getTaskWorkflowForActor,
+  transitionTaskWorkflowAsAgent,
+} from "@/services/workflow-agent.service";
 
 const companyUuid = "co-1";
 const projectUuid = "pr-1";
@@ -366,6 +374,28 @@ describe("transitionTaskWorkflow directed execution and core synchronization", (
     expect(result).toMatchObject({ fromCoreStatus: "assigned", toCoreStatus: "done", coreStatusChanged: true });
     expect(taskRow()).toMatchObject({ status: "done", workflowStatusUuid: "st-done" });
     expect(activities("workflow_transitioned")).toHaveLength(1);
+  });
+
+  it("requires an explicit target when the current workflow status fans out", async () => {
+    Object.assign(taskRow(), { status: "to_verify", workflowStatusUuid: "st-verify" });
+
+    await expect(transitionTaskWorkflow(input({ targetStatusUuid: undefined }))).rejects.toMatchObject({
+      code: "explicit_target_required",
+      status: 400,
+    });
+
+    expect(taskRow()).toMatchObject({ status: "to_verify", workflowStatusUuid: "st-verify" });
+    const rejection = activities("workflow_transition_rejected")[0];
+    expect(rejection.value).toMatchObject({ reason: "explicit_target_required", outgoingTransitionCount: 2 });
+  });
+
+  it("selects an exact fan-out edge by transitionUuid", async () => {
+    Object.assign(taskRow(), { status: "to_verify", workflowStatusUuid: "st-verify" });
+
+    const result = await transitionTaskWorkflow(input({ targetStatusUuid: undefined, transitionUuid: "tr-reopen" }));
+
+    expect(result.transitionUuid).toBe("tr-reopen");
+    expect(taskRow()).toMatchObject({ status: "in_progress", workflowStatusUuid: "st-progress" });
   });
 
   it("rejects expectedWorkflowStatusUuid mismatch as stale_source inside the lock", async () => {
@@ -545,6 +575,33 @@ describe("workflow actor authorization and automation budget", () => {
     expect(taskRow().workflowStatusUuid).toBe("st-progress");
   });
 
+  it("permits the task assignee through the legacy-compatible agent lane without automation attribution", async () => {
+    const result = await transitionTaskWorkflow(input({
+      targetStatusUuid: "st-verify", actorType: "agent", actorUuid: "agent-assignee",
+      actorKind: "assignee_agent", source: "mcp",
+    }));
+
+    expect(result).toMatchObject({ ok: true, transitionUuid: "tr-submit", toCoreStatus: "to_verify" });
+    expect(result.automation).toMatchObject({ automated: false, consecutiveAutomatedCount: 0 });
+    expect(taskRow()).toMatchObject({
+      status: "to_verify",
+      workflowStatusUuid: "st-verify",
+      assigneeType: "agent",
+      assigneeUuid: "agent-assignee",
+    });
+    expect(activities("workflow_transitioned")[0].value).toMatchObject({ actorKind: "assignee_agent", source: "mcp" });
+  });
+
+  it("rejects a non-assignee agent using the legacy-compatible assignee lane", async () => {
+    await expect(transitionTaskWorkflow(input({
+      targetStatusUuid: "st-verify", actorType: "agent", actorUuid: "agent-other",
+      actorKind: "assignee_agent", source: "mcp",
+    }))).rejects.toMatchObject({ code: "assignee_required", status: 403 });
+
+    expect(taskRow()).toMatchObject({ status: "in_progress", workflowStatusUuid: "st-progress" });
+    expect(activities("workflow_transition_rejected")[0].value).toMatchObject({ reason: "assignee_required" });
+  });
+
   it("permits the configured backup logical agent", async () => {
     const result = await transitionTaskWorkflow(input({
       targetStatusUuid: "st-verify", actorType: "agent", actorUuid: "agent-backup",
@@ -558,6 +615,18 @@ describe("workflow actor authorization and automation budget", () => {
       "viewer",
       expect.anything(),
     );
+  });
+
+  it("rejects a bound workflow agent without project viewer access and audits the denial", async () => {
+    mockCanActorAccessProject.mockResolvedValue(false);
+
+    await expect(transitionTaskWorkflow(input({
+      targetStatusUuid: "st-verify", actorType: "agent", actorUuid: "agent-workflow",
+      actorKind: "workflow_agent", source: "automation",
+    }))).rejects.toMatchObject({ code: "project_access_denied", status: 403 });
+
+    expect(taskRow().workflowStatusUuid).toBe("st-progress");
+    expect(activities("workflow_transition_rejected")[0].value).toMatchObject({ reason: "project_access_denied" });
   });
 
   it("manual_only edges reject workflow agents", async () => {
@@ -583,7 +652,96 @@ describe("workflow actor authorization and automation budget", () => {
     }));
 
     expect(result.toCoreStatus).toBe("done");
+    const finalAudit = activities("workflow_final_completion_auto")[0];
+    expect(finalAudit).toMatchObject({ actorType: "agent", actorUuid: "agent-workflow" });
+    expect(finalAudit.value).toMatchObject({
+      actorUuid: "agent-workflow",
+      actorKind: "workflow_agent",
+      transitionUuid: "tr-verify",
+      criteriaSnapshot: [
+        { uuid: "ac-1", required: true, devStatus: "passed", hasEvidence: true, devEvidence: "implementation evidence" },
+      ],
+    });
+  });
+
+  it("full_auto also allows a protected final edge whose policy inherits the project allowance", async () => {
+    Object.assign(taskRow(), { status: "to_verify", workflowStatusUuid: "st-verify" });
+    fixture.state.configs[0].automationMode = "full_auto";
+    fixture.state.criteria.push({
+      uuid: "ac-1", taskUuid, description: "required", required: true, sortOrder: 0,
+      status: "pending", evidence: null, devStatus: "passed", devEvidence: "implementation evidence",
+    });
+
+    const result = await transitionTaskWorkflow(input({
+      targetStatusUuid: "st-done", actorType: "agent", actorUuid: "agent-workflow",
+      actorKind: "workflow_agent", source: "automation",
+    }));
+
+    expect(result.toCoreStatus).toBe("done");
     expect(activities("workflow_final_completion_auto")).toHaveLength(1);
+  });
+
+  it("agent_handoff keeps protected final completion human-gated even when the edge opts in", async () => {
+    Object.assign(taskRow(), { status: "to_verify", workflowStatusUuid: "st-verify" });
+    fixture.state.configs[0].automationMode = "agent_handoff";
+    fixture.state.transitions.find((transition) => transition.uuid === "tr-verify")!.automationPolicy = "final_completion_allowed";
+
+    await expect(transitionTaskWorkflow(input({
+      targetStatusUuid: "st-done", actorType: "agent", actorUuid: "agent-workflow",
+      actorKind: "workflow_agent", source: "automation",
+    }))).rejects.toMatchObject({ code: "final_completion_human_gate", status: 403 });
+    expect(taskRow()).toMatchObject({ status: "to_verify", workflowStatusUuid: "st-verify" });
+  });
+
+  it("full_auto does not treat an agent_allowed non-final policy as final-completion permission", async () => {
+    Object.assign(taskRow(), { status: "to_verify", workflowStatusUuid: "st-verify" });
+    fixture.state.configs[0].automationMode = "full_auto";
+    fixture.state.transitions.find((transition) => transition.uuid === "tr-verify")!.automationPolicy = "agent_allowed";
+
+    await expect(transitionTaskWorkflow(input({
+      targetStatusUuid: "st-done", actorType: "agent", actorUuid: "agent-workflow",
+      actorKind: "workflow_agent", source: "automation",
+    }))).rejects.toMatchObject({ code: "final_completion_human_gate", status: 403 });
+    expect(taskRow().status).toBe("to_verify");
+  });
+
+  it("manual_gates rejects an inherit non-final edge while agent_handoff permits it", async () => {
+    fixture.state.transitions.find((transition) => transition.uuid === "tr-submit")!.automationPolicy = "inherit";
+
+    await expect(transitionTaskWorkflow(input({
+      targetStatusUuid: "st-verify", actorType: "agent", actorUuid: "agent-workflow",
+      actorKind: "workflow_agent", source: "automation",
+    }))).rejects.toMatchObject({ code: "automation_policy_denied", status: 403 });
+    expect(taskRow().workflowStatusUuid).toBe("st-progress");
+
+    fixture.state.configs[0].automationMode = "agent_handoff";
+    const result = await transitionTaskWorkflow(input({
+      targetStatusUuid: "st-verify", actorType: "agent", actorUuid: "agent-workflow",
+      actorKind: "workflow_agent", source: "automation",
+    }));
+    expect(result).toMatchObject({ ok: true, transitionUuid: "tr-submit" });
+    expect(taskRow().workflowStatusUuid).toBe("st-verify");
+  });
+
+  it.each(["pending", "failed"] as const)("rejects automated final completion when a required criterion is dev-%s", async (devStatus) => {
+    Object.assign(taskRow(), { status: "to_verify", workflowStatusUuid: "st-verify" });
+    fixture.state.configs[0].automationMode = "full_auto";
+    fixture.state.transitions.find((transition) => transition.uuid === "tr-verify")!.automationPolicy = "final_completion_allowed";
+    fixture.state.criteria.push({
+      uuid: "ac-1", taskUuid, description: "required", required: true, sortOrder: 0,
+      status: "pending", evidence: null, devStatus, devEvidence: "implementation evidence",
+    });
+
+    await expect(transitionTaskWorkflow(input({
+      targetStatusUuid: "st-done", actorType: "agent", actorUuid: "agent-workflow",
+      actorKind: "workflow_agent", source: "automation",
+    }))).rejects.toMatchObject({ code: "acceptance_criteria_not_ready" });
+
+    expect(taskRow()).toMatchObject({ status: "to_verify", workflowStatusUuid: "st-verify" });
+    expect((activities("workflow_transition_rejected")[0].value as { invalidCriteria: unknown }).invalidCriteria).toEqual([
+      expect.objectContaining({ uuid: "ac-1", devStatus }),
+    ]);
+    expect(activities("workflow_final_completion_auto")).toHaveLength(0);
   });
 
   it("rejects automated final completion when required evidence is missing", async () => {
@@ -658,6 +816,196 @@ describe("legacy core reverse projection", () => {
     expect(taskRow()).toMatchObject({ status: "closed", workflowStatusUuid: "st-done" });
     expect(activities("workflow_compatibility_projection")).toHaveLength(1);
     expect(activities("workflow_compatibility_projection")[0].value).toMatchObject({ reason: "no_configured_path" });
+  });
+});
+
+describe("agent-facing workflow read and scoped execution service", () => {
+  function bindStatus(statusUuid: string, overrides: Record<string, unknown> = {}) {
+    fixture.state.bindings.push({
+      uuid: `bind-${statusUuid}`, companyUuid, projectUuid, statusUuid, enabled: true,
+      primaryAgentUuid: null, backupAgentUuid: null,
+      primaryAgentInstanceUuid: null, backupAgentInstanceUuid: null,
+      instructions: "Complete this column, then transition explicitly",
+      ...overrides,
+    });
+  }
+
+  it("returns effective state, binding instructions, automation budget, and caller-specific allowed transitions", async () => {
+    bindStatus("st-todo", {
+      primaryAgentInstanceUuid: "inst-primary",
+      backupAgentUuid: "agent-backup",
+    });
+    fixture.state.instances.push({ uuid: "inst-primary", companyUuid, agentUuid: "agent-primary" });
+    Object.assign(fixture.state.statuses[0], { id: 11 });
+    Object.assign(fixture.state.transitions[0], { id: 12 });
+    Object.assign(fixture.state.bindings[0], { id: 13 });
+
+    const result = await getTaskWorkflowForActor({
+      companyUuid,
+      taskUuid,
+      actor: { type: "agent", uuid: "agent-backup" },
+    });
+
+    expect(result).toMatchObject({
+      taskUuid,
+      projectUuid,
+      coreStatus: "assigned",
+      workflowStatusUuid: "st-todo",
+      instructions: "Complete this column, then transition explicitly",
+      outgoingTransitionCount: 1,
+      explicitTargetRequired: false,
+    });
+    expect(result.workflow).toMatchObject({ automationMode: "manual_gates" });
+    expect(mockCanActorAccessProject).toHaveBeenCalledWith(
+      companyUuid,
+      { type: "agent", uuid: "agent-backup" },
+      projectUuid,
+      "viewer",
+      expect.anything(),
+    );
+    expect(result.workflowStatus).toMatchObject({ key: "todo", lifecycleCategory: "todo" });
+    expect(result.activeBinding).toMatchObject({
+      statusUuid: "st-todo",
+      logicalPrimaryAgentUuid: "agent-primary",
+      logicalBackupAgentUuid: "agent-backup",
+    });
+    expect(result.actor).toMatchObject({
+      actorUuid: "agent-backup",
+      actorKind: "workflow_agent",
+      bindingRole: "backup",
+      assigneeLogicalAgentUuid: "agent-assignee",
+      canTransition: true,
+    });
+    expect(result.automation).toMatchObject({
+      mode: "manual_gates", maxConsecutive: 2, budget: 2,
+      consecutiveAutomatedCount: 0, paused: false,
+    });
+    expect(result.allowedTransitions).toHaveLength(1);
+    expect(result.allowedTransitions[0]).toMatchObject({
+      uuid: "tr-start", toStatusUuid: "st-progress", allowed: true,
+    });
+    expect(JSON.stringify(result.workflow)).not.toContain("\"id\"");
+  });
+
+  it("evaluates fan-out transitions without choosing a path and keeps protected completion human-gated", async () => {
+    Object.assign(taskRow(), { status: "to_verify", workflowStatusUuid: "st-verify" });
+    bindStatus("st-verify", { primaryAgentUuid: "agent-workflow" });
+
+    const result = await getTaskWorkflowForActor({
+      companyUuid,
+      taskUuid,
+      actor: { type: "agent", uuid: "agent-workflow" },
+    });
+
+    expect(result.explicitTargetRequired).toBe(true);
+    expect(result.outgoingTransitions).toHaveLength(2);
+    expect(result.allowedTransitions.map((transition) => transition.uuid)).toEqual(["tr-reopen"]);
+    expect(result.outgoingTransitions.find((transition) => transition.uuid === "tr-verify")).toMatchObject({
+      allowed: false,
+      rejectionReason: "final_completion_human_gate",
+      protectedFinal: true,
+    });
+    expect(result.outgoingTransitions.find((transition) => transition.uuid === "tr-reopen")).toMatchObject({
+      allowed: true,
+      rejectionReason: null,
+    });
+  });
+
+  it("returns binding rejection details for a wrong logical agent without mutating the task", async () => {
+    bindStatus("st-todo", { primaryAgentUuid: "agent-workflow" });
+
+    const result = await getTaskWorkflowForActor({
+      companyUuid,
+      taskUuid,
+      actor: { type: "agent", uuid: "agent-other" },
+    });
+
+    expect(result.actor).toMatchObject({ actorKind: "workflow_agent", bindingRole: null, canTransition: false });
+    expect(result.allowedTransitions).toHaveLength(0);
+    expect(result.outgoingTransitions[0]).toMatchObject({
+      allowed: false,
+      rejectionReason: "workflow_binding_required",
+    });
+    expect(taskRow()).toMatchObject({ status: "assigned", workflowStatusUuid: "st-todo" });
+  });
+
+  it("resolves a missing stored workflow status lazily for read output without persisting a repair", async () => {
+    taskRow().workflowStatusUuid = null;
+
+    const result = await getTaskWorkflowForActor({
+      companyUuid,
+      taskUuid,
+      actor: { type: "agent", uuid: "agent-assignee" },
+    });
+
+    expect(result).toMatchObject({
+      workflowStatusUuid: "st-todo",
+      storedWorkflowStatusUuid: null,
+      workflowStatusResolvedLazily: true,
+    });
+    expect(taskRow().workflowStatusUuid).toBeNull();
+  });
+
+  it("denies the read when the caller lacks project viewer access", async () => {
+    mockCanActorAccessProject.mockResolvedValueOnce(false);
+
+    await expect(getTaskWorkflowForActor({
+      companyUuid,
+      taskUuid,
+      actor: { type: "agent", uuid: "agent-backup" },
+    })).rejects.toMatchObject({ code: "project_access_denied", status: 403 });
+  });
+
+  it("executes as an instance-pinned backup logical agent without changing task assignment", async () => {
+    bindStatus("st-todo", { backupAgentInstanceUuid: "inst-backup" });
+    fixture.state.instances.push({ uuid: "inst-backup", companyUuid, agentUuid: "agent-backup" });
+
+    const result = await transitionTaskWorkflowAsAgent({
+      companyUuid,
+      taskUuid,
+      actorUuid: "agent-backup",
+      targetStatusUuid: "st-progress",
+      expectedWorkflowStatusUuid: "st-todo",
+    });
+
+    expect(result).toMatchObject({ ok: true, transitionUuid: "tr-start", toCoreStatus: "in_progress" });
+    expect(taskRow()).toMatchObject({
+      status: "in_progress",
+      workflowStatusUuid: "st-progress",
+      assigneeType: "agent",
+      assigneeUuid: "agent-assignee",
+    });
+    expect(activities("workflow_transitioned")[0]).toMatchObject({ actorType: "agent", actorUuid: "agent-backup" });
+    expect(circuitRow()).toMatchObject({ consecutiveAutomatedCount: 1 });
+  });
+
+  it("uses the legacy-compatible assignee lane when no enabled binding matches the caller", async () => {
+    const result = await transitionTaskWorkflowAsAgent({
+      companyUuid,
+      taskUuid,
+      actorUuid: "agent-assignee",
+      targetStatusUuid: "st-progress",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(taskRow()).toMatchObject({ status: "in_progress", workflowStatusUuid: "st-progress" });
+    expect(circuitRow()).toMatchObject({ consecutiveAutomatedCount: 0 });
+  });
+
+  it("rejects an unbound non-assignee through the scoped workflow lane with an audited rejection", async () => {
+    await expect(transitionTaskWorkflowAsAgent({
+      companyUuid,
+      taskUuid,
+      actorUuid: "agent-other",
+      targetStatusUuid: "st-progress",
+    })).rejects.toMatchObject({ code: "workflow_binding_required", status: 403 });
+
+    expect(taskRow()).toMatchObject({ status: "assigned", workflowStatusUuid: "st-todo" });
+    expect(activities("workflow_transition_rejected")[0].value).toMatchObject({
+      reason: "workflow_binding_required",
+      actorKind: "workflow_agent",
+      source: "mcp",
+    });
   });
 });
 

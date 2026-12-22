@@ -24,7 +24,7 @@ Discovery and collaboration tools (`chorus_get_*`, `chorus_list_*`, `chorus_chec
 
 Exception to the discovery-tool visibility shorthand: `chorus_get_project_team` requires `project:read`, plus project `viewer` access and personal-owner scoping at read time. Team membership never grants permissions or project access.
 
-> Note: `chorus_create_tasks` and `chorus_update_task` field edits are public because handler-level assignee / authorship guards enforce who can actually mutate state. Operational status transitions (`in_progress`, `to_verify`) still require the caller to be the task's assignee at the service layer — the permission gate is about tool visibility, not operation authorization.
+> Note: `chorus_create_tasks` and `chorus_update_task` field edits are public because handler-level assignee / authorship guards enforce who can actually mutate state. Operational status transitions (`in_progress`, `to_verify`) still require the caller to be the task's assignee at the service layer — the permission gate is about tool visibility, not operation authorization. The scoped exception is `chorus_workflow_transition_task`: it is `task:write`-gated and can authorize the current status's primary/backup workflow-bound logical agent for one graph-valid transition without changing task assignment.
 
 ### Gated Tool → Required Permission Matrix
 
@@ -72,6 +72,7 @@ The following table summarizes every permission-gated MCP tool. Each tool has ex
 | `chorus_submit_for_verify` | `task:write` |
 | `chorus_report_criteria_self_check` | `task:write` |
 | `chorus_report_work` | `task:write` |
+| `chorus_workflow_transition_task` | `task:write` |
 | `chorus_admin_create_project` | `project:write` |
 | `chorus_admin_create_project_group` | `project:write` |
 | `chorus_admin_update_project_group` | `project:write` |
@@ -670,6 +671,47 @@ Each round is the shared elaboration round shape (`uuid`, `roundNumber`, `status
 - `acceptanceSummary`: `{ total, required, passed, failed, pending, requiredPassed, requiredFailed, requiredPending }`
 - `proposalUuid`: The task's proposal, or `null` for a Quick Task
 - `ideaUuid`: The Feature a Quick Task is directly linked to, or `null` (always `null` for proposal tasks, whose Feature is reached via the proposal's `inputUuids`)
+
+### chorus_get_task_workflow
+
+**Description**: Read the effective dynamic workflow state for one task from the calling agent's point of view. Publicly registered, with call-time `task:read` capability and project-viewer authorization. The read never persists a task-state repair: a missing or dangling stored workflow status is resolved only for the response.
+
+**Input**:
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| taskUuid | string | Yes | Task UUID |
+
+**Output**: Workflow state JSON including:
+- `coreStatus`, `workflowStatusUuid`, `storedWorkflowStatusUuid`, `workflowStatusResolvedLazily`, and the resolved `workflowStatus` metadata
+- `workflow`: the effective workflow snapshot (statuses, directed transitions, bindings, automation mode/budget, provenance)
+- `activeBinding` and `instructions` for the current workflow status, including logical primary/backup agent UUIDs after instance-pin resolution
+- `actor`: the caller's resolved authority lane (`workflow_agent` or `assignee_agent`), binding role, and whether any transition is currently allowed
+- `automation`: mode, consecutive automated count, budget, and paused state
+- `outgoingTransitions`: every directed edge from the current status with target metadata, automation policy, protected-final flag, caller-specific `allowed`, and `rejectionReason`
+- `allowedTransitions`, `outgoingTransitionCount`, and `explicitTargetRequired` (`true` when more than one outgoing edge exists)
+
+### chorus_workflow_transition_task
+
+**Description**: Execute one directed dynamic-workflow transition for a task through the scoped workflow authority. Registration requires `task:write`; runtime authorization permits either the active primary/backup workflow-bound logical agent (instance pins resolve to their owning logical agent) or the task assignee through the legacy-compatible lane. The task's `assigneeType`/`assigneeUuid` never changes as a side effect.
+
+**Required Permission**: `task:write`
+
+**Input**:
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| taskUuid | string | Yes | Task UUID |
+| targetStatusUuid | string | No | Target workflow status UUID. Required when the current status has multiple outgoing transitions unless `transitionUuid` is supplied |
+| transitionUuid | string | No | Exact directed transition UUID; useful when multiple edges reach the same target or when the caller wants edge-level selection |
+| expectedWorkflowStatusUuid | string | No | Current workflow status UUID expected by the caller. A mismatch is rejected as `stale_source` |
+| sessionUuid | string | No | Session UUID for sub-agent attribution |
+
+**Output**: Transition result JSON with previous/next workflow and core statuses, transition metadata, automation circuit state, and the formatted task.
+
+**Runtime rules**:
+- The transition must be a configured outgoing edge from the task's current workflow status. Fan-out statuses require an explicit target/edge; the engine never chooses a business path implicitly.
+- Edge automation policy and project automation mode are enforced (`manual_gates`, `agent_handoff`, `full_auto`). `manual_only` edges reject agents.
+- Protected final transitions remain human-gated except in the configured automated-final path. Automated final completion additionally requires every required acceptance criterion to be dev-passed with non-empty evidence and writes `workflow_final_completion_auto` audit.
+- Authorization and validation failures are audited as `workflow_transition_rejected`; state, circuit, task, and audit writes share the transition transaction.
 
 ### chorus_get_activity
 

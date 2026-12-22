@@ -49,6 +49,11 @@ For multi-task execution, dispatch **one `subagent` per unblocked task** (whole 
 | `chorus_release_task` | Release a claimed task (assigned -> open) |
 | `chorus_update_task` | Update task status (in_progress / to_verify) |
 | `chorus_submit_for_verify` | Submit task for admin verification with summary |
+| `chorus_get_task_workflow` | Inspect dynamic workflow state, active binding/instructions, and caller-specific allowed outgoing transitions |
+| `chorus_workflow_transition_task` | Execute a scoped dynamic workflow transition without changing task assignment |
+
+
+**Dynamic workflow columns:** when acting on a `workflow_status` wake (or otherwise working inside a project custom workflow), use `chorus_get_task_workflow` before column movement and `chorus_workflow_transition_task` for the selected outgoing edge instead of forcing the move through `chorus_update_task` / `chorus_submit_for_verify`. If the read reports `explicitTargetRequired`, pass `targetStatusUuid` or `transitionUuid`; when continuing from a prior read, pass `expectedWorkflowStatusUuid` so concurrent movement fails closed as `stale_source`. Only execute edges marked allowed for you. Workflow-bound execution never changes `assigneeType`/`assigneeUuid`; `manual_only` edges, protected final human gates, dependency checks, acceptance evidence, and automation pause/budget state remain authoritative. Report work and self-check acceptance criteria exactly as in the normal flow; if no transition is allowed, stop with a task comment explaining the blocker.
 
 **Work Reporting:**
 

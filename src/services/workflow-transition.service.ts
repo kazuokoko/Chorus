@@ -41,7 +41,7 @@ export interface TransitionTaskWorkflowInput {
   companyUuid: string;
   projectUuid: string;
   taskUuid: string;
-  targetStatusUuid: string;
+  targetStatusUuid?: string;
   transitionUuid?: string;
   expectedWorkflowStatusUuid?: string;
   actorType: string;
@@ -81,7 +81,7 @@ export class WorkflowTransitionError extends ApiError {
   }
 }
 
-interface StatusRow {
+export interface WorkflowStatusRow {
   uuid: string;
   key: string;
   label: string;
@@ -92,7 +92,7 @@ interface StatusRow {
   sortOrder: number;
 }
 
-interface TransitionRow {
+export interface WorkflowTransitionRow {
   uuid: string;
   key: string;
   label?: string | null;
@@ -101,7 +101,7 @@ interface TransitionRow {
   automationPolicy: string;
 }
 
-interface BindingRow {
+export interface WorkflowBindingRow {
   uuid: string;
   statusUuid: string;
   primaryAgentUuid?: string | null;
@@ -112,16 +112,16 @@ interface BindingRow {
   enabled: boolean;
 }
 
-function asStatuses(rows: Array<Record<string, unknown>>): StatusRow[] {
-  return rows as unknown as StatusRow[];
+function asStatuses(rows: Array<Record<string, unknown>>): WorkflowStatusRow[] {
+  return rows as unknown as WorkflowStatusRow[];
 }
 
-function asTransitions(rows: Array<Record<string, unknown>>): TransitionRow[] {
-  return rows as unknown as TransitionRow[];
+function asTransitions(rows: Array<Record<string, unknown>>): WorkflowTransitionRow[] {
+  return rows as unknown as WorkflowTransitionRow[];
 }
 
-function asBindings(rows: Array<Record<string, unknown>>): BindingRow[] {
-  return rows as unknown as BindingRow[];
+function asBindings(rows: Array<Record<string, unknown>>): WorkflowBindingRow[] {
+  return rows as unknown as WorkflowBindingRow[];
 }
 
 function actorTypeForActivity(actorType: string): string {
@@ -139,7 +139,7 @@ async function resolveInstanceAgentUuid(tx: Db, companyUuid: string, instanceUui
   return instance?.agentUuid ?? null;
 }
 
-async function bindingLogicalAgents(tx: Db, companyUuid: string, binding?: BindingRow | null) {
+export async function bindingLogicalAgents(tx: Db, companyUuid: string, binding?: WorkflowBindingRow | null) {
   if (!binding) return { primary: null as string | null, backup: null as string | null };
   const [primary, backup] = await Promise.all([
     binding.primaryAgentUuid
@@ -152,7 +152,7 @@ async function bindingLogicalAgents(tx: Db, companyUuid: string, binding?: Bindi
   return { primary, backup };
 }
 
-async function taskAssigneeLogicalAgentUuid(
+export async function taskAssigneeLogicalAgentUuid(
   tx: Db,
   companyUuid: string,
   task: { assigneeType?: string | null; assigneeUuid?: string | null },
@@ -164,7 +164,7 @@ async function taskAssigneeLogicalAgentUuid(
   return null;
 }
 
-function bindingRecipientRole(binding: BindingRow | undefined): "primary" | "backup" | "none" {
+function bindingRecipientRole(binding: WorkflowBindingRow | undefined): "primary" | "backup" | "none" {
   if (!binding || !binding.enabled) return "none";
   if (binding.primaryAgentUuid || binding.primaryAgentInstanceUuid) return "primary";
   if (binding.backupAgentUuid || binding.backupAgentInstanceUuid) return "backup";
@@ -175,7 +175,7 @@ function coreStatusBelongsToCategory(coreStatus: string, lifecycleCategory: stri
   return coreStatusToLifecycleCategory(coreStatus) === lifecycleCategory;
 }
 
-function deriveTargetCoreStatus(currentCoreStatus: string, targetStatus: StatusRow): string {
+export function deriveTargetCoreStatus(currentCoreStatus: string, targetStatus: WorkflowStatusRow): string {
   if (targetStatus.enterCoreStatus) return targetStatus.enterCoreStatus;
   if (coreStatusBelongsToCategory(currentCoreStatus, targetStatus.lifecycleCategory)) {
     return currentCoreStatus;
@@ -191,7 +191,7 @@ function isAutomatedTransition(input: TransitionTaskWorkflowInput) {
   return input.actorKind === "workflow_agent";
 }
 
-function isProtectedFinalTransition(targetStatus: StatusRow, targetCoreStatus: string) {
+export function isProtectedFinalTransition(targetStatus: WorkflowStatusRow, targetCoreStatus: string) {
   return targetStatus.isTerminal || targetStatus.lifecycleCategory === "done" || targetStatus.lifecycleCategory === "closed" || targetCoreStatus === "done" || targetCoreStatus === "closed";
 }
 
@@ -203,6 +203,7 @@ async function checkAutomatedFinalCriteria(tx: Db, taskUuid: string) {
       uuid: true,
       description: true,
       required: true,
+      status: true,
       devStatus: true,
       devEvidence: true,
     },
@@ -213,9 +214,11 @@ async function checkAutomatedFinalCriteria(tx: Db, taskUuid: string) {
   return {
     allowed: invalid.length === 0,
     invalidCriteria: invalid,
-    criteriaSnapshot: rows.map((row: { uuid: string; required: boolean; devStatus: string; devEvidence: string | null }) => ({
+    criteriaSnapshot: rows.map((row: { uuid: string; description: string; required: boolean; status: string; devStatus: string; devEvidence: string | null }) => ({
       uuid: row.uuid,
+      description: row.description,
       required: row.required,
+      status: row.status,
       devStatus: row.devStatus,
       hasEvidence: Boolean(row.devEvidence?.trim()),
       devEvidence: row.devEvidence ?? null,
@@ -252,13 +255,13 @@ async function writeRejection(
   return new WorkflowTransitionError(code, message, status, details);
 }
 
-async function authorizeWorkflowActor(
+export async function authorizeWorkflowActor(
   tx: Db,
   input: TransitionTaskWorkflowInput,
   task: { assigneeType?: string | null; assigneeUuid?: string | null },
-  currentBinding: BindingRow | undefined,
-  transition: TransitionRow,
-  targetStatus: StatusRow,
+  currentBinding: WorkflowBindingRow | undefined,
+  transition: WorkflowTransitionRow,
+  targetStatus: WorkflowStatusRow,
   targetCoreStatus: string,
   automationMode: string,
 ): Promise<{ allowed: boolean; reason?: string; bindingRole?: "primary" | "backup" }> {
@@ -295,6 +298,7 @@ async function authorizeWorkflowActor(
   );
   if (!projectAllowed) return { allowed: false, reason: "project_access_denied" };
 
+  let bindingRole: "primary" | "backup" | undefined;
   if (input.actorKind === "assignee_agent") {
     const assigneeAgentUuid = await taskAssigneeLogicalAgentUuid(tx, input.companyUuid, task);
     if (assigneeAgentUuid !== input.actorUuid) {
@@ -304,9 +308,9 @@ async function authorizeWorkflowActor(
     if (!currentBinding?.enabled) return { allowed: false, reason: "workflow_binding_required" };
     const logical = await bindingLogicalAgents(tx, input.companyUuid, currentBinding);
     if (logical.primary === input.actorUuid) {
-      // primary qualifies
+      bindingRole = "primary";
     } else if (logical.backup === input.actorUuid) {
-      // backup qualifies
+      bindingRole = "backup";
     } else {
       return { allowed: false, reason: "workflow_binding_required" };
     }
@@ -317,18 +321,22 @@ async function authorizeWorkflowActor(
   }
 
   if (isProtectedFinalTransition(targetStatus, targetCoreStatus)) {
+    // In full_auto an `inherit` edge inherits the project's automated-final
+    // allowance; `final_completion_allowed` is the explicit per-edge opt-in.
+    // Both remain human-gated in manual_gates and agent_handoff.
     const allowedFinal =
-      automationMode === "full_auto" && transition.automationPolicy === "final_completion_allowed";
+      automationMode === "full_auto" &&
+      (transition.automationPolicy === "final_completion_allowed" || transition.automationPolicy === "inherit");
     if (!allowedFinal) return { allowed: false, reason: "final_completion_human_gate" };
-    return { allowed: true };
+    return { allowed: true, bindingRole };
   }
 
-  if (transition.automationPolicy === "agent_allowed") return { allowed: true };
+  if (transition.automationPolicy === "agent_allowed") return { allowed: true, bindingRole };
   if (
     transition.automationPolicy === "inherit" &&
     (automationMode === "agent_handoff" || automationMode === "full_auto")
   ) {
-    return { allowed: true };
+    return { allowed: true, bindingRole };
   }
   return { allowed: false, reason: "automation_policy_denied" };
 }
@@ -376,9 +384,9 @@ export async function transitionTaskWorkflow(
     if (!currentWorkflowStatusUuid || !statusByUuid.has(currentWorkflowStatusUuid)) {
       const category = coreStatusToLifecycleCategory(task.status);
       const fallbackCategories = category === "closed" ? [category, "done", "todo"] : [category, "todo"];
-      let resolved: StatusRow | null = null;
+      let resolved: WorkflowStatusRow | null = null;
       for (const fallback of fallbackCategories) {
-        resolved = resolveWorkflowStatusForLifecycleCategory(statuses, fallback) as StatusRow | null;
+        resolved = resolveWorkflowStatusForLifecycleCategory(statuses, fallback) as WorkflowStatusRow | null;
         if (resolved) break;
       }
       if (!resolved) {
@@ -401,11 +409,10 @@ export async function transitionTaskWorkflow(
     }
 
     const currentStatus = statusByUuid.get(currentWorkflowStatusUuid)!;
-    const targetStatus = statusByUuid.get(input.targetStatusUuid);
     const baseAuditValue = {
       fromWorkflowStatusUuid: currentWorkflowStatusUuid,
       fromWorkflowStatusKey: currentStatus.key,
-      targetWorkflowStatusUuid: input.targetStatusUuid,
+      targetWorkflowStatusUuid: input.targetStatusUuid ?? null,
       actorKind: input.actorKind,
       source: input.source,
     };
@@ -429,7 +436,7 @@ export async function transitionTaskWorkflow(
       return { rejection };
     }
 
-    if (!targetStatus) {
+    if (input.targetStatusUuid && !statusByUuid.has(input.targetStatusUuid)) {
       rejection = await writeRejection(
         tx,
         postCommit,
@@ -442,25 +449,61 @@ export async function transitionTaskWorkflow(
       return { rejection };
     }
 
-    const candidates = transitions.filter((transition) =>
-      transition.fromStatusUuid === currentWorkflowStatusUuid &&
-      transition.toStatusUuid === input.targetStatusUuid,
+    // Target selection is deliberately explicit in fan-out workflows. A single
+    // outgoing edge may be inferred for legacy convenience; multiple outgoing
+    // edges require either targetStatusUuid or transitionUuid so automation can
+    // never choose a business path implicitly.
+    const outgoing = transitions.filter((transition) =>
+      transition.fromStatusUuid === currentWorkflowStatusUuid,
     );
-    const transition = input.transitionUuid
-      ? candidates.find((candidate) => candidate.uuid === input.transitionUuid)
-      : candidates[0];
+    let transition: WorkflowTransitionRow | undefined;
+    if (input.transitionUuid) {
+      transition = outgoing.find((candidate) => candidate.uuid === input.transitionUuid);
+      if (transition && input.targetStatusUuid && transition.toStatusUuid !== input.targetStatusUuid) {
+        transition = undefined;
+      }
+    } else if (input.targetStatusUuid) {
+      transition = outgoing.find((candidate) => candidate.toStatusUuid === input.targetStatusUuid);
+    } else if (outgoing.length === 1) {
+      transition = outgoing[0];
+    }
+
     if (!transition) {
+      const explicitTargetRequired = !input.targetStatusUuid && !input.transitionUuid && outgoing.length > 1;
       rejection = await writeRejection(
         tx,
         postCommit,
         input,
-        "invalid_transition",
-        `No directed workflow transition exists from ${currentStatus.key} to ${targetStatus.key}`,
+        explicitTargetRequired ? "explicit_target_required" : "invalid_transition",
+        explicitTargetRequired
+          ? "Multiple outgoing workflow transitions are configured; specify targetStatusUuid or transitionUuid"
+          : input.targetStatusUuid
+            ? `No directed workflow transition exists from ${currentStatus.key} to ${statusByUuid.get(input.targetStatusUuid)?.key ?? input.targetStatusUuid}`
+            : "No matching directed workflow transition exists from the current workflow status",
         {
           ...baseAuditValue,
-          toWorkflowStatusKey: targetStatus.key,
+          outgoingTransitionCount: outgoing.length,
           transitionUuid: input.transitionUuid ?? null,
         },
+        explicitTargetRequired ? 400 : 409,
+      );
+      return { rejection };
+    }
+
+    const targetStatus = statusByUuid.get(transition.toStatusUuid);
+    if (!targetStatus) {
+      rejection = await writeRejection(
+        tx,
+        postCommit,
+        input,
+        "target_status_not_found",
+        "Target workflow status is not part of the effective project workflow",
+        {
+          ...baseAuditValue,
+          targetWorkflowStatusUuid: transition.toStatusUuid,
+          transitionUuid: transition.uuid,
+        },
+        400,
       );
       return { rejection };
     }
