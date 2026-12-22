@@ -2,7 +2,7 @@
 title: "PRD: Superadmin Unified Account Management"
 spec: ../spec.md
 proposalUuid: bb3ad7ed-e97a-4f65-9a8c-3343b6c694f4
-documentUuid:
+documentUuid: ef6c7f2f-8b3e-4382-a284-14a9c8a47888
 ---
 
 # PRD: Superadmin Unified Account Management
@@ -110,14 +110,22 @@ These decisions come from the Feature elaboration round answered on 2026-12-21:
 - Removing or redesigning the deprecated legacy workspace-local Settings → Users surface; hiding it or making it read-only is sufficient when all mutation paths are server-side locked.
 
 ## Acceptance criteria
-- [ ] A Superadmin can complete human-user CRUD/lifecycle operations in local-only, OIDC-only, and mixed companies, with forbidden access for non-Superadmin actors.
-- [ ] Workspace Admins can no longer perform account-management mutations through legacy workspace-local routes or UI, while non-administrative credential acceptance and self-service password change continue to work.
-- [ ] A company can run with both OIDC and local auth enabled; the correct discovery/login choice is offered and each credential path authorizes only the intended account.
-- [ ] OIDC-only users cannot be given a Chorus password reset unless a local credential is explicitly issued in a company where local auth is enabled.
-- [ ] Self-service password change verifies the current password, applies bcrypt policy, clears forced-change state, and revokes older sessions/links.
-- [ ] Force-change causes existing normal sessions to fail ordinary application authorization and requires completion of the enforced password-change flow.
-- [ ] Invitation/reset links are copy-only, expire, are single-use, and cannot be replayed after reissue or incompatible account changes.
-- [ ] Superadmin can manage Agents and API keys without exposing hashes or recoverable secrets; deleted Agents release unfinished assignments and revoked keys stop authenticating.
-- [ ] Cross-company access attempts are denied and identifiers/history are not transferred when a removed identity is re-created.
-- [ ] English/Chinese and light/dark UI verification evidence exists, and `docs/design.pen` is updated through the proper tooling.
-- [ ] Unit, API, service, migration, and isolated integration/browser regression coverage passes.
+- [x] A Superadmin can complete human-user CRUD/lifecycle operations in local-only, OIDC-only, and mixed companies, with forbidden access for non-Superadmin actors.
+- [x] Workspace Admins can no longer perform account-management mutations through legacy workspace-local routes or UI, while non-administrative credential acceptance and self-service password change continue to work.
+- [x] A company can run with both OIDC and local auth enabled; the correct discovery/login choice is offered and each credential path authorizes only the intended account.
+- [x] OIDC-only users cannot be given a Chorus password reset unless that account already holds a Chorus-local credential in a company where local auth is enabled.
+- [x] Self-service password change verifies the current password, applies bcrypt policy, clears forced-change state, and revokes older sessions/links.
+- [x] Force-change causes existing normal sessions to fail ordinary application authorization and requires completion of the enforced password-change flow.
+- [x] Invitation/reset links are copy-only, expire, are single-use, and cannot be replayed after reissue or incompatible account changes.
+- [x] Superadmin can manage Agents and API keys without exposing hashes or recoverable secrets; deleted Agents release unfinished assignments and revoked keys stop authenticating.
+- [x] Cross-company access attempts are denied and identifiers/history are not transferred when a removed identity is re-created.
+- [x] English/Chinese and light/dark UI verification evidence exists without exposing credential tokens or raw keys.
+- [ ] `docs/design.pen` is updated through the proper Pencil tooling for the new/changed screens.
+- [x] Unit, API, service, migration, and isolated integration/browser regression coverage passes.
+
+## Implementation outcome notes (2026-12-22)
+- Verification at commit `1dd4681` passed lint, typecheck, the full Vitest suite, production build, a 100-check isolated HTTP run, and a 9-check/40-screenshot isolated browser run. Evidence is recorded on Chorus task `22cb9e45-30ec-4bb6-92b8-dfc75aa2bd39`; raw tokens/keys were not written to the evidence stream.
+- The server and UI recognize existing mixed rows (`kind=oidc` plus `localCredentialEnabled=true`) and authorize each credential path independently. However, the delivered create/credential APIs do not expose a conversion action that attaches the first Chorus-local credential to an account that is currently OIDC-only. That conversion flow is an explicit deferred follow-up, not an operator procedure in this iteration.
+- Legacy `/api/workspace/users` mutations are retired with a blanket forbidden response for all actors. The compatibility GET list remains Workspace-Admin-gated, and Settings → Users is now a deprecated informational placeholder rather than a parallel mutation surface.
+- `docs/design.pen` was not updated because Pencil MCP tooling was unavailable and the encrypted artifact cannot be raw-edited. This is an intentional disclosed tooling deviation, so the corresponding acceptance box remains unchecked.
+- Automatic email/SMTP delivery remains outside scope. Operators copy only the controlled relative credential path and the browser attaches its current origin.

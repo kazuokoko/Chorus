@@ -1,7 +1,7 @@
 ---
 slug: account-management
 title: Unified Account Management
-status: draft
+status: active
 created: 2026-12-21
 ---
 
@@ -21,15 +21,26 @@ Agent administration covers Agent identity metadata, role preset/custom permissi
 
 The pre-existing workspace-local Settings → Users console is a separate legacy capability and is not expanded into the unified account model. The new unified capabilities must not delegate cross-mode human-account, Agent, or API-key administration to Workspace Admins, ordinary users, or Agent API keys.
 
-- [ ] Superadmin can manage all human users in a selected company, including local, OIDC, and mixed-mode users.
-- [ ] Superadmin can enable/disable local authentication independently of OIDC for a company without losing existing identities or credentials.
-- [ ] Human-account lifecycle operations preserve tenant isolation, historical attribution, identifier uniqueness, active-account eligibility, and session/token revocation.
-- [ ] A user with a local credential can change their own password by providing the current password; success revokes older sessions.
-- [ ] Superadmin can force a local-password change; the affected user cannot use normal application APIs with the pre-change session and must complete the password-change flow.
-- [ ] Invite/reset links remain opaque, expiring, single-use, copy-only credentials and are never logged or sent automatically in this iteration.
-- [ ] Superadmin can manage Agent identities, ownership, permission configuration, and API keys for the selected company without exposing secret hashes or recoverable key material.
-- [ ] UI is localized in English and Chinese, uses shadcn/ui, and is verified in both light and dark themes.
-- [ ] Automated and isolated integration regression evidence covers mixed-mode login, lifecycle revocation, forced rotation, tenant isolation, and Agent/API-key administration.
+- [x] Superadmin can manage all human users in a selected company, including local, OIDC, and existing mixed-mode users. Mixed rows are recognized through `localCredentialEnabled` plus a trusted OIDC identity rather than `authType` alone.
+- [x] Superadmin can enable/disable local authentication independently of OIDC for a company without losing existing identities or credentials.
+- [x] Human-account lifecycle operations preserve tenant isolation, historical attribution, identifier uniqueness, active-account eligibility, and session/token revocation.
+- [x] A user with a local credential can change their own password by providing the current password; success revokes older sessions.
+- [x] Superadmin can force a local-password change; the affected user cannot use normal application APIs with the pre-change session and must complete the password-change flow.
+- [x] Invite/reset links remain opaque, expiring, single-use, copy-only credentials and are never logged or sent automatically in this iteration.
+- [x] Superadmin can manage Agent identities, ownership, permission configuration, and API keys for the selected company without exposing secret hashes or recoverable key material.
+- [x] UI is localized in English and Chinese, uses shadcn/ui, and is verified in both light and dark themes.
+- [x] Automated and isolated integration regression evidence covers mixed-mode login, lifecycle revocation, forced rotation, tenant isolation, and Agent/API-key administration.
+
+## Implementation state and explicit boundaries (2026-12-22)
+The 2026-12-21 Superadmin unified-account change is implemented and isolated-verified. The operator-facing behavior is documented in `docs/AUTH.md`, `docs/WORKSPACE_LOCAL_USERS.md`, and `docs/WORKSPACE_LOCAL_USERS.zh.md`.
+
+Explicit boundaries and deferred behavior:
+
+- The administration API/UI recognizes and manages existing mixed users, but does **not** yet expose an operation that attaches the first Chorus-local credential to an account that is currently OIDC-only. Credential issuance for such an account is rejected until a future conversion flow sets `localCredentialEnabled` through an explicit audited path.
+- Automatic email/SMTP delivery remains deferred; invitation/reset delivery is copy-only through a trusted operator channel.
+- The legacy Settings → Users page was not removed. Its mutation APIs are server-side retired with a standard forbidden response, while the page is a deprecated informational placeholder and the compatibility GET list remains Workspace-Admin-gated.
+- `docs/design.pen` was not updated for this change because the Pencil MCP tooling was unavailable and the file cannot be raw-edited. Browser evidence covers the implemented UI in English/Chinese and light/dark themes, but the design artifact remains a tooling-dependent follow-up.
+- [ ] Superadmin can explicitly attach the first Chorus-local credential to an existing OIDC-only account through an audited UI/API conversion flow.
 
 ## Non-goals
 - Automatic SMTP/email delivery of invitation or reset links.

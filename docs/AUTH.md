@@ -137,7 +137,7 @@ Custom agents layer additional permission bits on top of any preset (e.g. a Deve
 
 ```bash
 DEFAULT_USER="dev@chorus.local"
-DEFAULT_PASSWORD="chorus123"
+DEFAULT_PASSWORD="<development-password>"
 ```
 
 When both are set, `isDefaultAuthEnabled()` returns true and the login page shows an email/password form.
@@ -162,7 +162,7 @@ eventually expires, the session probe's verdict simply routes to re-login.
 
 ### 2.4 Super Admin
 
-**Purpose**: Platform-level administration (company management, OIDC configuration, entity management across all tenants).
+**Purpose**: Platform-level administration (company management, authentication-mode configuration, unified human/Agent/API-key account administration, and entity management across all tenants).
 
 **Key files**: `src/lib/super-admin.ts`, `src/app/api/admin/login/route.ts`
 
@@ -182,19 +182,21 @@ SUPER_ADMIN_PASSWORD_HASH="$2b$10$..."   # bcrypt hash
 5. Creates an HS256 JWT with `{ type: "super_admin", email }`, 24-hour expiry
 6. Sets `admin_session` HTTP-only cookie
 
-**Restrictions**: `SuperAdminAuthContext` has no `companyUuid` — it operates across all tenants. Not subject to multi-tenancy scoping.
+**Restrictions**: `SuperAdminAuthContext` has no `companyUuid` — it operates across all tenants and is not subject to ordinary multi-tenancy scoping. Cross-tenant administration routes therefore require an explicit target company UUID and re-lock/re-read that company inside transactions.
 
 ---
 
 ### 2.5 Workspace Local Auth (User)
 
-**Purpose**: Tenant-local managed username/password accounts, distinct from the deployment-level default-auth fallback. Superadmin explicitly creates a local workspace and its first administrator; Workspace Admin then manages local accounts through `/settings/users`.
+**Purpose**: Tenant-local managed username/password credentials, distinct from the deployment-level default-auth fallback. Local credentials are no longer treated as mutually exclusive with OIDC: `Company.localAuthEnabled` and `Company.oidcEnabled` are independent Superadmin-controlled toggles, so a company can be local-only, OIDC-only, mixed, or have neither interactive path enabled.
 
-**Key files**: `src/services/local-user.service.ts`, `src/lib/user-session.ts`, `src/app/api/auth/local/login/route.ts`, `src/app/api/workspace/users/route.ts`.
+**Key files**: `src/services/credential-primitives.ts`, `src/services/admin-account.service.ts`, `src/services/local-user.service.ts`, `src/lib/user-session.ts`, `src/app/api/auth/local/login/route.ts`, `src/app/api/admin/companies/[uuid]/accounts/users/route.ts`.
 
-The unified login discovers an existing local username/email, presents workspace choices when needed, and independently verifies the selected local company/account/password at login. Invitations/reset links let recipients establish their own bcrypt password. Successful local login issues an HttpOnly `user_session` JWT with a one-hour lifetime, `authType: "local"` and `sessionVersion`; it has no OIDC refresh arm. Each request reloads tenant-bound active account state and generation, so disable/remove/reset/privilege changes invalidate old sessions. Owned Agent keys also recheck current owner eligibility without changing existing project-access ceilings.
+A pure local user carries a synthetic `local_<uuid>` value in the required `oidcSub` column and has `localCredentialEnabled=true`. A mixed user can additionally have a trusted external OIDC subject; local behavior is keyed off `localCredentialEnabled` plus tenant-bound identifiers, not `authType` alone. Pre-provisioned OIDC users use a `preprovision_<uuid>` placeholder until the first trusted IdP login links the real subject. The current administration UI can create pure local invited users and OIDC pre-provisioned profiles, and it manages existing mixed rows; it does not yet expose a conversion action that attaches the first local credential to an OIDC-only account.
 
-For initialization, trusted-origin link handoff, last-admin recovery, tombstones, limits and isolated verification, see [Local workspace accounts](WORKSPACE_LOCAL_USERS.md) / [中文运维指南](WORKSPACE_LOCAL_USERS.zh.md).
+The unified login discovers an existing local username/email even when OIDC is also enabled, presents workspace/authentication choices when needed, and independently verifies the selected local company/account/password. Invitations/reset links let recipients establish their own bcrypt password. Successful local login issues an HttpOnly `user_session` JWT with `authType: "local"`, `sessionVersion`, and either `sessionScope: "full"` (one hour) or `sessionScope: "password_change"` (15 minutes) when forced rotation is pending; it has no OIDC refresh arm. Each request reloads tenant-bound active account state and generation, so disable/remove/reset/privilege changes invalidate old sessions. A local session requires company local auth enabled, an active non-deleted user, `localCredentialEnabled`, and a matching session generation. Owned Agent keys also recheck current owner eligibility without changing existing project-access ceilings.
+
+Account administration is Superadmin-only. The legacy `/settings/users` surface is deprecated/informational, and its mutation APIs are retired server-side; credential acceptance, login discovery, local login, and self-service password change remain available to end users. For initialization, mixed-mode behavior, trusted-origin link handoff, forced rotation, last-admin recovery, tombstones, limits and isolated verification, see [Local workspace accounts](WORKSPACE_LOCAL_USERS.md) / [中文运维指南](WORKSPACE_LOCAL_USERS.zh.md).
 
 ## 3. Resolution Cascade
 
@@ -224,7 +226,7 @@ Step 4: return null (unauthenticated)
 
 ## 4. Token Lifecycle & Auto-Refresh
 
-Token refresh is handled at two layers:
+Token refresh is handled at three layers:
 
 ### Layer 1: Edge Middleware (`src/middleware.ts`)
 
@@ -237,7 +239,7 @@ The middleware runs on every matcher-covered request (everything except static a
 4. Write the new access token to both request and response cookies
 5. **If refresh fails → pass the request through untouched.** The middleware NEVER clears cookies or redirects: a single invocation cannot distinguish a transient failure from a dead refresh token, so session death is decided exclusively by the client probe verdict (see Layer 2). Every attempt emits a structured `oidc_refresh` log line (outcome, path, token fingerprint).
 
-**Default Auth users**: no middleware involvement — the `user_session` JWT is long-lived and self-contained.
+**Default Auth users**: no middleware involvement — the `user_session` JWT is long-lived and self-contained. Workspace-local full and restricted password-change sessions likewise have no refresh arm; expiry or server-side invalidation routes back through login.
 
 ### Layer 2: Client probe verdict (`src/contexts/auth-context.tsx`)
 
@@ -254,6 +256,8 @@ The only client→cookie write path. iOS Safari purges httpOnly cookies from bac
 | OIDC access token | ~1 hour (provider-dependent) | Middleware (external token endpoint) |
 | OIDC refresh token | ~30 days (provider-dependent) | N/A (used to refresh access token; recoverable from localStorage after an iOS cookie purge) |
 | Default Auth session (`user_session`) | 365 days | None (single long-lived JWT; expiry → re-login) |
+| Workspace-local full session (`user_session`) | 1 hour | None (expiry or server-side invalidation → re-login) |
+| Workspace-local restricted password-change session (`user_session`) | 15 minutes | None (password-change bootstrap only; success/expiry → re-login) |
 | Super Admin session (`admin_session`) | 24 hours | None (expiry → re-login) |
 | API Key | Configurable (or no expiry) | N/A (long-lived) |
 
@@ -284,6 +288,9 @@ This ensures data isolation between companies. Super Admin is the only context t
 | Timing-safe comparison | `crypto.timingSafeEqual()` | `src/lib/api-key.ts` |
 | OIDC JWT verification | `jose` library + JWKS (cached 10 min) | `src/lib/oidc-auth.ts` |
 | Super Admin password | bcrypt hash in env var | `src/lib/super-admin.ts` |
+| Workspace-local password | bcrypt work factor 12, 8+ Unicode chars, max 72 UTF-8 bytes | `src/services/credential-primitives.ts` |
+| Invite/reset credential links | Random opaque token; SHA-256 hash at rest; expiring, single-use, generation-bound | `src/services/credential-primitives.ts` |
+| Forced password rotation | Server-enforced `password_change` session scope, rejected by ordinary APIs | `src/lib/user-session.ts` |
 | HTTP-only cookies | All auth cookies | All auth routes |
 | Secure flag | Production only | All auth routes |
 | SameSite=Lax | All auth cookies | All auth routes |
@@ -304,12 +311,18 @@ This ensures data isolation between companies. Super Admin is the only context t
 | `src/lib/default-auth.ts` | `isDefaultAuthEnabled()`, `verifyDefaultPassword()` |
 | `src/lib/user-session.ts` | JWT creation/verification for the `user_session` token, cookie helpers |
 | `src/lib/super-admin.ts` | Super Admin email/password verification |
-| `src/middleware.ts` | Edge Middleware — auto-refresh for both OIDC and Default Auth tokens |
+| `src/middleware.ts` | Edge Middleware — auto-refresh for OIDC tokens only |
 | `src/app/api/auth/default-login/route.ts` | Default Auth login endpoint |
 | `src/app/api/auth/callback/route.ts` | OIDC callback — sets cookies after provider redirect |
-| `src/app/api/auth/identify/route.ts` | Email identification — routes to OIDC or Default Auth |
+| `src/app/api/auth/identify/route.ts` | Username/email identification — routes to Superadmin, Default Auth, OIDC, local, or multi-choice login paths |
 | `src/app/api/session/route.ts` | Session probe endpoint (matcher-covered so it refreshes its own cookie) |
 | `src/app/api/admin/login/route.ts` | Super Admin login endpoint |
+| `src/services/credential-primitives.ts` | Shared local-password policy, token issuance/consumption, session invalidation, audit, forced-rotation primitives |
+| `src/services/admin-account.service.ts` | Superadmin human-account lifecycle plus self-service password/security state |
+| `src/services/admin-agent.service.ts` | Superadmin Agent and API-key lifecycle administration |
+| `src/app/api/admin/companies/[uuid]/auth-mode/route.ts` | Superadmin independent local/OIDC mode management |
+| `src/app/api/users/me/password/route.ts` | Trusted-Origin self-service password-change endpoint |
+| `src/app/api/users/me/security/route.ts` | Secret-free current-user security posture/bootstrap endpoint |
 | `src/app/login/page.tsx` | Login page UI (email input, password form, OIDC redirect) |
 | `src/app/login/callback/page.tsx` | OIDC callback page (code exchange) |
 | `src/app/(dashboard)/layout.tsx` | Dashboard layout — session check + refresh on mount |
