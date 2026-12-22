@@ -229,15 +229,34 @@ export async function projectCoreStatusChangeIntoWorkflow(
     });
   }
 
+  // FR-7 parity with the transition lane: entering an agent-bound workflow
+  // status from a legacy core-status mutator must emit the same canonical
+  // workflow_status_entered audit/notification payload so the bound agent is
+  // woken. entryEventKey uniqueness keeps repeated legacy entries re-triggering
+  // per FR-7 while remaining dedupe-safe; when automationPaused is true the
+  // notification listener suppresses the wake (early return on
+  // automationPaused/stalledOutcome) while the status change still commits.
+  const binding = await tx.workflowStatusAgentBinding.findFirst({
+    where: {
+      companyUuid: params.companyUuid,
+      projectUuid: params.projectUuid,
+      statusUuid: target.uuid,
+    },
+  });
+
   // FR-13 automation loop guard, legacy lane. The legacy projection lane
   // shares the same per-task automation circuit (WorkflowAutomationCircuit) as
-  // the transition lane, so agent-driven legacy status changes consume the
-  // project's automation budget and are suppressed (wake, not the status
-  // change) once the circuit is paused or the budget is reached. The legacy
-  // params carry only actorType/actorUuid (no actorKind), so the closest
-  // equivalent of the transition lane's actor classification is used here:
-  // - actorType 'agent' behaves like an automated transition (counts toward
-  //   the budget, suppressed while paused);
+  // the transition lane, so agent-driven legacy status changes INTO a bound
+  // column consume the project's automation budget and are suppressed (wake,
+  // not the status change) once the circuit is paused or the budget is
+  // reached. Moves into UNBOUND columns (no enabled binding with a primary or
+  // backup agent) never trigger automation, so they neither count toward the
+  // budget nor can pause the circuit — mirroring the transition lane. The
+  // legacy params carry only actorType/actorUuid (no actorKind), so the
+  // closest equivalent of the transition lane's actor classification is used
+  // here:
+  // - actorType 'agent' entering a bound column behaves like an automated
+  //   transition (counts toward the budget, suppressed while paused);
   // - actorType 'user'/'super_admin' behaves like a manual human/editor move
   //   (resets the counter and clears pausedAt, per FR-13 recovery);
   // - any other actor ('system'/unknown) neither counts nor resets.
@@ -247,6 +266,12 @@ export async function projectCoreStatusChangeIntoWorkflow(
   const legacyActorType = params.actorType ?? "system";
   const agentDriven = legacyActorType === "agent";
   const humanManualReset = legacyActorType === "user" || legacyActorType === "super_admin";
+  // Only a target column with an enabled binding (primary or backup agent)
+  // actually triggers automation, so only such entries consume budget or can
+  // pause the circuit. Without this gate, projects with no bindings would
+  // falsely pause their tasks and unbound moves could exhaust the budget
+  // before the first legitimate bound-column hand-off.
+  const boundTarget = bindingRecipientRole(binding) !== "none";
 
   const circuit = await tx.workflowAutomationCircuit.upsert({
     where: { taskUuid: params.taskUuid },
@@ -261,14 +286,15 @@ export async function projectCoreStatusChangeIntoWorkflow(
 
   // Entries made while the circuit is already paused consume no additional
   // budget (the transition lane rejects them outright; here the status change
-  // still succeeds but the wake stays suppressed). A manual human/editor move
-  // resets the counter and clears pausedAt even from a paused state.
-  const nextCount = agentDriven && !circuitWasPaused
+  // still succeeds but the wake stays suppressed). Entries into unbound
+  // columns never consume budget. A manual human/editor move resets the
+  // counter and clears pausedAt even from a paused state.
+  const nextCount = agentDriven && boundTarget && !circuitWasPaused
     ? circuit.consecutiveAutomatedCount + 1
     : humanManualReset
       ? 0
       : circuit.consecutiveAutomatedCount;
-  const pauseNow = agentDriven && !circuitWasPaused && nextCount >= budget;
+  const pauseNow = agentDriven && boundTarget && !circuitWasPaused && nextCount >= budget;
   const automationPaused = pauseNow || (circuitWasPaused && !humanManualReset);
 
   const entryEventKey = `${params.taskUuid}:projection:${target.uuid}:${nextCount}:${randomUUID()}`;
@@ -286,20 +312,6 @@ export async function projectCoreStatusChangeIntoWorkflow(
     },
   });
 
-  // FR-7 parity with the transition lane: entering an agent-bound workflow
-  // status from a legacy core-status mutator must emit the same canonical
-  // workflow_status_entered audit/notification payload so the bound agent is
-  // woken. entryEventKey uniqueness keeps repeated legacy entries re-triggering
-  // per FR-7 while remaining dedupe-safe; when automationPaused is true the
-  // notification listener suppresses the wake (early return on
-  // automationPaused/stalledOutcome) while the status change still commits.
-  const binding = await tx.workflowStatusAgentBinding.findFirst({
-    where: {
-      companyUuid: params.companyUuid,
-      projectUuid: params.projectUuid,
-      statusUuid: target.uuid,
-    },
-  });
   const statusByUuid = new Map(statuses.map((status) => [status.uuid, status]));
   const outgoingTransitions = transitions
     .filter((transition) => transition.fromStatusUuid === target.uuid)

@@ -913,9 +913,11 @@ async function handleWorkflowStatusEnteredActivity(event: ActivityEvent): Promis
     // own task into a bound column and never being notified). Loop risk is
     // bounded by the FR-13 automation circuit, which BOTH lanes now share:
     // transition-lane entries with actorKind 'workflow_agent' and agent-driven
-    // legacy projection entries (actorType 'agent') consume the same
-    // per-task budget, so once the budget is reached the projection lane
-    // records automationPaused and this handler's early return above
+    // legacy projection entries (actorType 'agent') entering an agent-bound
+    // column consume the same per-task budget (moves into unbound columns
+    // never trigger automation and never count), so once the budget is
+    // reached the projection lane records automationPaused and this
+    // handler's early return above
     // suppresses further wakes until an explicit human/editor recovery.
     const eligible = rawTargets.filter((t) => allowedAgentUuids.has(t.agentUuid));
 

@@ -400,4 +400,107 @@ describe("review round-2 blocker regression: legacy lane FR-13 automation loop g
     expect(value.stalledOutcome).toBeNull();
     expect(await wakes(t)).toBe(1);
   });
+
+  // ===== Task-review round blocker B1: unbound columns must never consume
+  // the automation budget. Only moves INTO a column with an enabled binding
+  // (primary or backup agent) count toward / can pause the circuit; moves
+  // into unbound columns must leave the counter untouched.
+
+  // Q1-equivalent: a project with zero bindings — many agent moves must not
+  // count, must not pause the circuit, and must emit no pause activity.
+  it("B1 Q1: agent moves in a no-binding project never count or pause", async () => {
+    const b = await seedBase(); // default workflow, no overrides, no bindings
+    const a = await makeAgent(b.companyUuid, b.userUuid, "dev");
+    const t = await makeTask(b.companyUuid, b.projectUuid, b.userUuid, {
+      status: "in_progress", assigneeType: "agent", assigneeUuid: a,
+    });
+
+    for (let i = 0; i < 10; i++) {
+      await taskService.updateTask(t, { status: i % 2 ? "to_verify" : "in_progress" }, { actorType: "agent", actorUuid: a });
+    }
+
+    // All 10 moves still succeed (last move i=9 → to_verify).
+    const row = await db.task.findUniqueOrThrow({ where: { uuid: t } });
+    expect(row.status).toBe("to_verify");
+
+    // No count, no pause, no pause activity.
+    const circuit = await db.workflowAutomationCircuit.findFirst({ where: { taskUuid: t } });
+    expect(circuit === null || circuit.consecutiveAutomatedCount === 0).toBe(true);
+    expect(circuit === null || circuit.pausedAt === null).toBe(true);
+    const paused = await activitiesFor(t, "workflow_automation_paused");
+    expect(paused.length).toBe(0);
+
+    // No binding anywhere → nobody to wake.
+    expect(await wakes(t)).toBe(0);
+  }, 30_000);
+
+  // Q2-equivalent: only 'done' is bound. Many unbound agent moves must not
+  // exhaust the budget, so the first legitimate bound-column hand-off still
+  // produces exactly one wake.
+  it("B1 Q2: unbound moves do not exhaust the budget; the first bound entry still wakes", async () => {
+    const s = await setup();
+    const v = await makeAgent(s.companyUuid, s.userUuid, "verifier");
+    const d = await makeAgent(s.companyUuid, s.userUuid, "dev");
+    await makeConnection(s.companyUuid, v, "h", "/r");
+    await makeConnection(s.companyUuid, d, "h", "/r2");
+    await workflowService.upsertProjectWorkflowStatusBinding(s.companyUuid, s.projectUuid, s.k("done"), { primaryAgentUuid: v }, s.h);
+    const t = await makeTask(s.companyUuid, s.projectUuid, s.userUuid, {
+      status: "in_progress", workflowStatusUuid: s.k("in_progress"), assigneeType: "agent", assigneeUuid: d,
+    });
+
+    // 9 agent moves between unbound columns: no budget consumed, no wakes.
+    for (let i = 0; i < 9; i++) {
+      await taskService.updateTask(t, { status: i % 2 ? "in_progress" : "to_verify" }, { actorType: "agent", actorUuid: d });
+    }
+    expect(await wakes(t)).toBe(0);
+
+    // The first legitimate bound-column hand-off must still wake (was 0 at
+    // commit fc9a5a1 because unbound moves had already paused the circuit).
+    await taskService.updateTask(t, { status: "done" }, { actorType: "agent", actorUuid: d });
+    expect(await wakes(t)).toBe(1);
+
+    // The single bound entry counts once; nothing is paused.
+    const circuit = await db.workflowAutomationCircuit.findFirst({ where: { taskUuid: t } });
+    expect(circuit!.consecutiveAutomatedCount).toBe(1);
+    expect(circuit!.pausedAt).toBeNull();
+    const paused = await activitiesFor(t, "workflow_automation_paused");
+    expect(paused.length).toBe(0);
+
+    // Final state committed.
+    const row = await db.task.findUniqueOrThrow({ where: { uuid: t } });
+    expect(row.status).toBe("done");
+    expect(row.workflowStatusUuid).toBe(s.k("done"));
+  }, 30_000);
+
+  // A disabled binding triggers no automation: entries into the column neither
+  // count toward the budget nor wake anyone, even across many moves that would
+  // previously have exhausted the budget (9 bound-column entries at budget 8).
+  it("B1: a disabled binding does not trigger automation or consume budget", async () => {
+    const s = await setup();
+    const v = await makeAgent(s.companyUuid, s.userUuid, "verifier");
+    const d = await makeAgent(s.companyUuid, s.userUuid, "dev");
+    await makeConnection(s.companyUuid, v, "h", "/r");
+    await makeConnection(s.companyUuid, d, "h", "/r2");
+    await workflowService.upsertProjectWorkflowStatusBinding(s.companyUuid, s.projectUuid, s.k("to_verify"), { primaryAgentUuid: v }, s.h);
+    await db.workflowStatusAgentBinding.updateMany({
+      where: { companyUuid: s.companyUuid, projectUuid: s.projectUuid, statusUuid: s.k("to_verify") },
+      data: { enabled: false },
+    });
+    const t = await makeTask(s.companyUuid, s.projectUuid, s.userUuid, {
+      status: "in_progress", workflowStatusUuid: s.k("in_progress"), assigneeType: "agent", assigneeUuid: d,
+    });
+
+    // 18 alternating moves = 9 entries into the (disabled) bound column —
+    // more than the default budget of 8.
+    for (let i = 0; i < 18; i++) {
+      await taskService.updateTask(t, { status: i % 2 ? "in_progress" : "to_verify" }, { actorType: "agent", actorUuid: d });
+    }
+
+    const circuit = await db.workflowAutomationCircuit.findFirst({ where: { taskUuid: t } });
+    expect(circuit === null || circuit.consecutiveAutomatedCount === 0).toBe(true);
+    expect(circuit === null || circuit.pausedAt === null).toBe(true);
+    const paused = await activitiesFor(t, "workflow_automation_paused");
+    expect(paused.length).toBe(0);
+    expect(await wakes(t)).toBe(0); // disabled binding → no recipient → no wake
+  }, 30_000);
 });
