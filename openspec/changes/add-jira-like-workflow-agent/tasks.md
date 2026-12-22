@@ -1,6 +1,6 @@
 # Tasks: add-jira-like-workflow-agent
 
-> Retroactive checklist mirroring the approved Chorus proposal DAG. Tasks 1–6 are implemented and verified on `feature/jira-like-workflow-agent` (through commit `2d70070`); tasks 7–8 remain open. Branch/commit evidence noted per task.
+> Retroactive checklist mirroring the approved Chorus proposal DAG. Tasks 1–6 are implemented and verified on `feature/jira-like-workflow-agent` (through commit `2d70070`); task 7 is completed by this documentation change, while task 8 remains open. Branch/commit evidence noted per task.
 
 ## 1. Workflow data model, default template seed, and migration foundation
 - [x] 1.1 Prisma models `WorkflowTemplate`, `WorkflowStatus`, `WorkflowTransition`, `ProjectWorkflowConfig`, `WorkflowStatusAgentBinding`, `WorkflowAutomationCircuit`; `Task.workflowStatusUuid` (migration `20261221090000_workflow_foundation`)
