@@ -549,7 +549,11 @@
       "resetConfirmTitle": "重置工作流为公司模板？",
       "resetConfirmDescription": "这将丢弃项目本地自定义工作流，并将现有任务映射到公司模板。",
       "resetSuccess": "项目工作流已重置为公司模板。",
-      "resetFailed": "重置项目工作流失败。"
+      "resetFailed": "重置项目工作流失败。",
+      "statusKeyPlaceholder": "reopened",
+      "statusLabelPlaceholder": "重新打开",
+      "transitionKeyPlaceholder": "reopen",
+      "transitionLabelPlaceholder": "重新打开"
     },
     "dangerZone": "危险区域",
     "deleteTitle": "删除此项目",

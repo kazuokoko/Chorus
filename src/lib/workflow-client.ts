@@ -79,6 +79,13 @@ export const DEFAULT_SEEDED_STATUS_I18N_KEYS: Record<string, string> = {
   done: "status.done",
 };
 
+const DEFAULT_SEEDED_STATUS_LABELS: Record<string, string> = {
+  todo: "To Do",
+  in_progress: "In Progress",
+  to_verify: "To Verify",
+  done: "Done",
+};
+
 /** Lighten a #rrggbb hex towards white by `amount` (0-1) for dark-theme swatches. */
 export function liftHexForDark(hex: string, amount = 0.35): string {
   const match = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
@@ -160,13 +167,29 @@ export function findDirectedTransition(
   return outgoing.find((edge) => edge.toStatusUuid === toStatusUuid) ?? null;
 }
 
-/** Resolve display label for a workflow status, preserving default i18n keys. */
+/**
+ * Resolve a workflow status label for display, localizing unchanged built-in
+ * columns while rendering customized labels verbatim. / Resolve nhãn trạng
+ * thái workflow để hiển thị, bản địa hoá các cột mặc định chưa đổi còn giữ
+ * nguyên văn nhãn đã tuỳ biến.
+ *
+ * Project overrides copy the stock English labels but intentionally clear
+ * `isSystemSeeded` so their rows remain editable; therefore the stock-label
+ * comparison, not that flag alone, decides whether a canonical key is still
+ * the built-in column. / Override của project copy nhãn tiếng Anh mặc định
+ * nhưng cố ý xoá `isSystemSeeded` để các dòng vẫn sửa được; vì vậy việc so
+ * khớp nhãn mặc định, không chỉ cờ đó, quyết định key chuẩn còn là cột có sẵn.
+ *
+ * @param status - Status key/label metadata to display. / Metadata key/label của trạng thái cần hiển thị.
+ * @param t - Translation function accepting a nested message key. / Hàm dịch nhận key message dạng lồng nhau.
+ * @returns The localized built-in label or the custom label unchanged. / Nhãn mặc định đã bản địa hoá hoặc nhãn tuỳ biến giữ nguyên.
+ */
 export function getWorkflowStatusDisplayLabel(
   status: Pick<WorkflowStatusItem, "key" | "label" | "isSystemSeeded">,
   t: (key: string) => string,
 ): string {
   const defaultI18nKey = DEFAULT_SEEDED_STATUS_I18N_KEYS[status.key];
-  if (status.isSystemSeeded && defaultI18nKey) {
+  if (defaultI18nKey && status.label === DEFAULT_SEEDED_STATUS_LABELS[status.key]) {
     return t(defaultI18nKey);
   }
   return status.label;

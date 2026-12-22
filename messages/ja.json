@@ -666,7 +666,11 @@
       "resetConfirmTitle": "Reset workflow to company template?",
       "resetConfirmDescription": "This discards project-local workflow customizations and maps existing tasks to the company template.",
       "resetSuccess": "Project workflow reset to company template.",
-      "resetFailed": "Failed to reset project workflow."
+      "resetFailed": "Failed to reset project workflow.",
+      "statusKeyPlaceholder": "reopened",
+      "statusLabelPlaceholder": "Reopened",
+      "transitionKeyPlaceholder": "reopen",
+      "transitionLabelPlaceholder": "Reopen"
     }
   },
   "fixedCwdAnchor": {
