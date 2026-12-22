@@ -8,8 +8,11 @@
  *  B1 — legacy status mutators (task.service updateTask) must project the
  *       core transition back into the workflow board and emit the canonical
  *       'workflow_status_entered' activity, so bound agents are woken
- *       (FR-4 / FR-7). The projection lane is NOT automation: it must not
- *       consume the workflow automation circuit budget (FR-13).
+ *       (FR-4 / FR-7). FR-13 parity: agent-driven legacy entries count into
+ *       the per-task automation circuit like engine transitions; once the
+ *       budget is reached the circuit pauses and paused entries deliver no
+ *       wake (the projection lane cannot reject the already-committed core
+ *       move, so suppression is done via truthful paused audit fields).
  *  B2 — the two remaining direct Task.status writers (bulk agent release,
  *       proposal revocation) must project into the board too.
  *  B3 — archiving a project workflow status that tasks still use must be
@@ -244,10 +247,69 @@ describe("review round-1 blocker regressions (task ae8a6589)", () => {
     expect(value.source).toBe("legacy_projection");
     expect(value.actorKind).toBeNull();
     expect(value.entryEventKey).toBeTruthy();
+    expect(value.automationPaused).toBe(false);
+    expect(value.automationBudgetCount).toBe(1);
     expect(await wakes(t)).toBe(1);
-    // FR-13: the legacy projection lane is not automation — no circuit row.
+    // FR-13: agent-driven legacy entries count into the automation circuit.
     const circuit = await db.workflowAutomationCircuit.findFirst({ where: { taskUuid: t } });
-    expect(circuit).toBeNull();
+    expect(circuit).not.toBeNull();
+    expect(circuit?.consecutiveAutomatedCount).toBe(1);
+    expect(circuit?.pausedAt).toBeNull();
+  });
+
+  // Review round-1 blocker Q1: an agent legacy move against an already
+  // paused circuit must wake nobody and record truthful paused fields.
+  it("B1-Q1: agent legacy move into a paused circuit wakes nobody and audits paused", async () => {
+    const s = await setup();
+    const v = await makeAgent(s.companyUuid, s.userUuid, "verifier-paused");
+    const d = await makeAgent(s.companyUuid, s.userUuid, "dev-paused");
+    await makeConnection(s.companyUuid, v, "h", "/r");
+    await workflowService.upsertProjectWorkflowStatusBinding(s.companyUuid, s.projectUuid, s.k("to_verify"), { primaryAgentUuid: v }, s.h);
+    const t = await makeTask(s.companyUuid, s.projectUuid, s.userUuid, { status: "in_progress", workflowStatusUuid: s.k("in_progress"), assigneeType: "agent", assigneeUuid: d });
+    await db.workflowAutomationCircuit.create({
+      data: { companyUuid: s.companyUuid, taskUuid: t, consecutiveAutomatedCount: 8, pausedAt: new Date() },
+    });
+
+    await taskService.updateTask(t, { status: "to_verify" }, { actorType: "agent", actorUuid: d });
+
+    expect(await wakes(t)).toBe(0);
+    const entered = await activitiesFor(t, "workflow_status_entered");
+    expect(entered.length).toBe(1);
+    const value = entered[0].value as Record<string, unknown>;
+    expect(value.source).toBe("legacy_projection");
+    expect(value.automationPaused).toBe(true);
+    expect(value.stalledOutcome).toBe("automation_paused");
+    expect(value.deliveryRecipientRole).toBe("none");
+    const circuit = await db.workflowAutomationCircuit.findUniqueOrThrow({ where: { taskUuid: t } });
+    expect(circuit.consecutiveAutomatedCount).toBe(8);
+    expect(circuit.pausedAt).not.toBeNull();
+  });
+
+  // Review round-1 blocker Q2: alternating agent legacy moves bounded by the
+  // automation budget — the circuit pauses at the cap and later entries stop
+  // waking the bound agent.
+  it("B1-Q2: repeated agent legacy moves are bounded by the automation budget", async () => {
+    const s = await setup();
+    const a = await makeAgent(s.companyUuid, s.userUuid, "looper");
+    await makeConnection(s.companyUuid, a, "h", "/r");
+    for (const c of ["in_progress", "to_verify"]) {
+      await workflowService.upsertProjectWorkflowStatusBinding(s.companyUuid, s.projectUuid, s.k(c), { primaryAgentUuid: a }, s.h);
+    }
+    const t = await makeTask(s.companyUuid, s.projectUuid, s.userUuid, { status: "in_progress", workflowStatusUuid: s.k("in_progress"), assigneeType: "agent", assigneeUuid: a });
+
+    for (let i = 0; i < 12; i += 1) {
+      const next = i % 2 === 0 ? "to_verify" : "in_progress";
+      await taskService.updateTask(t, { status: next }, { actorType: "agent", actorUuid: a });
+    }
+
+    const entered = await activitiesFor(t, "workflow_status_entered");
+    expect(entered.length).toBe(12);
+    const last = entered[entered.length - 1].value as Record<string, unknown>;
+    expect(last.automationPaused).toBe(true);
+    expect(await wakes(t)).toBe(7); // budget 8: entries 1-7 wake, entry 8 pauses
+    const circuit = await db.workflowAutomationCircuit.findUniqueOrThrow({ where: { taskUuid: t } });
+    expect(circuit.consecutiveAutomatedCount).toBe(8);
+    expect(circuit.pausedAt).not.toBeNull();
   });
 
   // B4: FR-7 — the agent that performed the transition itself is still woken
@@ -328,6 +390,19 @@ describe("review round-1 blocker regressions (task ae8a6589)", () => {
     expect(moved.workflowStatusUuid).toBe(qaBackup.status.uuid);
     const archivedRow = await db.workflowStatus.findUniqueOrThrow({ where: { uuid: qa.status.uuid } });
     expect(archivedRow.archivedAt).not.toBeNull();
+
+    // The archive must be audited with its migration metadata so the change
+    // is traceable (review round-1 blocker: audit row was never asserted).
+    const audit = await db.activity.findMany({
+      where: { targetType: "project", targetUuid: s.projectUuid, action: "workflow_configured" },
+      orderBy: { createdAt: "asc" },
+    });
+    const archiveAudit = audit
+      .map((a) => a.value as Record<string, unknown>)
+      .find((v) => v.operation === "archive_status");
+    expect(archiveAudit).toBeDefined();
+    expect(archiveAudit?.migrationTargetStatusUuid).toBe(qaBackup.status.uuid);
+    expect(archiveAudit?.migratedTaskCount).toBe(1);
   });
 
   // B2 writer #2: proposal revocation closes tasks and projects the core

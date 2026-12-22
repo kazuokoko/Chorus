@@ -7,8 +7,10 @@
 import { randomUUID } from "node:crypto";
 import { createActivityInTx } from "@/services/activity.service";
 import {
+  clampAutomationMaxConsecutive,
   coreStatusToLifecycleCategory,
   getEffectiveWorkflow,
+  isAutomationPaused,
   resolveWorkflowStatusForLifecycleCategory,
 } from "@/services/workflow.service";
 
@@ -228,10 +230,52 @@ export async function projectCoreStatusChangeIntoWorkflow(
   // FR-7 parity with the transition lane: entering an agent-bound workflow
   // status from a legacy core-status mutator must emit the same canonical
   // workflow_status_entered audit/notification payload so the bound agent is
-  // woken. The legacy projection lane never consumes automation budget (only
-  // actorKind === 'workflow_agent' does, per FR-13), so no circuit fields are
-  // needed here; entryEventKey uniqueness keeps repeated legacy entries
-  // re-triggering per FR-7 while remaining dedupe-safe.
+  // woken. FR-13 parity: agent-driven legacy entries count into the per-task
+  // automation circuit exactly like automated engine transitions, and human
+  // ('user'/'super_admin') entries reset it — so a bound agent can never
+  // drive an unbounded wake loop through the legacy lane either. The
+  // projection lane cannot reject the move (the core status update is already
+  // committed by the caller's transaction), so an exhausted circuit is
+  // enforced by emitting truthful paused fields with no wake instead.
+  const actorTypeRaw = params.actorType ?? "system";
+  const automated = actorTypeRaw === "agent";
+  const manualHuman = actorTypeRaw === "user" || actorTypeRaw === "super_admin";
+  const automationBudget = clampAutomationMaxConsecutive(effective.automationMaxConsecutive);
+
+  let circuit = await tx.workflowAutomationCircuit.findFirst({
+    where: { taskUuid: params.taskUuid },
+  });
+  if (!circuit && automated) {
+    circuit = await tx.workflowAutomationCircuit.upsert({
+      where: { taskUuid: params.taskUuid },
+      create: { companyUuid: params.companyUuid, taskUuid: params.taskUuid, consecutiveAutomatedCount: 0 },
+      update: {},
+    });
+  }
+  const circuitWasPaused = isAutomationPaused(circuit, automationBudget);
+  // Mirror workflow-transition.service: only fresh automated entries count
+  // (a paused circuit stays saturated); a manual human entry resets it.
+  const increment = automated && !circuitWasPaused;
+  const nextCount = circuit
+    ? increment
+      ? circuit.consecutiveAutomatedCount + 1
+      : manualHuman
+        ? 0
+        : circuit.consecutiveAutomatedCount
+    : 0;
+  const pauseNow = increment && nextCount >= automationBudget;
+  const automationPaused = pauseNow || (!manualHuman && circuitWasPaused);
+  if (circuit) {
+    await tx.workflowAutomationCircuit.update({
+      where: { taskUuid: params.taskUuid },
+      data: {
+        consecutiveAutomatedCount: nextCount,
+        pausedAt: pauseNow ? new Date() : manualHuman ? null : circuit.pausedAt,
+        lastEntryEventKey: automated ? `${params.taskUuid}:projection:${target.uuid}:${nextCount}` : manualHuman ? null : circuit.lastEntryEventKey,
+      },
+    });
+  }
+
   const binding = await tx.workflowStatusAgentBinding.findFirst({
     where: {
       companyUuid: params.companyUuid,
@@ -285,10 +329,16 @@ export async function projectCoreStatusChangeIntoWorkflow(
         actorType: actorTypeForActivity(params.actorType ?? "system"),
         actorUuid: params.actorUuid ?? "",
       },
-      automationPaused: false,
-      automationBudget: null,
-      stalledOutcome: null,
-      entryEventKey: `${params.taskUuid}:projection:${target.uuid}:${randomUUID()}`,
+      automationPaused,
+      automationBudgetCount: nextCount,
+      automationMaxConsecutive: automationBudget,
+      automationBudget: {
+        count: nextCount,
+        maxConsecutive: automationBudget,
+        paused: automationPaused,
+      },
+      stalledOutcome: automationPaused ? "automation_paused" : null,
+      entryEventKey: `${params.taskUuid}:projection:${target.uuid}:${nextCount}:${randomUUID()}`,
       automationBindingUuid: binding?.uuid ?? null,
       binding: binding
         ? {
@@ -303,7 +353,10 @@ export async function projectCoreStatusChangeIntoWorkflow(
         : null,
       instructions: binding?.instructions ?? null,
       outgoingTransitions,
-      deliveryRecipientRole: bindingRecipientRole(binding),
+      // Paused entries deliver no wake (FR-13): the projection lane cannot
+      // reject the core move, so suppression is done via delivery fields the
+      // notification listener honors.
+      deliveryRecipientRole: automationPaused ? "none" : bindingRecipientRole(binding),
     },
   });
 
