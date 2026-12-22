@@ -473,7 +473,11 @@
         "issuerPlaceholder": "https://idp.example.com",
         "clientIdLabel": "OIDCクライアントID",
         "saveConfig": "OIDC設定を保存",
-        "saved": "設定を保存しました。"
+        "saved": "設定を保存しました。",
+        "domainsLabel": "許可されたメールドメイン",
+        "domainsPlaceholder": "example.com, partner.example.com",
+        "domainsHint": "メールベースのローカルアカウントで許可されるドメイン。すべての認証モードで編集できます。",
+        "saveDomains": "ドメインを保存"
       },
       "users": {
         "title": "ユーザー",
@@ -526,6 +530,7 @@
           "invite": "招待を送信",
           "resetPassword": "パスワードをリセット",
           "forcePasswordChange": "パスワード変更を強制",
+          "issueFirstCredential": "最初のローカル認証情報を発行",
           "enable": "有効化",
           "disable": "無効化",
           "remove": "削除"

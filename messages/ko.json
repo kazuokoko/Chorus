@@ -473,7 +473,11 @@
         "issuerPlaceholder": "https://idp.example.com",
         "clientIdLabel": "OIDC 클라이언트 ID",
         "saveConfig": "OIDC 설정 저장",
-        "saved": "설정을 저장했습니다."
+        "saved": "설정을 저장했습니다.",
+        "domainsLabel": "허용된 이메일 도메인",
+        "domainsPlaceholder": "example.com, partner.example.com",
+        "domainsHint": "이메일 기반 로컬 계정에서 허용되는 도메인입니다. 모든 인증 모드에서 편집할 수 있습니다.",
+        "saveDomains": "도메인 저장"
       },
       "users": {
         "title": "사용자",
@@ -526,6 +530,7 @@
           "invite": "초대 보내기",
           "resetPassword": "비밀번호 재설정",
           "forcePasswordChange": "비밀번호 변경 강제",
+          "issueFirstCredential": "첫 로컬 자격 증명 발급",
           "enable": "활성화",
           "disable": "비활성화",
           "remove": "제거"

@@ -473,7 +473,11 @@
         "issuerPlaceholder": "https://idp.example.com",
         "clientIdLabel": "OIDC 客户端 ID",
         "saveConfig": "保存 OIDC 配置",
-        "saved": "设置已保存。"
+        "saved": "设置已保存。",
+        "domainsLabel": "允许的邮箱域名",
+        "domainsPlaceholder": "example.com, partner.example.com",
+        "domainsHint": "本地邮箱账户允许的域名。在任何认证模式下均可编辑。",
+        "saveDomains": "保存域名"
       },
       "users": {
         "title": "用户",
@@ -528,7 +532,8 @@
           "forcePasswordChange": "强制更改密码",
           "enable": "启用",
           "disable": "停用",
-          "remove": "移除"
+          "remove": "移除",
+          "issueFirstCredential": "签发首个本地凭据"
         }
       },
       "agents": {

@@ -473,7 +473,11 @@
         "issuerPlaceholder": "https://idp.example.com",
         "clientIdLabel": "OIDC client ID",
         "saveConfig": "Save OIDC config",
-        "saved": "Settings saved."
+        "saved": "Settings saved.",
+        "domainsLabel": "Allowed email domains",
+        "domainsPlaceholder": "example.com, partner.example.com",
+        "domainsHint": "Domains allowed for email-based local accounts. Editable in every authentication mode.",
+        "saveDomains": "Save domains"
       },
       "users": {
         "title": "Users",
@@ -528,7 +532,8 @@
           "forcePasswordChange": "Force password change",
           "enable": "Enable",
           "disable": "Disable",
-          "remove": "Remove"
+          "remove": "Remove",
+          "issueFirstCredential": "Issue first local credential"
         }
       },
       "agents": {

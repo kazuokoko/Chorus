@@ -473,7 +473,11 @@
         "issuerPlaceholder": "https://idp.example.com",
         "clientIdLabel": "OIDC client ID",
         "saveConfig": "Lưu cấu hình OIDC",
-        "saved": "Đã lưu thiết lập."
+        "saved": "Đã lưu thiết lập.",
+        "domainsLabel": "Tên miền email được phép",
+        "domainsPlaceholder": "example.com, partner.example.com",
+        "domainsHint": "Tên miền được phép cho tài khoản local dựa trên email. Có thể chỉnh sửa ở mọi chế độ xác thực.",
+        "saveDomains": "Lưu tên miền"
       },
       "users": {
         "title": "Người dùng",
@@ -526,6 +530,7 @@
           "invite": "Gửi lời mời",
           "resetPassword": "Đặt lại mật khẩu",
           "forcePasswordChange": "Buộc đổi mật khẩu",
+          "issueFirstCredential": "Cấp credential local đầu tiên",
           "enable": "Kích hoạt",
           "disable": "Vô hiệu hoá",
           "remove": "Xoá"
