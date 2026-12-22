@@ -140,6 +140,53 @@ try {
   const oidcNoCred = await api(`/api/admin/companies/${b.company.uuid}/accounts/users/${oidcAccount.json.data.user.uuid}/credentials`, { method: "POST", cookie: adminCookie, body: { purpose: "reset" } });
   check("OIDC-only account has no Chorus credential (reset denied)", oidcNoCred.status === 400 && /Chorus credential/i.test(oidcNoCred.json.error?.message ?? JSON.stringify(oidcNoCred.json)));
 
+  // --- 5b. Round-1 whole-Idea review blocker probes (B1/B2/B3) ----------
+  // B1: the company profile surface must never mutate auth mode; only the
+  // auth-mode writer may change it, and email domains stay editable there.
+  // B1: bề mặt hồ sơ công ty không được phép thay đổi chế độ xác thực;
+  // chỉ writer auth-mode được sửa, và tên miền email chỉnh được ở đó.
+  const profileAuthLeak = await api(`/api/admin/companies/${b.company.uuid}`, { method: "PATCH", cookie: adminCookie, body: { emailDomains: ["hijack.example"], oidcIssuer: "https://hijack.example", name: "ignored" } });
+  check("B1: profile PATCH rejects auth fields (400)", profileAuthLeak.status === 400);
+  const domainsBefore = authPatch.json.data.emailDomains ?? [];
+  const authAfterLeak = await api(`/api/admin/companies/${b.company.uuid}/auth-mode`, { cookie: adminCookie });
+  check("B1: profile PATCH left auth mode untouched", authAfterLeak.status === 200 && authAfterLeak.json.data.oidcEnabled === true && JSON.stringify(authAfterLeak.json.data.emailDomains ?? []) === JSON.stringify(domainsBefore));
+  const domainsPatch = await api(`/api/admin/companies/${b.company.uuid}/auth-mode`, { method: "PATCH", cookie: adminCookie, body: { emailDomains: ["corp-e2e.example"] } });
+  check("B1: email domains editable via auth-mode writer while OIDC enabled", domainsPatch.status === 200 && (domainsPatch.json.data.emailDomains ?? []).includes("corp-e2e.example"));
+  const profileNameOnly = await api(`/api/admin/companies/${b.company.uuid}`, { method: "PATCH", cookie: adminCookie, body: { name: `acm-e2e-${suffix}-B-renamed` } });
+  check("B1: profile PATCH still updates the name only", profileNameOnly.status === 200 && profileNameOnly.json.data.name === `acm-e2e-${suffix}-B-renamed`);
+
+  // B2: creating a local account that reuses a pre-provisioned OIDC email
+  // must conflict (409) instead of duplicating the live row (SSO lockout).
+  // B2: tạo tài khoản local trùng email của tài khoản OIDC có sẵn phải
+  // bị từ chối (409) thay vì tạo hàng đợi trùng làm khoá SSO.
+  const b2Dup = await api(`/api/admin/companies/${b.company.uuid}/accounts/users`, { method: "POST", cookie: adminCookie, body: { authType: "local", username: `dup-${suffix}`, email: `oidc-${suffix}@corp.example` } });
+  check("B2: local account reusing an OIDC email denied (409)", b2Dup.status === 409);
+  const b2Rows = await db.query('SELECT count(*)::int AS n FROM "User" WHERE (email=$1 OR "localEmail"=$1) AND "companyUuid"=$2 AND "deletedAt" IS NULL', [`oidc-${suffix}@corp.example`, b.company.uuid]);
+  check("B2: exactly one live row for the OIDC email (no duplicate)", b2Rows.rows[0].n === 1);
+
+  // B3: the approved mixed-account path — Superadmin can issue the first
+  // local credential for an eligible pre-provisioned OIDC account while
+  // the company has local auth enabled; acceptance yields a mixed account.
+  // B3: đường tài khoản hỗn hợp được duyệt — Superadmin cấp credential
+  // local đầu tiên cho tài khoản OIDC đủ điều kiện khi công ty bật local
+  // auth; chấp nhận link sẽ cho tài khoản hỗn hợp.
+  const b3Off = await api(`/api/admin/companies/${b.company.uuid}/auth-mode`, { method: "PATCH", cookie: adminCookie, body: { localAuthEnabled: false } });
+  check("B3 fixture: local auth toggled off", b3Off.status === 200 && b3Off.json.data.localAuthEnabled === false);
+  const b3Disabled = await api(`/api/admin/companies/${b.company.uuid}/accounts/users/${oidcAccount.json.data.user.uuid}/credentials`, { method: "POST", cookie: adminCookie, body: { purpose: "first-credential" } });
+  check("B3: first credential denied while local auth disabled (400)", b3Disabled.status === 400);
+  const b3Back = await api(`/api/admin/companies/${b.company.uuid}/auth-mode`, { method: "PATCH", cookie: adminCookie, body: { localAuthEnabled: true } });
+  check("B3 fixture: local auth toggled back on", b3Back.status === 200 && b3Back.json.data.localAuthEnabled === true);
+  const b3Issue = await api(`/api/admin/companies/${b.company.uuid}/accounts/users/${oidcAccount.json.data.user.uuid}/credentials`, { method: "POST", cookie: adminCookie, body: { purpose: "first-credential" } });
+  check("B3: first local credential issued for eligible OIDC account", b3Issue.status === 200 && /^\/login\/local\/accept\?token=[A-Za-z0-9_-]{43}$/.test(b3Issue.json.data.credentialLink.url) && b3Issue.json.data.credentialLink.purpose === "invite" && b3Issue.json.data.user.localCredentialEnabled === true);
+  check("B3: credential-issuing POST carries no-store + no-referrer", b3Issue.noStore && b3Issue.noReferrer);
+  check("B3: first credential accepted with password", (await acceptWith(b3Issue.json.data.credentialLink, password)).status === 200);
+  const b3Login = await login(b.company.uuid, `oidc-${suffix}@corp.example`);
+  check("B3: mixed account logs in with the local credential", b3Login.status === 200 && b3Login.cookie.includes("user_session="));
+  const b3Again = await api(`/api/admin/companies/${b.company.uuid}/accounts/users/${oidcAccount.json.data.user.uuid}/credentials`, { method: "POST", cookie: adminCookie, body: { purpose: "first-credential" } });
+  check("B3: duplicate first credential denied (400)", b3Again.status === 400);
+  const b3Audit = await db.query('SELECT action FROM "LocalUserAudit" WHERE "targetUuid"=$1 AND action=$2', [oidcAccount.json.data.user.uuid, "admin_first_credential_issued"]);
+  check("B3: first-credential issuance audited", b3Audit.rows.length >= 1);
+
   // --- 6. Accept invitation + reset lifecycle ---------------------------
   // The section-4 rename PATCH reissued the invite link (every account edit
   // revokes stale tokens per updateAdminAccount), so accept via that link.
