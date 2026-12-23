@@ -368,6 +368,20 @@ describe("review round-1 blocker regressions (task ae8a6589)", () => {
     expect(await activitiesFor(t, "released")).toHaveLength(1);
   });
 
+  // Release integration: Superadmin account management deletes Agents through
+  // the same release flow, so the board audit must name the real actor type.
+  it("B2: a Superadmin-driven release is attributed to super_admin on the board", async () => {
+    const s = await setup();
+    const a = await makeAgent(s.companyUuid, s.userUuid, "gone-by-superadmin");
+    const t = await makeTask(s.companyUuid, s.projectUuid, s.userUuid, { status: "in_progress", workflowStatusUuid: s.k("in_progress"), assigneeType: "agent", assigneeUuid: a });
+    const rel = await import("../agent-assignment-release.service");
+    await db.$transaction((tx) => rel.releaseAgentAssignments(s.companyUuid, a, "super_admin", tx as never, "super_admin"));
+
+    const [entered] = await activitiesFor(t, "workflow_status_entered");
+    expect(entered.actorType).toBe("super_admin");
+    expect((await activitiesFor(t, "released"))[0].actorType).toBe("super_admin");
+  });
+
   // B3: archiving an in-use status is blocked without a migration target...
   it("B3: archiving an in-use status is blocked unless a valid migration target is given", async () => {
     const s = await setup();

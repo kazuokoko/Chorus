@@ -140,7 +140,7 @@ export async function releaseAgentAssignments(
         taskUuid: task.uuid,
         fromCoreStatus: task.status,
         toCoreStatus: "open",
-        actorType: "user",
+        actorType,
         actorUuid,
       });
       if (projection.publish) publishers.push(projection.publish);
