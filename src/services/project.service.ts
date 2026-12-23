@@ -20,6 +20,7 @@ import { ApiError } from "@/lib/api-handler";
 import { requireGroupOperation } from "@/services/project-group-access.service";
 import { lockGroups } from "@/services/project-group-mutation.service";
 import { lockProjectAccess } from "@/services/project-access-preview.service";
+import { deleteWorkflowDataForProjects } from "@/services/workflow-cleanup";
 
 export interface ProjectListParams {
   companyUuid: string;
@@ -350,6 +351,7 @@ export async function deleteProject(companyUuid: string, uuid: string, auth?: Au
     await lockProjectManagement(tx, companyUuid, uuid, auth);
     const locked = await tx.project.findFirst({ where: { companyUuid, uuid }, select: { groupUuid: true } });
     await detachIdeaLineageForProjects(tx, companyUuid, [project.uuid]);
+    await deleteWorkflowDataForProjects(tx, companyUuid, [project.uuid]);
     await tx.project.delete({ where: { uuid: project.uuid } });
     if (locked?.groupUuid) {
       await tx.projectGroup.update({ where: { uuid: locked.groupUuid }, data: { accessVersion: { increment: 1 } } });

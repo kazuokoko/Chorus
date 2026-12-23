@@ -612,7 +612,9 @@ model Task {
   sessionCheckins         SessionTaskCheckin[]
   // Structured acceptance criteria (independent table)
   acceptanceCriteriaItems AcceptanceCriterion[]
-  automationCircuit       WorkflowAutomationCircuit?
+  // At most one row (taskUuid is unique). Declared as a list because Prisma's
+  // emulated cascade throws on a one-to-one relation when deleting many tasks.
+  automationCircuits      WorkflowAutomationCircuit[]
 
   @@index([companyUuid])
   @@index([projectUuid])
@@ -1350,7 +1352,7 @@ model WorkflowTemplate {
   id           Int       @id @default(autoincrement())
   uuid         String    @unique @default(uuid())
   companyUuid  String
-  company      Company   @relation(fields: [companyUuid], references: [uuid])
+  company      Company   @relation(fields: [companyUuid], references: [uuid], onDelete: Cascade)
   name         String
   description  String?
   isDefault    Boolean   @default(false)
@@ -1370,7 +1372,7 @@ model WorkflowStatus {
   id               Int       @id @default(autoincrement())
   uuid             String    @unique @default(uuid())
   companyUuid      String
-  company          Company   @relation(fields: [companyUuid], references: [uuid])
+  company          Company   @relation(fields: [companyUuid], references: [uuid], onDelete: Cascade)
   scopeType        String // template | project
   scopeUuid        String
   // Immutable lowercase machine key, unique within scope.
@@ -1402,7 +1404,7 @@ model WorkflowTransition {
   id              Int       @id @default(autoincrement())
   uuid            String    @unique @default(uuid())
   companyUuid     String
-  company         Company   @relation(fields: [companyUuid], references: [uuid])
+  company         Company   @relation(fields: [companyUuid], references: [uuid], onDelete: Cascade)
   scopeType       String // template | project
   scopeUuid       String
   key             String
@@ -1428,7 +1430,7 @@ model ProjectWorkflowConfig {
   id                        Int       @id @default(autoincrement())
   uuid                      String    @unique @default(uuid())
   companyUuid               String
-  company                   Company   @relation(fields: [companyUuid], references: [uuid])
+  company                   Company   @relation(fields: [companyUuid], references: [uuid], onDelete: Cascade)
   projectUuid               String    @unique
   project                   Project   @relation(fields: [projectUuid], references: [uuid], onDelete: Cascade)
   templateUuid              String?
@@ -1453,7 +1455,7 @@ model WorkflowStatusAgentBinding {
   id                        Int       @id @default(autoincrement())
   uuid                      String    @unique @default(uuid())
   companyUuid               String
-  company                   Company   @relation(fields: [companyUuid], references: [uuid])
+  company                   Company   @relation(fields: [companyUuid], references: [uuid], onDelete: Cascade)
   projectUuid               String
   project                   Project   @relation(fields: [projectUuid], references: [uuid], onDelete: Cascade)
   statusUuid                String
@@ -1477,7 +1479,7 @@ model WorkflowAutomationCircuit {
   id                          Int       @id @default(autoincrement())
   uuid                        String    @unique @default(uuid())
   companyUuid                 String
-  company                     Company   @relation(fields: [companyUuid], references: [uuid])
+  company                     Company   @relation(fields: [companyUuid], references: [uuid], onDelete: Cascade)
   taskUuid                    String    @unique
   task                        Task      @relation(fields: [taskUuid], references: [uuid], onDelete: Cascade)
   // Consecutive automated transitions since the last human/manual reset.

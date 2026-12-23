@@ -123,6 +123,11 @@ for (const table of tables) {
     }),
   };
 }
+// Workflow rows are not modelled here; workflow-delete-cascade.database.test.ts
+// covers their removal against a real database.
+for (const table of ["workflowTransition", "workflowStatus"]) {
+  fixture.prisma[table] = { deleteMany: vi.fn(async () => ({ count: 0 })) };
+}
 let baseline: State;
 fixture.prisma.$queryRaw = vi.fn(async (strings: TemplateStringsArray, ...values: string[]) => {
   fixture.locks.push({ table: strings.join("").includes('"ProjectGroup"') ? "group" : "project", uuid: values[0], companyUuid: values[1] });

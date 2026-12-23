@@ -389,10 +389,10 @@ async function formatTaskResponse(
     proposalUuid: string | null;
     ideaUuid?: string | null;
     workflowStatusUuid?: string | null;
-    automationCircuit?: {
+    automationCircuits?: Array<{
       consecutiveAutomatedCount: number;
       pausedAt: Date | null;
-    } | null;
+    }>;
     createdByUuid: string;
     createdAt: Date;
     updatedAt: Date;
@@ -447,10 +447,10 @@ async function formatTaskResponse(
     proposalUuid: task.proposalUuid,
     ideaUuid: task.ideaUuid ?? null,
     workflowStatusUuid: task.workflowStatusUuid ?? null,
-    workflowAutomation: task.automationCircuit
+    workflowAutomation: task.automationCircuits?.[0]
       ? {
-          consecutiveAutomatedCount: task.automationCircuit.consecutiveAutomatedCount,
-          pausedAt: task.automationCircuit.pausedAt ? task.automationCircuit.pausedAt.toISOString() : null,
+          consecutiveAutomatedCount: task.automationCircuits[0].consecutiveAutomatedCount,
+          pausedAt: task.automationCircuits[0].pausedAt ? task.automationCircuits[0].pausedAt.toISOString() : null,
         }
       : null,
     ...(task.project && { project: task.project }),
@@ -481,10 +481,10 @@ type RawTaskForBatch = {
   proposalUuid: string | null;
   ideaUuid?: string | null;
   workflowStatusUuid?: string | null;
-  automationCircuit?: {
+  automationCircuits?: Array<{
     consecutiveAutomatedCount: number;
     pausedAt: Date | null;
-  } | null;
+  }>;
   createdByUuid: string;
   createdAt: Date;
   updatedAt: Date;
@@ -585,10 +585,10 @@ async function formatTaskResponsesBatch(
       proposalUuid: task.proposalUuid,
       ideaUuid: task.ideaUuid ?? null,
       workflowStatusUuid: task.workflowStatusUuid ?? null,
-      workflowAutomation: task.automationCircuit
+      workflowAutomation: task.automationCircuits?.[0]
         ? {
-            consecutiveAutomatedCount: task.automationCircuit.consecutiveAutomatedCount,
-            pausedAt: task.automationCircuit.pausedAt ? task.automationCircuit.pausedAt.toISOString() : null,
+            consecutiveAutomatedCount: task.automationCircuits[0].consecutiveAutomatedCount,
+            pausedAt: task.automationCircuits[0].pausedAt ? task.automationCircuits[0].pausedAt.toISOString() : null,
           }
         : null,
       ...(task.project && { project: task.project }),
@@ -618,7 +618,7 @@ const dependencyInclude = {
   acceptanceCriteriaItems: {
     orderBy: { sortOrder: "asc" as const },
   },
-  automationCircuit: {
+  automationCircuits: {
     select: {
       consecutiveAutomatedCount: true,
       pausedAt: true,
