@@ -202,10 +202,19 @@ Chorus renders the link as a compact citation: hover or keyboard focus reveals t
 |------|---------|
 | `chorus_list_tasks` | List project Tasks (filterable by status/priority/proposalUuids, paginated) |
 | `chorus_get_task` | Get a single Task's details and context |
+| `chorus_get_task_workflow` | Read effective dynamic workflow state, active binding/instructions, automation state, and caller-specific allowed transitions |
 | `chorus_get_available_tasks` | Get claimable Tasks (status=open, optional proposalUuids filter) |
 | `chorus_get_unblocked_tasks` | Get tasks ready to start — all dependencies resolved (done/closed). `to_verify` is NOT considered resolved. |
 
 **Proposal filtering** — `chorus_list_tasks`, `chorus_get_available_tasks`, and `chorus_get_unblocked_tasks` all accept an optional `proposalUuids` parameter (array of proposal UUID strings).
+
+**Dynamic workflow execution** — projects can bind custom Jira-like workflows (status columns plus directed transitions) to tasks. The platform contract is:
+
+- **Wakes are trigger-only.** When a task enters an agent-bound workflow status, the platform wakes that column's bound primary agent (or its backup — see below) so the agent performs the column work. The wake is a pure trigger: the task assignee never changes because of a workflow wake, an automated transition, or any workflow execution.
+- **Read, then transition through an allowed edge.** Inspect the task with `chorus_get_task` plus `chorus_get_task_workflow` — the read returns the effective workflow state, the active binding/instructions, the automation state, and the caller-specific allowed outgoing transitions. After completing the column work, move the task only through a caller-allowed edge with `chorus_workflow_transition_task`. Select the target explicitly: pass `targetStatusUuid` or `transitionUuid` whenever `explicitTargetRequired` is true, and pass `expectedWorkflowStatusUuid` when continuing from a prior read so a concurrent move fails closed as `stale_source`.
+- **Offline and backup routing.** A hard-pinned offline primary is notify-only: the wake is recorded for that pinned target, but no execution starts while it is offline, and the task is never arbitrarily rerouted away from the pinned agent. When the primary is offline (or no eligible primary exists), a configured backup receives its own wake and may execute the column work instead. If the backup is also unavailable, the workflow stays visibly stalled — automation never silently reassigns the task or skips the column.
+- **Automation loop guard and recovery.** Each task counts consecutive automated transitions against a budget. When the budget is exhausted, automation is paused for that task: no further automated wakes fire while automation is paused, and recovery happens only through a manual transition by a human or an explicit project-editor resume.
+- **Full-automation boundaries.** Projects select one of three automation modes — `manual_gates`, `agent_handoff`, or `full_auto` — and individual edges carry automation policies. Even under `full_auto`, final completion applies only when the workflow configures it AND every required acceptance criterion is dev-passed with non-empty evidence. Workflow automation never grants blanket `task:admin` authority: `manual_only` edges, protected final human gates, dependency checks, and acceptance-evidence requirements are never bypassed, and when no edge is allowed the correct behavior is a task comment explaining the blocker — never a forced legacy status mutation.
 
 ### Assignments
 
@@ -354,7 +363,7 @@ The table below shows default tool availability for each preset (no custom permi
 | `chorus_checkin` | (public) | Yes | Yes | Yes |
 | `chorus_add_comment` / `chorus_get_comments` | (public) | Yes | Yes | Yes |
 | `chorus_update_task` (field edits + status) | (public; assignee required for status) | Yes | Yes | Yes |
-| `chorus_claim_task` / `chorus_release_task` / `chorus_submit_for_verify` / `chorus_report_work` / `chorus_report_criteria_self_check` | `task:write` | Yes | **Yes** (0.7.0+) | Yes |
+| `chorus_claim_task` / `chorus_release_task` / `chorus_submit_for_verify` / `chorus_report_work` / `chorus_report_criteria_self_check` / `chorus_workflow_transition_task` | `task:write` | Yes | **Yes** (0.7.0+) | Yes |
 | `chorus_claim_idea` / `chorus_release_idea` / `chorus_move_idea` / `chorus_pm_create_idea` / `chorus_edit_idea` / `chorus_pm_start_elaboration` / `chorus_pm_skip_elaboration` | `idea:write` | No | Yes | Yes |
 | `chorus_pm_create_proposal` / `chorus_pm_*_proposal` / `chorus_pm_*_draft` / `chorus_create_tasks` / `chorus_pm_assign_task` / `chorus_update_task` (dependency edits via `addDependsOn`/`removeDependsOn`) | `proposal:write` | No | Yes | Yes |
 | `chorus_pm_create_document` / `chorus_pm_update_document` / `chorus_create_report` | `document:write` | No | Yes | Yes |

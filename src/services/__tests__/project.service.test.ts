@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // ===== Prisma mock =====
 const mockPrisma = vi.hoisted(() => ({
+  workflowTransition: { deleteMany: vi.fn() },
+  workflowStatus: { deleteMany: vi.fn() },
   user: { findFirst: vi.fn(async () => null) },
   project: {
     findMany: vi.fn(),

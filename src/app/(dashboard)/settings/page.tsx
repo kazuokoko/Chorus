@@ -19,6 +19,7 @@ import { AgentCreateForm } from "@/components/AgentCreateForm";
 import { AgentAvatar } from "@/components/ui/agent-avatar";
 import { UserAvatarSettings } from "@/components/user-avatar-settings";
 import { UserNameSettings } from "@/components/user-name-settings";
+import { SecurityPasswordSettings } from "@/components/security-password-settings";
 import { ResourceLinks } from "@/components/resource-links";
 import { AgentFormFields } from "@/components/AgentFormFields";
 import type { AgentPermissionPickerChange } from "@/components/AgentPermissionPicker";
@@ -35,6 +36,7 @@ import { ROLE_PRESETS, type PresetKey } from "@/lib/authz/presets";
 import { computeEffectivePermissions } from "@/lib/authz/permissions";
 import type { Permission } from "@/lib/authz/types";
 import { DocumentTypesSettings } from "./document-types-settings";
+import { WorkflowTemplateSettings } from "./workflow-template-settings";
 
 interface ApiKey {
   uuid: string;
@@ -280,6 +282,12 @@ export default function SettingsPage() {
       <UserAvatarSettings />
       <UserNameSettings />
 
+      {/* Password & security card — rendered only for users with a local
+         credential; self-hides after probing GET /api/users/me/security.
+         Thẻ mật khẩu & bảo mật — chỉ render cho người dùng có credential
+         local; tự ẩn sau khi probe GET /api/users/me/security. */}
+      <SecurityPasswordSettings />
+
       <Card className="mb-8">
         <CardHeader>
           <CardTitle>{t("settings.teams.title")}</CardTitle>
@@ -296,6 +304,12 @@ export default function SettingsPage() {
       <Card className="mb-8">
         <CardContent className="pt-6">
           <DocumentTypesSettings canManage />
+        </CardContent>
+      </Card>
+
+      <Card className="mb-8">
+        <CardContent className="pt-6">
+          <WorkflowTemplateSettings canManage />
         </CardContent>
       </Card>
 

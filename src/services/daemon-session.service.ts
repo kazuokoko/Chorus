@@ -89,6 +89,7 @@ export const TURN_TRIGGERS = [
   "idea_creation_requested",
   "research_requested",
   "document_workflow",
+  "workflow_status",
 ] as const;
 export type TurnTrigger = (typeof TURN_TRIGGERS)[number];
 

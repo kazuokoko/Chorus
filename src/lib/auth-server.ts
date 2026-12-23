@@ -18,10 +18,13 @@ export async function getServerAuthContext(): Promise<UserAuthContext | null> {
   // 1. Try OIDC access token cookie
   const oidcToken = cookieStore.get("oidc_access_token")?.value;
   if (oidcToken) {
-    return verifyOidcAccessToken(oidcToken);
+    const oidcAuth = await verifyOidcAccessToken(oidcToken);
+    if (oidcAuth) {
+      return oidcAuth;
+    }
   }
 
-  // 2. Try default auth JWT cookie (user_session)
+  // 2. Try default/local auth JWT cookie (user_session)
   const userSessionToken = cookieStore.get("user_session")?.value;
   if (userSessionToken) {
     const payload = await verifyAccessToken(userSessionToken);

@@ -9,6 +9,14 @@ import type { Permission } from "@/lib/authz/types";
 import { releaseAgentAssignments } from "@/services/agent-assignment-release.service";
 import { publishAccountAccessChanged } from "@/lib/account-access-events";
 
+/**
+ * Transaction-capable Prisma client shape shared by Agent/API-key services.
+ * Accepts both the root client and an interactive transaction client.
+ * Kiểu client Prisma có thể chạy trong transaction, dùng chung cho dịch vụ Agent/API-key.
+ * Chấp nhận cả client gốc lẫn client transaction tương tác.
+ */
+export type AgentTx = Omit<typeof prisma, "$connect" | "$disconnect" | "$on" | "$transaction" | "$extends">;
+
 export interface AgentListParams {
   companyUuid: string;
   skip: number;
@@ -170,26 +178,77 @@ export async function syncApiKeyNames(agentUuid: string, name: string) {
   });
 }
 
-// Delete Agent (company-scoped). In one transaction, releases the agent's
-// unfinished assignments (tasks/ideas assigned to the agent or any of its
-// AgentInstances) and then deletes the agent, cascading its API keys and
-// instances. Returns null when the agent is not in this company.
-export async function deleteAgent(companyUuid: string, agentUuid: string, actorUuid: string) {
-  const result = await prisma.$transaction(async (tx) => {
-    const agent = await tx.agent.findFirst({
-      where: { uuid: agentUuid, companyUuid },
-      select: { uuid: true },
-    });
-    if (!agent) return null;
-
-    const release = await releaseAgentAssignments(companyUuid, agent.uuid, actorUuid, tx);
-    const deleted = await tx.agent.delete({ where: { uuid: agent.uuid } });
-    return { deleted, release };
+/**
+ * Company-scoped Agent deletion body for an existing transaction. Releases unfinished
+ * assignments (including AgentInstance-pinned work), then deletes the Agent so its
+ * API keys and instances cascade. Shared by workspace-local and Superadmin flows.
+ * Phần thân xóa Agent theo công ty trong transaction có sẵn. Giải phóng công việc chưa
+ * xong (kể cả gắn AgentInstance), rồi xóa Agent để API-key và instance cascade. Dùng
+ * chung cho luồng workspace-local và Superadmin.
+ * @param tx - Active transaction client. / Client transaction đang mở.
+ * @param companyUuid - Target company UUID. / UUID công ty đích.
+ * @param agentUuid - Agent UUID. / UUID Agent.
+ * @param actorUuid - Actor identifier for release activities. / Định danh actor cho hoạt động giải phóng.
+ * @param actorType - Activity actor type, default "user". / Loại actor cho activity, mặc định "user".
+ * @returns Deleted row plus release handle, or null when not in company.
+ *          Dòng đã xóa kèm handle giải phóng, hoặc null nếu không thuộc công ty.
+ * @throws Propagates persistence errors so the caller's transaction rolls back.
+ *         Ném lại lỗi lưu trữ để transaction của caller rollback.
+ */
+export async function deleteAgentInTransaction(
+  tx: AgentTx,
+  companyUuid: string,
+  agentUuid: string,
+  actorUuid: string,
+  actorType = "user",
+) {
+  const agent = await tx.agent.findFirst({
+    where: { uuid: agentUuid, companyUuid },
+    select: { uuid: true },
   });
+  if (!agent) return null;
+
+  const release = actorType === "user"
+    ? await releaseAgentAssignments(companyUuid, agent.uuid, actorUuid, tx)
+    : await releaseAgentAssignments(companyUuid, agent.uuid, actorUuid, tx, actorType);
+  const deleted = await tx.agent.delete({ where: { uuid: agent.uuid } });
+  return { deleted, release };
+}
+
+/**
+ * Publish post-commit side effects for a completed Agent deletion.
+ * Phát các sự kiện sau commit cho một lần xóa Agent đã hoàn tất.
+ * @param companyUuid - Company UUID. / UUID công ty.
+ * @param agentUuid - Deleted Agent UUID. / UUID Agent đã xóa.
+ * @param release - Assignment-release result with publish callback. / Kết quả giải phóng có callback publish.
+ * @returns Nothing. / Không trả về giá trị.
+ */
+export function publishAgentDeletionEvents(
+  companyUuid: string,
+  agentUuid: string,
+  release: { publish: () => void },
+) {
+  publishAccountAccessChanged({ companyUuid, agentUuid });
+  release.publish();
+}
+
+/**
+ * Delete a company-scoped Agent in one transaction, releasing unfinished assignments
+ * and cascading API keys/instances. Returns null when the Agent is not in the company.
+ * Xóa Agent theo công ty trong một transaction, giải phóng công việc chưa xong và
+ * cascade API-key/instance. Trả null nếu Agent không thuộc công ty.
+ * @param companyUuid - Target company UUID. / UUID công ty đích.
+ * @param agentUuid - Agent UUID. / UUID Agent.
+ * @param actorUuid - Actor UUID for release activities. / UUID actor cho hoạt động giải phóng.
+ * @returns Deleted Agent row or null. / Dòng Agent đã xóa hoặc null.
+ */
+export async function deleteAgent(companyUuid: string, agentUuid: string, actorUuid: string) {
+  const result = await prisma.$transaction((tx) =>
+    deleteAgentInTransaction(tx, companyUuid, agentUuid, actorUuid),
+  );
 
   if (!result) return null;
-  publishAccountAccessChanged({ companyUuid, agentUuid });
-  result.release.publish();
+  publishAgentDeletionEvents(companyUuid, agentUuid, result.release);
   return result.deleted;
 }
 
@@ -217,16 +276,25 @@ export async function listApiKeys(companyUuid: string, skip: number, take: numbe
   return { apiKeys, total };
 }
 
-// Create API Key (UUID-based)
+/**
+ * Create an API key using generateApiKey; raw key is returned only in this result.
+ * Optionally runs inside the caller's transaction so company locks are preserved.
+ * Tạo API-key bằng generateApiKey; khóa gốc chỉ trả về trong kết quả này.
+ * Có thể chạy trong transaction của caller để giữ khóa công ty.
+ * @param params - Company, Agent, optional name/expiry. / Công ty, Agent, tên/hạn tùy chọn.
+ * @param tx - Optional interactive transaction client. / Client transaction tùy chọn.
+ * @returns Safe key metadata plus plaintext `key`. / Metadata an toàn kèm `key` gốc.
+ */
 export async function createApiKey({
   companyUuid,
   agentUuid,
   name,
   expiresAt,
-}: ApiKeyCreateParams) {
+}: ApiKeyCreateParams, tx?: AgentTx) {
   const { key, hash, prefix } = generateApiKey();
+  const db = tx ?? prisma;
 
-  const apiKey = await prisma.apiKey.create({
+  const apiKey = await db.apiKey.create({
     data: {
       companyUuid,
       agentUuid,
@@ -260,13 +328,24 @@ export async function getApiKey(companyUuid: string, uuid: string, ownerUuid?: s
   });
 }
 
-// Revoke API Key (by UUID)
-export async function revokeApiKey(uuid: string) {
-  const key = await prisma.apiKey.update({
+/**
+ * Revoke an API key by setting revokedAt. With a caller-managed transaction the
+ * caller must publish the account-access change after commit.
+ * Thu hồi API-key bằng cách đặt revokedAt. Khi dùng transaction của caller,
+ * caller phải phát sự kiện thay đổi quyền truy cập sau khi commit.
+ * @param uuid - API-key UUID. / UUID API-key.
+ * @param tx - Optional interactive transaction client. / Client transaction tùy chọn.
+ * @returns Updated key row. / Dòng khóa sau cập nhật.
+ */
+export async function revokeApiKey(uuid: string, tx?: AgentTx) {
+  const db = tx ?? prisma;
+  const key = await db.apiKey.update({
     where: { uuid },
     data: { revokedAt: new Date() },
   });
-  publishAccountAccessChanged({ companyUuid: key.companyUuid, keyUuid: key.uuid });
+  if (!tx) {
+    publishAccountAccessChanged({ companyUuid: key.companyUuid, keyUuid: key.uuid });
+  }
   return key;
 }
 

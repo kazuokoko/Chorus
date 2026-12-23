@@ -98,14 +98,19 @@ describe("Company detail UI → API → service", () => {
     expect(screen.getByLabelText("admin.companyName")).toBeTruthy();
   });
 
-  it("does not mount or fetch the initial-admin card on OIDC detail", async () => {
+  it("does not mount the initial-admin card or any OIDC controls on OIDC detail", async () => {
+    // B1: the profile page is name-only in every auth mode; OIDC configuration
+    // lives exclusively on the auth-mode surface (AuthModeCard).
+    // B1: trang hồ sơ chỉ có tên ở mọi chế độ; OIDC nằm ở bề mặt auth-mode.
     company = makeCompany(false);
     await openEditor();
     expect(screen.queryByText("noInvitation")).toBeNull();
     expect(screen.queryByText("title")).toBeNull();
     expect(screen.queryByRole("button", { name: "invite" })).toBeNull();
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/initial-admin"))).toBe(false);
-    expect(screen.getByLabelText("admin.oidcIssuerUrl")).toBeTruthy();
+    expect(screen.queryByLabelText("admin.oidcIssuerUrl")).toBeNull();
+    expect(screen.queryByLabelText("admin.clientId")).toBeNull();
+    expect(screen.queryByLabelText("admin.emailDomains")).toBeNull();
   });
 
   it("hides domain and OIDC configuration on local workspaces", async () => {
@@ -132,24 +137,24 @@ describe("Company detail UI → API → service", () => {
     expect(mockPrisma.company.update).toHaveBeenCalledWith(expect.objectContaining({ data: { name: "Renamed local workspace" } }));
   });
 
-  it("preserves existing OIDC controls, payload and successful persistence", async () => {
+  it("saves only the name on an OIDC workspace and never mutates auth state", async () => {
+    // B1 regression: the pre-fix profile form silently re-enabled OIDC by
+    // recomputing oidcEnabled and posting auth fields. A profile edit must now
+    // send { name } only and leave every auth field byte-identical.
+    // Hồi quy B1: chỉnh sửa hồ sơ chỉ gửi { name }, auth mode không đổi.
     company = makeCompany(false);
     const user = await openEditor();
     await user.clear(screen.getByLabelText("admin.companyName"));
     await user.type(screen.getByLabelText("admin.companyName"), "Renamed OIDC workspace");
-    await user.clear(screen.getByLabelText("admin.emailDomains"));
-    await user.type(screen.getByLabelText("admin.emailDomains"), " EXAMPLE.COM, new.example.com ");
-    await user.clear(screen.getByLabelText("admin.oidcIssuerUrl"));
-    await user.type(screen.getByLabelText("admin.oidcIssuerUrl"), "https://new-id.example.com");
-    await user.clear(screen.getByLabelText("admin.clientId"));
-    await user.type(screen.getByLabelText("admin.clientId"), " new-client ");
     await user.click(screen.getByRole("button", { name: "admin.saveChanges" }));
     await waitFor(() => expect(patchResults).toEqual([200]));
-    expect(patchBody()).toEqual({ name: "Renamed OIDC workspace", emailDomains: ["EXAMPLE.COM", "new.example.com"], oidcIssuer: "https://new-id.example.com", oidcClientId: "new-client", oidcEnabled: true });
+    expect(patchBody()).toEqual({ name: "Renamed OIDC workspace" });
     expect(await screen.findByRole("heading", { name: "Renamed OIDC workspace" })).toBeTruthy();
-    expect(company.emailDomains).toEqual(["example.com", "new.example.com"]);
+    expect(company.emailDomains).toEqual(["example.com"]);
+    expect(company.oidcIssuer).toBe("https://id.example.com");
+    expect(company.oidcClientId).toBe("original-client");
+    expect(company.oidcEnabled).toBe(true);
     expect(company.localAuthEnabled).toBe(false);
-    expect(company.oidcClientId).toBe("new-client");
   });
 
   it.each([

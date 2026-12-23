@@ -7,6 +7,7 @@ import { prisma } from "./prisma";
 import { UserAuthContext } from "@/types/auth";
 import logger from "@/lib/logger";
 import { rememberStreamCredential } from "@/lib/stream-credentials";
+import { hasTrustedOidcIdentity, isSyntheticOidcSub } from "@/services/credential-primitives";
 
 // Cache for JWKS
 const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
@@ -55,8 +56,11 @@ export async function verifyOidcAccessToken(
 
     const oidcPayload = payload as OidcTokenPayload;
 
-    // Must be an access token (not id token)
+    // Must be an access token (not id token) with a non-synthetic subject
     if (oidcPayload.token_use && oidcPayload.token_use !== "access") {
+      return null;
+    }
+    if (!oidcPayload.sub || isSyntheticOidcSub(oidcPayload.sub) || oidcPayload.sub.startsWith("default_")) {
       return null;
     }
 
@@ -68,7 +72,7 @@ export async function verifyOidcAccessToken(
       },
     });
 
-    if (!company || company.localAuthEnabled) {
+    if (!company) {
       return null;
     }
 
@@ -80,8 +84,8 @@ export async function verifyOidcAccessToken(
       },
     });
 
-    if (!user || user.authType === "local" || user.deletedAt || (user.status && user.status !== "active")) {
-      // User not found - they need to complete registration first
+    if (!user || !hasTrustedOidcIdentity(user) || user.deletedAt || (user.status && user.status !== "active")) {
+      // User not found or ineligible for OIDC authentication
       return null;
     }
 
@@ -140,7 +144,7 @@ export async function verifyOidcAccessTokenAllowExpired(
     const company = await prisma.company.findFirst({
       where: { oidcEnabled: true, oidcIssuer: issuer },
     });
-    if (!company || company.localAuthEnabled) return null;
+    if (!company) return null;
 
     return { companyUuid: company.uuid, issuer, clientId: company.oidcClientId };
   } catch (error) {

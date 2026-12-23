@@ -9,6 +9,8 @@ import * as taskService from "@/services/task.service";
 import * as activityService from "@/services/activity.service";
 import * as commentService from "@/services/comment.service";
 import * as sessionService from "@/services/session.service";
+import { transitionTaskWorkflowAsAgent } from "@/services/workflow-agent.service";
+import { WorkflowTransitionError } from "@/services/workflow-transition.service";
 import { AlreadyClaimedError, NotClaimedError } from "@/lib/errors";
 import { isAssignmentOwnedByActor } from "@/lib/uuid-resolver";
 import { zArray } from "./schema-utils";
@@ -325,6 +327,59 @@ export function registerDeveloperTools(server: McpServer, auth: AgentAuthContext
       return {
         content: [{ type: "text", text: `Work report recorded: ${report}` }],
       };
+    }
+  );
+
+
+  // chorus_workflow_transition_task - Execute a scoped workflow transition as the active workflow-bound or assignee agent
+  registerPermissionedTool(
+    server,
+    auth,
+    "task:write",
+    "chorus_workflow_transition_task",
+    {
+      description: "Execute a directed workflow transition for a task. Runtime authorization permits the active primary/backup workflow-bound logical agent without changing task assignee, or the assignee through the legacy-compatible lane. Multiple outgoing transitions require explicit targetStatusUuid or transitionUuid; expectedWorkflowStatusUuid provides stale-source protection.",
+      inputSchema: z.object({
+        taskUuid: z.string().describe("Task UUID"),
+        targetStatusUuid: z.string().optional().describe("Target workflow status UUID. Required when the current status has multiple outgoing transitions unless transitionUuid is supplied."),
+        transitionUuid: z.string().optional().describe("Specific directed transition UUID for exact edge selection"),
+        expectedWorkflowStatusUuid: z.string().optional().describe("Current workflow status UUID expected by the caller; rejects with stale_source when the task has since moved"),
+        sessionUuid: z.string().optional().describe("Session UUID for sub-agent identification"),
+      }),
+    },
+    async ({ taskUuid, targetStatusUuid, transitionUuid, expectedWorkflowStatusUuid, sessionUuid }) => {
+      let sessionName: string | undefined;
+      if (sessionUuid) {
+        const session = await sessionService.getSession(auth.companyUuid, sessionUuid);
+        if (session && session.agentUuid === auth.actorUuid) {
+          sessionName = session.name;
+          await sessionService.heartbeatSession(auth.companyUuid, sessionUuid);
+        }
+      }
+
+      try {
+        const result = await transitionTaskWorkflowAsAgent({
+          companyUuid: auth.companyUuid,
+          taskUuid,
+          actorUuid: auth.actorUuid,
+          targetStatusUuid,
+          transitionUuid,
+          expectedWorkflowStatusUuid,
+          sessionUuid,
+          sessionName,
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        };
+      } catch (error) {
+        if (error instanceof WorkflowTransitionError) {
+          return {
+            content: [{ type: "text", text: JSON.stringify({ error: error.message, code: error.code, details: error.details ?? null }, null, 2) }],
+            isError: true,
+          };
+        }
+        throw error;
+      }
     }
   );
 }

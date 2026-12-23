@@ -7,6 +7,7 @@ export interface CompanyListItem {
   name: string;
   emailDomains: string[];
   oidcEnabled: boolean;
+  localAuthEnabled?: boolean;
   userCount: number;
   agentCount: number;
   createdAt: string;
@@ -19,6 +20,31 @@ export interface CompanyDetail extends CompanyListItem {
   updatedAt: string;
 }
 
+// Derived interactive authentication mode for a Company.
+export type CompanyAuthMode = "mixed" | "local_only" | "oidc_only" | "none";
+
+// Superadmin GET/PATCH /api/admin/companies/[uuid]/auth-mode response DTO
+export interface CompanyAuthModeDto {
+  companyUuid: string;
+  companyName: string;
+  authMode: CompanyAuthMode;
+  localAuthEnabled: boolean;
+  oidcEnabled: boolean;
+  oidcIssuer: string | null;
+  oidcClientId: string | null;
+  emailDomains: string[];
+  updatedAt: string;
+}
+
+// Superadmin PATCH /api/admin/companies/[uuid]/auth-mode input
+export interface CompanyAuthModeUpdateInput {
+  localAuthEnabled?: boolean;
+  oidcEnabled?: boolean;
+  oidcIssuer?: string | null;
+  oidcClientId?: string | null;
+  emailDomains?: string[];
+}
+
 // Company creation input
 export interface CompanyCreateInput {
   name: string;
@@ -28,12 +54,13 @@ export interface CompanyCreateInput {
 }
 
 // Company update input
+/**
+ * Company profile update input. Name-only (B1 fix): authentication fields are
+ * rejected at the route and service layers; auth state is written exclusively
+ * through CompanyAuthModeUpdateInput / updateCompanyAuthMode.
+ */
 export interface CompanyUpdateInput {
   name?: string;
-  emailDomains?: string[];
-  oidcIssuer?: string | null;
-  oidcClientId?: string | null;
-  oidcEnabled?: boolean;
 }
 
 // Candidate workspace entry for oidc_multi_match responses.

@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { LayoutGrid, GitBranch, Plus, List, Lightbulb, X } from "lucide-react";
+import { LayoutGrid, GitBranch, Plus, List, Lightbulb, X, PauseCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -14,11 +14,20 @@ import { KanbanBoard } from "./kanban-board";
 import { DagView } from "./dag-view";
 import { TaskDetailPanel } from "./task-detail-panel";
 import { useCanEditProject } from "@/contexts/project-access-context";
+import { useRealtimeEntityTypeEvent } from "@/contexts/realtime-context";
 import { AgentAvatar } from "@/components/ui/agent-avatar";
 import { isAgentAssignee } from "@/lib/assignee-identity";
 import { motion } from "framer-motion";
 import { parseTaskScopeFilter, taskMatchesScope, IDEA_UUID_PARAM } from "./task-scope-filter";
 import { getTaskIdeaSourceAction } from "./[taskUuid]/source-actions";
+import { getProjectWorkflowAction } from "./actions";
+import {
+  getWorkflowStatusDisplayLabel,
+  resolveTaskColumnStatusUuid,
+  statusSwatchStyle,
+  type EffectiveWorkflowSnapshot,
+  type WorkflowBindingSummary,
+} from "@/lib/workflow-client";
 
 interface Task {
   uuid: string;
@@ -29,6 +38,11 @@ interface Task {
   storyPoints: number | null;
   proposalUuid: string | null;
   ideaUuid?: string | null;
+  workflowStatusUuid?: string | null;
+  workflowAutomation?: {
+    consecutiveAutomatedCount: number;
+    pausedAt: string | null;
+  } | null;
   assignee: {
     type: string;
     uuid: string;
@@ -44,9 +58,25 @@ interface Task {
 interface TaskViewToggleProps {
   projectUuid: string;
   initialTasks: Task[];
+  initialWorkflow?: EffectiveWorkflowSnapshot;
+  initialBindingSummaries?: Record<string, WorkflowBindingSummary>;
   currentUserUuid: string;
   initialSelectedTaskUuid?: string | null;
 }
+
+const EMPTY_WORKFLOW_FALLBACK: EffectiveWorkflowSnapshot = {
+  mode: "inherit",
+  provenance: "template",
+  scopeUuid: "",
+  templateUuid: null,
+  templateRevisionAtOverride: null,
+  statuses: [],
+  transitions: [],
+  adjacency: {},
+  bindings: [],
+  automationMode: "manual_gates",
+  automationMaxConsecutive: 8,
+};
 
 // Status color configuration (same as kanban-board)
 const statusColors: Record<string, string> = {
@@ -68,28 +98,42 @@ const statusI18nKeys: Record<string, string> = {
   closed: "closed",
 };
 
-// Status filter tabs for list view
-const statusFilters = [
-  { id: "all", labelKey: "allStatuses", statuses: [] as string[] },
-  { id: "todo", labelKey: "todo", statuses: ["open", "assigned"] },
-  { id: "in_progress", labelKey: "inProgress", statuses: ["in_progress"] },
-  { id: "to_verify", labelKey: "toVerify", statuses: ["to_verify"] },
-  { id: "done", labelKey: "done", statuses: ["done", "closed"] },
-];
-
 // Priority color configuration
 const priorityColors: Record<string, string> = {
-  high: "bg-red-100 text-red-700",
-  medium: "bg-yellow-100 text-yellow-700",
-  low: "bg-blue-100 text-blue-700",
+  high: "bg-red-100 text-red-700 dark:bg-[#331619] dark:text-[#F08078]",
+  medium: "bg-yellow-100 text-yellow-700 dark:bg-[#332a12] dark:text-[#E0B44E]",
+  low: "bg-blue-100 text-blue-700 dark:bg-[#13253a] dark:text-[#5AA9F0]",
 };
 
-export function TaskViewToggle({ projectUuid, initialTasks, currentUserUuid, initialSelectedTaskUuid }: TaskViewToggleProps) {
+export function TaskViewToggle({
+  projectUuid,
+  initialTasks,
+  initialWorkflow,
+  initialBindingSummaries,
+  currentUserUuid,
+  initialSelectedTaskUuid,
+}: TaskViewToggleProps) {
   const t = useTranslations();
   const canEdit = useCanEditProject();
   const isMobile = useIsMobile();
   const searchParams = useSearchParams();
   const [view, setView] = useState<"kanban" | "dag" | "list">("kanban");
+  const [workflow, setWorkflow] = useState<EffectiveWorkflowSnapshot>(
+    initialWorkflow ?? EMPTY_WORKFLOW_FALLBACK,
+  );
+  const [bindingSummaries, setBindingSummaries] = useState<Record<string, WorkflowBindingSummary>>(
+    initialBindingSummaries ?? {},
+  );
+
+  const refetchWorkflow = useCallback(async () => {
+    const result = await getProjectWorkflowAction(projectUuid);
+    if (result.success) {
+      setWorkflow(result.data.workflow);
+      setBindingSummaries(result.data.bindingSummaries);
+    }
+  }, [projectUuid]);
+
+  useRealtimeEntityTypeEvent("project", refetchWorkflow);
 
   const basePath = `/projects/${projectUuid}/tasks`;
   const { selectedId: selectedTaskUuid, openPanel, closePanel } = usePanelUrl(basePath, initialSelectedTaskUuid);
@@ -148,11 +192,26 @@ export function TaskViewToggle({ projectUuid, initialTasks, currentUserUuid, ini
     return initialTasks.filter(task => taskMatchesScope(task, scopeFilter));
   }, [initialTasks, scopeFilter]);
 
+  const activeStatuses = useMemo(
+    () =>
+      workflow.statuses
+        .filter((s) => !s.archivedAt)
+        .slice()
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [workflow.statuses],
+  );
+
+  const statusByUuid = useMemo(
+    () => new Map(activeStatuses.map((s) => [s.uuid, s])),
+    [activeStatuses],
+  );
+
   const filteredTasks = useMemo(() => {
-    const filter = statusFilters.find(f => f.id === activeFilter);
-    if (!filter || filter.statuses.length === 0) return proposalFilteredTasks;
-    return proposalFilteredTasks.filter(task => filter.statuses.includes(task.status));
-  }, [proposalFilteredTasks, activeFilter]);
+    if (activeFilter === "all") return proposalFilteredTasks;
+    return proposalFilteredTasks.filter(
+      (task) => resolveTaskColumnStatusUuid(task, activeStatuses) === activeFilter,
+    );
+  }, [proposalFilteredTasks, activeFilter, activeStatuses]);
 
   return (
     <>
@@ -250,24 +309,43 @@ export function TaskViewToggle({ projectUuid, initialTasks, currentUserUuid, ini
         <>
           {/* Status filter tabs */}
           <div className="mb-4 flex gap-1 overflow-x-auto border-b border-border pb-2">
-            {statusFilters.map((filter) => {
-              const count = filter.statuses.length === 0
-                ? proposalFilteredTasks.length
-                : proposalFilteredTasks.filter(task => filter.statuses.includes(task.status)).length;
+            <Button
+              variant="ghost"
+              size="sm"
+              className={`h-8 shrink-0 rounded-md px-3 text-xs ${
+                activeFilter === "all"
+                  ? "bg-secondary text-foreground font-medium"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+              onClick={() => setActiveFilter("all")}
+            >
+              {t("tasks.allStatuses")}
+              <span className="ml-1.5 rounded-full bg-card px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                {proposalFilteredTasks.length}
+              </span>
+            </Button>
+            {activeStatuses.map((wfStatus) => {
+              const count = proposalFilteredTasks.filter(
+                (task) => resolveTaskColumnStatusUuid(task, activeStatuses) === wfStatus.uuid,
+              ).length;
               return (
                 <Button
-                  key={filter.id}
+                  key={wfStatus.uuid}
                   variant="ghost"
                   size="sm"
-                  className={`h-8 shrink-0 rounded-md px-3 text-xs ${
-                    activeFilter === filter.id
+                  className={`h-8 shrink-0 gap-1.5 rounded-md px-3 text-xs ${
+                    activeFilter === wfStatus.uuid
                       ? "bg-secondary text-foreground font-medium"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
-                  onClick={() => setActiveFilter(filter.id)}
+                  onClick={() => setActiveFilter(wfStatus.uuid)}
                 >
-                  {filter.id === "all" ? t(`tasks.${filter.labelKey}`) : t(`status.${filter.labelKey}`)}
-                  <span className="ml-1.5 rounded-full bg-card px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                  <span
+                    className="wf-status-swatch h-2 w-2 shrink-0 rounded-full"
+                    style={statusSwatchStyle(wfStatus.color)}
+                  />
+                  {getWorkflowStatusDisplayLabel(wfStatus, t)}
+                  <span className="ml-0.5 rounded-full bg-card px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                     {count}
                   </span>
                 </Button>
@@ -287,7 +365,10 @@ export function TaskViewToggle({ projectUuid, initialTasks, currentUserUuid, ini
                 {t("tasks.noTasks")}
               </motion.div>
             ) : (
-              filteredTasks.map((task) => (
+              filteredTasks.map((task) => {
+                const resolvedUuid = resolveTaskColumnStatusUuid(task, activeStatuses);
+                const wfStatus = resolvedUuid ? statusByUuid.get(resolvedUuid) : undefined;
+                return (
                 <Card
                   key={task.uuid}
                   className="cursor-pointer border-border bg-card p-4 transition-all hover:border-primary hover:shadow-sm"
@@ -302,15 +383,33 @@ export function TaskViewToggle({ projectUuid, initialTasks, currentUserUuid, ini
                         </p>
                       )}
                     </div>
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                       {task.storyPoints != null && task.storyPoints > 0 && (
                         <span className="rounded bg-[#FFF3E0] dark:bg-[#3a2a12] px-2 py-0.5 text-xs font-medium text-[#E65100] dark:text-[#F0A050]">
                           {task.storyPoints}h
                         </span>
                       )}
+                      {task.workflowAutomation?.pausedAt && (
+                        <Badge
+                          variant="secondary"
+                          className="gap-1 bg-amber-50 text-[10px] text-amber-800 dark:bg-[#332a12] dark:text-[#E0B44E]"
+                        >
+                          <PauseCircle className="h-3 w-3" />
+                          {t("workflowBoard.automationPausedBadge")}
+                        </Badge>
+                      )}
                       <Badge className={priorityColors[task.priority] || ""}>
                         {t(`priority.${task.priority}`)}
                       </Badge>
+                      {wfStatus && (
+                        <Badge variant="outline" className="gap-1.5 border-border text-foreground">
+                          <span
+                            className="wf-status-swatch h-2 w-2 shrink-0 rounded-full"
+                            style={statusSwatchStyle(wfStatus.color)}
+                          />
+                          {getWorkflowStatusDisplayLabel(wfStatus, t)}
+                        </Badge>
+                      )}
                       <Badge className={statusColors[task.status] || ""}>
                         {t(`status.${statusI18nKeys[task.status] || task.status}`)}
                       </Badge>
@@ -329,7 +428,8 @@ export function TaskViewToggle({ projectUuid, initialTasks, currentUserUuid, ini
                     </div>
                   )}
                 </Card>
-              ))
+                );
+              })
             )}
           </div>
 
@@ -339,6 +439,9 @@ export function TaskViewToggle({ projectUuid, initialTasks, currentUserUuid, ini
               task={selectedTask}
               projectUuid={projectUuid}
               currentUserUuid={currentUserUuid}
+              workflow={workflow}
+              bindingSummaries={bindingSummaries}
+              onWorkflowUpdated={refetchWorkflow}
               onClose={closePanel}
               onDependencyChange={handleDependencyChange}
             />
@@ -348,6 +451,8 @@ export function TaskViewToggle({ projectUuid, initialTasks, currentUserUuid, ini
         <KanbanBoard
           projectUuid={projectUuid}
           initialTasks={proposalFilteredTasks}
+          initialWorkflow={workflow}
+          initialBindingSummaries={bindingSummaries}
           currentUserUuid={currentUserUuid}
           selectedTaskUuid={selectedTaskUuid}
           onTaskSelect={openPanel}
@@ -366,6 +471,9 @@ export function TaskViewToggle({ projectUuid, initialTasks, currentUserUuid, ini
               task={selectedTask}
               projectUuid={projectUuid}
               currentUserUuid={currentUserUuid}
+              workflow={workflow}
+              bindingSummaries={bindingSummaries}
+              onWorkflowUpdated={refetchWorkflow}
               onClose={closePanel}
               onDependencyChange={handleDependencyChange}
             />

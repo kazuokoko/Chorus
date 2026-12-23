@@ -479,6 +479,7 @@ describe("triggerForAction / NOTIFICATION_ACTION_TO_TURN_TRIGGER", () => {
       "idea_creation_requested",
       "research_requested",
       "document_workflow",
+      "workflow_status",
     ]);
     for (const trigger of Object.values(NOTIFICATION_ACTION_TO_TURN_TRIGGER)) {
       expect(allowed.has(trigger)).toBe(true);

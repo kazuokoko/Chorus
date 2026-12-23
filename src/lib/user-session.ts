@@ -10,16 +10,29 @@
 
 import { SignJWT, jwtVerify } from "jose";
 import { NextRequest, NextResponse } from "next/server";
-import { UserAuthContext } from "@/types/auth";
+import type { UserAuthContext, UserSessionScope } from "@/types/auth";
 import { getCookieOptions } from "@/lib/cookie-utils";
 import { getUserAccountState } from "@/services/local-user.service";
+import { hasLocalCredential, hasTrustedOidcIdentity } from "@/services/credential-primitives";
 import { rememberStreamCredential, streamCredential } from "@/lib/stream-credentials";
 
 const COOKIE_NAME = "user_session";
 export const ACCESS_TOKEN_EXPIRY = "1h"; // Access token expiry
 export const ACCESS_TOKEN_MAX_AGE = 60 * 60; // Cookie maxAge in seconds — must match ACCESS_TOKEN_EXPIRY
+// Restricted forced-rotation session lifetime (short-lived, password-change only).
+export const PASSWORD_CHANGE_TOKEN_EXPIRY = "15m";
+export const PASSWORD_CHANGE_TOKEN_MAX_AGE = 15 * 60;
 // Legacy cookie name — only cleared on logout (its producer was deleted).
 const REFRESH_COOKIE_NAME = "user_refresh";
+
+export interface ResolveSessionOptions {
+  /**
+   * When true, permits a restricted `password_change` session to resolve for
+   * the minimal password-change and security-bootstrap endpoints only.
+   * Defaults to false so ordinary application APIs fail closed.
+   */
+  allowRestrictedPasswordChange?: boolean;
+}
 
 // Get JWT signing secret
 function getSecret(): Uint8Array {
@@ -40,10 +53,15 @@ export interface UserSessionPayload {
   oidcSub: string;
   authType?: "local" | "oidc";
   sessionVersion?: number;
+  sessionScope?: UserSessionScope;
   // OIDC tokens for external API calls
   oidcAccessToken?: string;
   oidcRefreshToken?: string;
   oidcExpiresAt?: number;
+}
+
+function isValidSessionScope(value: unknown): value is UserSessionScope {
+  return value === "full" || value === "password_change";
 }
 
 // Create user access token (short-lived by default, overridable for local dev)
@@ -68,6 +86,9 @@ export async function verifyAccessToken(
   try {
     const { payload } = await jwtVerify(token, getSecret());
     if (payload.type === "user" && payload.tokenType === "access" && typeof payload.userUuid === "string" && typeof payload.companyUuid === "string") {
+      if (payload.sessionScope !== undefined && !isValidSessionScope(payload.sessionScope)) {
+        return null;
+      }
       const session: UserSessionPayload = {
         type: "user",
         userUuid: payload.userUuid as string,
@@ -77,11 +98,18 @@ export async function verifyAccessToken(
         oidcSub: payload.oidcSub as string,
         authType: payload.authType as UserSessionPayload["authType"],
         sessionVersion: payload.sessionVersion as number | undefined,
+        ...(payload.sessionScope !== undefined ? { sessionScope: payload.sessionScope } : {}),
         oidcAccessToken: payload.oidcAccessToken as string | undefined,
         oidcRefreshToken: payload.oidcRefreshToken as string | undefined,
         oidcExpiresAt: payload.oidcExpiresAt as number | undefined,
       };
-      rememberStreamCredential(session, { kind: "session", authType: session.authType, sessionVersion: session.sessionVersion, expiresAt: typeof payload.exp === "number" ? payload.exp * 1000 : undefined });
+      rememberStreamCredential(session, {
+        kind: "session",
+        authType: session.authType,
+        sessionVersion: session.sessionVersion,
+        sessionScope: session.sessionScope,
+        expiresAt: typeof payload.exp === "number" ? payload.exp * 1000 : undefined,
+      });
       return session;
     }
     return null;
@@ -91,25 +119,113 @@ export async function verifyAccessToken(
 }
 
 // Resolve both REST and server-component sessions against current tenant state.
-export async function resolveUserSession(payload: UserSessionPayload): Promise<UserAuthContext | null> {
+// Authorizes according to the credential method embedded in the session payload
+// plus current server-side user/company state, rather than inferring from User.authType alone.
+export async function resolveUserSession(
+  payload: UserSessionPayload,
+  options: ResolveSessionOptions = {},
+): Promise<UserAuthContext | null> {
+  if (payload.sessionScope !== undefined && !isValidSessionScope(payload.sessionScope)) {
+    return null;
+  }
+
   const user = await getUserAccountState(payload.companyUuid, payload.userUuid);
   if (!user || user.companyUuid !== payload.companyUuid || user.deletedAt || user.status !== "active") return null;
-  const local = user.authType === "local";
-  if (local) {
-    if (!user.company.localAuthEnabled || user.company.oidcEnabled || payload.authType !== "local" ||
-        !Number.isInteger(payload.sessionVersion) || payload.sessionVersion !== user.sessionVersion) return null;
-  } else if (payload.authType === "local" || user.company.localAuthEnabled) return null;
-  const context: UserAuthContext = { type: "user", companyUuid: user.companyUuid, actorUuid: user.uuid,
-    email: user.email ?? undefined, name: user.name ?? undefined,
-    authType: local ? "local" : "oidc", workspaceAdmin: local && user.workspaceAdmin,
-    localAuthEnabled: user.company.localAuthEnabled };
-  rememberStreamCredential(context, streamCredential(payload) ?? { kind: "session", authType: payload.authType, sessionVersion: payload.sessionVersion });
+
+  const allowRestricted = options.allowRestrictedPasswordChange === true;
+
+  if (payload.authType === "local") {
+    const hasLocal = hasLocalCredential({
+      authType: user.authType,
+      localCredentialEnabled: Boolean(user.localCredentialEnabled),
+    });
+    if (
+      !user.company.localAuthEnabled ||
+      !hasLocal ||
+      !Number.isInteger(payload.sessionVersion) ||
+      payload.sessionVersion !== user.sessionVersion
+    ) {
+      return null;
+    }
+
+    const rotationRequired = Boolean(user.passwordChangeRequiredAt);
+    const isRestrictedToken = payload.sessionScope === "password_change";
+
+    if (isRestrictedToken) {
+      if (!allowRestricted || !rotationRequired) return null;
+    } else if (rotationRequired) {
+      // Forced rotation invalidates normal sessions even before/beyond version checks.
+      return null;
+    }
+
+    const context: UserAuthContext = {
+      type: "user",
+      companyUuid: user.companyUuid,
+      actorUuid: user.uuid,
+      email: user.email ?? undefined,
+      name: user.name ?? undefined,
+      authType: "local",
+      workspaceAdmin: !isRestrictedToken && user.workspaceAdmin,
+      localAuthEnabled: user.company.localAuthEnabled,
+      ...(isRestrictedToken ? { sessionScope: "password_change" as const, passwordChangeRequired: true } : {}),
+    };
+    rememberStreamCredential(
+      context,
+      streamCredential(payload) ?? {
+        kind: "session",
+        authType: payload.authType,
+        sessionVersion: payload.sessionVersion,
+        sessionScope: payload.sessionScope,
+      },
+    );
+    return context;
+  }
+
+  // Non-local sessions may never carry the local-only password_change scope.
+  if (payload.sessionScope === "password_change") return null;
+
+  // Validate sessionVersion whenever carried by a non-local session token.
+  if (
+    payload.sessionVersion !== undefined &&
+    (!Number.isInteger(payload.sessionVersion) || payload.sessionVersion !== user.sessionVersion)
+  ) {
+    return null;
+  }
+
+  if (payload.authType === "oidc") {
+    if (!user.company.oidcEnabled || !hasTrustedOidcIdentity(user)) return null;
+  } else {
+    // Legacy / default-auth session (no authType claim): must not resolve a
+    // local-only account or route into a local-auth company.
+    if (user.authType === "local" || user.company.localAuthEnabled) return null;
+  }
+
+  const context: UserAuthContext = {
+    type: "user",
+    companyUuid: user.companyUuid,
+    actorUuid: user.uuid,
+    email: user.email ?? undefined,
+    name: user.name ?? undefined,
+    authType: "oidc",
+    workspaceAdmin: false,
+    localAuthEnabled: user.company.localAuthEnabled,
+  };
+  rememberStreamCredential(
+    context,
+    streamCredential(payload) ?? {
+      kind: "session",
+      authType: payload.authType,
+      sessionVersion: payload.sessionVersion,
+      sessionScope: payload.sessionScope,
+    },
+  );
   return context;
 }
 
 // Get user session from request (Bearer token or cookies) - UUID-based
 export async function getUserSessionFromRequest(
-  request: NextRequest
+  request: NextRequest,
+  options?: ResolveSessionOptions,
 ): Promise<UserAuthContext | null> {
   // 1. Try Bearer token from Authorization header first (external integrations;
   //    the browser is cookie-only)
@@ -120,7 +236,7 @@ export async function getUserSessionFromRequest(
   if (bearerToken) {
     const payload = await verifyAccessToken(bearerToken);
     if (payload) {
-      return resolveUserSession(payload);
+      return resolveUserSession(payload, options);
     }
   }
 
@@ -135,7 +251,7 @@ export async function getUserSessionFromRequest(
     return null;
   }
 
-  return resolveUserSession(payload);
+  return resolveUserSession(payload, options);
 }
 
 // Clear user session cookies (also expires the legacy user_refresh cookie)

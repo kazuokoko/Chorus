@@ -653,6 +653,36 @@
     "actorName": "Felix",
     "action": "document_workflow_implementation_started"
    }
+  },
+  {
+   "name": "workflow_status_entered",
+   "notification": {
+    "uuid": "n-1",
+    "projectUuid": "p-1111",
+    "entityType": "task",
+    "entityUuid": "t-3333",
+    "entityTitle": "Fix the \"login\" bug — ünïcode 🚀",
+    "message": "  Column: To Verify\nInstructions: check it  ",
+    "actorType": "agent",
+    "actorUuid": "a-9",
+    "actorName": "Dev Bot",
+    "action": "workflow_status_entered"
+   }
+  },
+  {
+   "name": "workflow_status_entered_no_message",
+   "notification": {
+    "uuid": "n-1",
+    "projectUuid": "p-1111",
+    "entityType": "task",
+    "entityUuid": "t-3333",
+    "entityTitle": "Fix the \"login\" bug — ünïcode 🚀",
+    "message": "",
+    "actorType": "agent",
+    "actorUuid": "a-9",
+    "actorName": "Dev Bot",
+    "action": "workflow_status_entered"
+   }
   }
  ],
  "batch": [

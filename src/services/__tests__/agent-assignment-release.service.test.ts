@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockTx = vi.hoisted(() => ({
   agentInstance: { findMany: vi.fn() },
-  task: { findMany: vi.fn(), updateMany: vi.fn() },
+  // findUnique backs the legacy reverse projection (workflow-projection.service);
+  // returning undefined makes it a no-op for these release-focused unit tests.
+  task: { findMany: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn() },
   idea: { findMany: vi.fn(), updateMany: vi.fn() },
   proposal: { findMany: vi.fn() },
 }));
@@ -108,7 +110,7 @@ describe("releaseAgentAssignments", () => {
     ];
     expect(mockTx.task.findMany).toHaveBeenCalledWith({
       where: { companyUuid, status: { in: ["assigned", "in_progress"] }, OR: assigneeMatch },
-      select: { uuid: true, projectUuid: true },
+      select: { uuid: true, projectUuid: true, status: true },
     });
     expect(mockTx.idea.findMany).toHaveBeenNthCalledWith(1, {
       where: { companyUuid, OR: assigneeMatch },

@@ -263,7 +263,7 @@ beforeEach(() => {
 
 // ===== Constants =====
 describe("constants", () => {
-  it("TURN_TRIGGERS covers the ten wake kinds (incl. the distinct elaboration_verified, start_development, and yolo_requested)", () => {
+  it("TURN_TRIGGERS covers the twelve wake kinds (incl. the distinct elaboration_verified, start_development, yolo_requested, and workflow_status)", () => {
     expect([...TURN_TRIGGERS].sort()).toEqual(
       [
         "elaboration",
@@ -277,8 +277,14 @@ describe("constants", () => {
         "yolo_requested",
         "task_assigned",
         "document_workflow",
+        "workflow_status",
       ].sort(),
     );
+  });
+
+  it("TURN_TRIGGERS includes workflow_status as a member distinct from task_assigned", () => {
+    expect(TURN_TRIGGERS).toContain("workflow_status");
+    expect(TURN_TRIGGERS).toContain("task_assigned");
   });
 
   it("TURN_TRIGGERS includes elaboration_verified as a member distinct from elaboration", () => {

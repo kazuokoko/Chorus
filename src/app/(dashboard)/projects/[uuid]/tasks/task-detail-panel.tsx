@@ -1,9 +1,18 @@
 "use client";
 
-import { useState, useEffect, type ReactNode } from "react";
+import { useState, useEffect, useMemo, type ReactNode } from "react";
 import { useRouter } from "@/hooks/use-progress-router";
 import { useTranslations } from "next-intl";
-import { X, Pencil, CheckCircle, Play, Eye, User, Send, FileText, Loader2, Check, Trash2, GitBranch, Plus, ArrowLeft, ArrowRight, Activity as ActivityIcon, CircleCheck, Timer, CircleX, AlertTriangle, Lightbulb, ChevronRight } from "lucide-react";
+import { X, Pencil, CheckCircle, Play, Eye, User, Send, FileText, Loader2, Check, Trash2, GitBranch, Plus, ArrowLeft, ArrowRight, Activity as ActivityIcon, CircleCheck, Timer, CircleX, AlertTriangle, Lightbulb, ChevronRight, PauseCircle, PlayCircle, Bot } from "lucide-react";
+import { toast } from "sonner";
+import { getProjectWorkflowAction, resumeWorkflowAutomationAction } from "./actions";
+import {
+  getWorkflowStatusDisplayLabel,
+  resolveTaskColumnStatusUuid,
+  statusSwatchStyle,
+  type EffectiveWorkflowSnapshot,
+  type WorkflowBindingSummary,
+} from "@/lib/workflow-client";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -117,6 +126,11 @@ interface Task {
   proposalUuid: string | null;
   // Direct Idea link for Quick Tasks (Task.ideaUuid); null for proposal tasks.
   ideaUuid?: string | null;
+  workflowStatusUuid?: string | null;
+  workflowAutomation?: {
+    consecutiveAutomatedCount: number;
+    pausedAt: string | null;
+  } | null;
   assignee: {
     type: string;
     uuid: string;
@@ -136,6 +150,9 @@ interface TaskDetailPanelProps {
   task: Task | null;
   projectUuid: string;
   currentUserUuid: string;
+  workflow?: EffectiveWorkflowSnapshot;
+  bindingSummaries?: Record<string, WorkflowBindingSummary>;
+  onWorkflowUpdated?: () => void;
   mode?: "overlay" | "sidebyside";
   onClose: () => void;
   onCreated?: () => void;
@@ -413,6 +430,9 @@ export function TaskDetailPanel({
   task,
   projectUuid,
   currentUserUuid,
+  workflow: propWorkflow,
+  bindingSummaries: propBindingSummaries,
+  onWorkflowUpdated,
   mode = "overlay",
   onClose,
   onCreated,
@@ -474,6 +494,74 @@ export function TaskDetailPanel({
   const [isSaving, setIsSaving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [fetchedWorkflow, setFetchedWorkflow] = useState<{
+    workflow: EffectiveWorkflowSnapshot;
+    bindingSummaries: Record<string, WorkflowBindingSummary>;
+  } | null>(null);
+  const [resumingAutomation, setResumingAutomation] = useState(false);
+  const [automationResumedLocally, setAutomationResumedLocally] = useState(false);
+
+  const effectiveWorkflow = propWorkflow ?? fetchedWorkflow?.workflow ?? null;
+  const effectiveBindingSummaries = propBindingSummaries ?? fetchedWorkflow?.bindingSummaries ?? {};
+
+  useEffect(() => {
+    setAutomationResumedLocally(false);
+  }, [task?.uuid, task?.workflowAutomation?.pausedAt]);
+
+  useEffect(() => {
+    if (propWorkflow || !task) return;
+    let cancelled = false;
+    getProjectWorkflowAction(projectUuid)
+      .then((res) => {
+        if (!cancelled && res.success) {
+          setFetchedWorkflow(res.data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [propWorkflow, projectUuid, task]);
+
+  const currentWorkflowStatus = useMemo(() => {
+    if (!task || !effectiveWorkflow) return null;
+    const active = effectiveWorkflow.statuses.filter((s) => !s.archivedAt);
+    const resolvedUuid = resolveTaskColumnStatusUuid(task, active);
+    return active.find((s) => s.uuid === resolvedUuid) ?? null;
+  }, [task, effectiveWorkflow]);
+
+  const currentBindingSummary = currentWorkflowStatus
+    ? effectiveBindingSummaries[currentWorkflowStatus.uuid] ?? null
+    : null;
+
+  const workflowHistory = useMemo(() => {
+    const workflowActions = new Set([
+      "workflow_transitioned",
+      "workflow_transition_rejected",
+      "workflow_status_entered",
+      "workflow_automation_paused",
+      "workflow_final_completion_auto",
+    ]);
+    return activities.filter((a) => workflowActions.has(a.action)).slice(0, 6);
+  }, [activities]);
+
+  const handleResumeAutomation = async () => {
+    if (!task) return;
+    setResumingAutomation(true);
+    try {
+      const res = await resumeWorkflowAutomationAction(task.uuid, projectUuid);
+      if (res.success) {
+        setAutomationResumedLocally(true);
+        toast.success(t("taskWorkflow.automationResumed"));
+        onWorkflowUpdated?.();
+        router.refresh();
+      } else {
+        toast.error(res.error || t("taskWorkflow.resumeFailed"));
+      }
+    } finally {
+      setResumingAutomation(false);
+    }
+  };
 
   // Ownership check fixed (add-agent-instance-addressing): compare BOTH type AND
   // uuid, not uuid alone. This panel is user-facing, so the current actor is the
@@ -1021,9 +1109,20 @@ export function TaskDetailPanel({
                 <h2 className="text-base font-semibold text-foreground truncate">
                   {task.title}
                 </h2>
-                <div className="mt-1.5 flex items-center gap-2">
-                  <Badge className={statusColors[task.status] || ""}>
-                    {t(`status.${statusI18nKeys[task.status] || task.status}`)}
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  {currentWorkflowStatus && (
+                    <Badge variant="outline" className="gap-1.5 border-border text-foreground" data-testid="task-detail-workflow-status">
+                      <span
+                        className="wf-status-swatch h-2 w-2 shrink-0 rounded-full"
+                        style={statusSwatchStyle(currentWorkflowStatus.color)}
+                      />
+                      {getWorkflowStatusDisplayLabel(currentWorkflowStatus, t)}
+                    </Badge>
+                  )}
+                  <Badge className={statusColors[task.status] || ""} data-testid="task-detail-core-status">
+                    {currentWorkflowStatus
+                      ? `${t("taskWorkflow.coreLabel")}: ${t(`status.${statusI18nKeys[task.status] || task.status}`)}`
+                      : t(`status.${statusI18nKeys[task.status] || task.status}`)}
                   </Badge>
                   <Badge className={priorityColors[task.priority] || ""}>
                     {t(`priority.${priorityI18nKeys[task.priority] || task.priority}`)}
@@ -1068,6 +1167,139 @@ export function TaskDetailPanel({
               renderEditForm()
             ) : task ? (
               <motion.div key={task.uuid} variants={fadeIn} initial="initial" animate="animate">
+                {/* Automation Paused Banner */}
+                {task.workflowAutomation?.pausedAt && !automationResumedLocally && (
+                  <div
+                    role="alert"
+                    data-testid="automation-paused-banner"
+                    className="mb-4 flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-[#5a4618] dark:bg-[#332a12] dark:text-[#E0B44E]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-semibold">
+                        <PauseCircle className="h-4 w-4 shrink-0" />
+                        {t("taskWorkflow.automationPausedTitle")}
+                      </span>
+                      <Badge variant="outline" className="border-amber-400/50 text-[10px] text-amber-900 dark:text-[#E0B44E]">
+                        {task.workflowAutomation.consecutiveAutomatedCount}/
+                        {effectiveWorkflow?.automationMaxConsecutive ?? 8}
+                      </Badge>
+                    </div>
+                    <p className="leading-relaxed">
+                      {t("taskWorkflow.automationPausedDescription")}
+                    </p>
+                    {canEdit && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 w-fit gap-1.5 border-amber-400/60 bg-card text-xs text-foreground hover:bg-amber-100 dark:hover:bg-[#3a3016]"
+                        disabled={resumingAutomation}
+                        onClick={handleResumeAutomation}
+                      >
+                        <PlayCircle className="h-3.5 w-3.5" />
+                        {resumingAutomation
+                          ? t("common.processing")
+                          : t("taskWorkflow.resumeAutomation")}
+                      </Button>
+                    )}
+                  </div>
+                )}
+
+                {/* Workflow Binding & History Section */}
+                {(currentBindingSummary?.enabled && (currentBindingSummary.primary || currentBindingSummary.backup)) || workflowHistory.length > 0 ? (
+                  <div className="mb-5 space-y-3 rounded-lg border border-border bg-background p-3" data-testid="task-workflow-section">
+                    {currentBindingSummary?.enabled && (currentBindingSummary.primary || currentBindingSummary.backup) && (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                          <Bot className="h-3.5 w-3.5" />
+                          {t("taskWorkflow.columnAutomation")}
+                        </div>
+                        <div className="space-y-1.5 text-xs">
+                          {currentBindingSummary.primary && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="flex items-center gap-1.5 text-foreground">
+                                <AgentAvatar name={currentBindingSummary.primary.name} size={18} className="rounded-full" />
+                                <span className="font-medium">{currentBindingSummary.primary.name}</span>
+                                <span className="text-[10px] text-muted-foreground">({t("taskWorkflow.primary")})</span>
+                              </span>
+                              <Badge
+                                variant="secondary"
+                                className={
+                                  currentBindingSummary.primary.online
+                                    ? "bg-green-50 text-green-700 dark:bg-[#14281a] dark:text-[#6FD19A]"
+                                    : "bg-amber-50 text-amber-800 dark:bg-[#332a12] dark:text-[#E0B44E]"
+                                }
+                              >
+                                {currentBindingSummary.primary.online
+                                  ? t("workflowBoard.agentOnline")
+                                  : t("workflowBoard.agentOffline")}
+                              </Badge>
+                            </div>
+                          )}
+                          {currentBindingSummary.backup && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="flex items-center gap-1.5 text-foreground">
+                                <AgentAvatar name={currentBindingSummary.backup.name} size={18} className="rounded-full" />
+                                <span className="font-medium">{currentBindingSummary.backup.name}</span>
+                                <span className="text-[10px] text-muted-foreground">({t("taskWorkflow.backup")})</span>
+                              </span>
+                              <Badge
+                                variant="secondary"
+                                className={
+                                  currentBindingSummary.backup.online
+                                    ? "bg-green-50 text-green-700 dark:bg-[#14281a] dark:text-[#6FD19A]"
+                                    : "bg-muted text-muted-foreground"
+                                }
+                              >
+                                {currentBindingSummary.backup.online
+                                  ? t("workflowBoard.agentOnline")
+                                  : t("workflowBoard.agentOffline")}
+                              </Badge>
+                            </div>
+                          )}
+                          {currentBindingSummary.instructions && (
+                            <p className="rounded bg-card p-2 text-[11px] text-muted-foreground">
+                              {currentBindingSummary.instructions}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {workflowHistory.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                          {t("taskWorkflow.recentHistory")}
+                        </div>
+                        <div className="space-y-1">
+                          {workflowHistory.map((item) => {
+                            let parsed: Record<string, unknown> = {};
+                            try {
+                              if (typeof item.value === "string") {
+                                parsed = JSON.parse(item.value);
+                              } else if (item.value && typeof item.value === "object") {
+                                parsed = item.value as Record<string, unknown>;
+                              }
+                            } catch {
+                              // ignore malformed activity payload
+                            }
+                            const fromKey = typeof parsed.fromWorkflowStatusKey === "string" ? parsed.fromWorkflowStatusKey : null;
+                            const toKey = typeof parsed.toWorkflowStatusKey === "string" ? parsed.toWorkflowStatusKey : null;
+                            return (
+                              <div key={item.uuid} className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                                <span className="truncate">
+                                  <span className="font-medium text-foreground">{item.action}</span>
+                                  {fromKey && toKey ? ` (${fromKey} → ${toKey})` : ""}
+                                </span>
+                                <span className="shrink-0">{formatDateTime(item.createdAt)}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
                 {/* Assignee Section */}
                 <div>
                   <label className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">

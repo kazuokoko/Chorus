@@ -4,6 +4,12 @@ import { revalidatePath } from "next/cache";
 import { getServerAuthContext } from "@/lib/auth-server";
 import { listTasks, updateTask, getTaskByUuid, getProjectTaskDependencies, checkDependenciesResolved, checkAcceptanceCriteriaGate } from "@/services/task.service";
 import { createActivity } from "@/services/activity.service";
+import { getProjectWorkflowWithBindings } from "@/services/workflow-ui.service";
+import {
+  transitionTaskWorkflow,
+  resumeWorkflowAutomation,
+  WorkflowTransitionError,
+} from "@/services/workflow-transition.service";
 import logger from "@/lib/logger";
 import { denyUnlessEntityAccess, denyUnlessProjectAccess } from "@/lib/project-access-action";
 
@@ -148,5 +154,110 @@ export async function getProjectDependenciesAction(projectUuid: string) {
   } catch (error) {
     logger.error({ err: error }, "Failed to get project dependencies");
     return { nodes: [], edges: [] };
+  }
+}
+
+export async function getProjectWorkflowAction(projectUuid: string) {
+  const auth = await getServerAuthContext();
+  if (!auth) {
+    return { success: false as const, error: "Unauthorized" };
+  }
+  const denied = await denyUnlessProjectAccess(auth, projectUuid, "viewer");
+  if (denied) return denied;
+
+  try {
+    const data = await getProjectWorkflowWithBindings(auth.companyUuid, projectUuid);
+    return { success: true as const, data };
+  } catch (error) {
+    logger.error({ err: error }, "Failed to fetch project workflow");
+    return { success: false as const, error: "Failed to fetch project workflow" };
+  }
+}
+
+export async function transitionTaskWorkflowAction(params: {
+  taskUuid: string;
+  targetStatusUuid: string;
+  expectedWorkflowStatusUuid?: string;
+  projectUuid: string;
+  force?: boolean;
+}) {
+  const auth = await getServerAuthContext();
+  if (!auth) {
+    return { success: false as const, error: "Unauthorized" };
+  }
+  const denied = await denyUnlessEntityAccess(auth, "task", params.taskUuid, "editor");
+  if (denied) return denied;
+
+  try {
+    const result = await transitionTaskWorkflow({
+      companyUuid: auth.companyUuid,
+      projectUuid: params.projectUuid,
+      taskUuid: params.taskUuid,
+      targetStatusUuid: params.targetStatusUuid,
+      expectedWorkflowStatusUuid: params.expectedWorkflowStatusUuid,
+      actorType: auth.type,
+      actorUuid: auth.actorUuid,
+      actorKind: "human",
+      force: params.force,
+      source: "board",
+    });
+    revalidatePath(`/projects/${params.projectUuid}/tasks`);
+    return { success: true as const, data: result };
+  } catch (error) {
+    if (error instanceof WorkflowTransitionError) {
+      const details = (error.details ?? {}) as Record<string, unknown>;
+      if (error.code === "blocked_by_dependencies") {
+        return {
+          success: false as const,
+          error: error.message,
+          rejectionCode: error.code,
+          blocked: true as const,
+          blockers: Array.isArray(details.blockers) ? details.blockers : [],
+        };
+      }
+      if (error.code === "acceptance_criteria_gate") {
+        return {
+          success: false as const,
+          error: error.message,
+          rejectionCode: error.code,
+          gateBlocked: true as const,
+          unresolvedCriteria: Array.isArray(details.unresolvedCriteria) ? details.unresolvedCriteria : [],
+        };
+      }
+      return {
+        success: false as const,
+        error: error.message,
+        rejectionCode: error.code,
+      };
+    }
+    logger.error({ err: error }, "Failed to transition task workflow");
+    return { success: false as const, error: "Failed to transition task" };
+  }
+}
+
+export async function resumeWorkflowAutomationAction(
+  taskUuid: string,
+  projectUuid: string,
+) {
+  const auth = await getServerAuthContext();
+  if (!auth) {
+    return { success: false as const, error: "Unauthorized" };
+  }
+  const denied = await denyUnlessEntityAccess(auth, "task", taskUuid, "editor");
+  if (denied) return denied;
+
+  try {
+    const circuit = await resumeWorkflowAutomation({
+      companyUuid: auth.companyUuid,
+      projectUuid,
+      taskUuid,
+      actorType: auth.type,
+      actorUuid: auth.actorUuid,
+    });
+    revalidatePath(`/projects/${projectUuid}/tasks`);
+    return { success: true as const, circuit };
+  } catch (error) {
+    logger.error({ err: error }, "Failed to resume workflow automation");
+    return { success: false as const, error: "Failed to resume workflow automation" };
   }
 }

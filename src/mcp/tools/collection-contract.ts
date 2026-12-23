@@ -407,6 +407,7 @@ export const TOOL_COLLECTION_CLASSIFICATION = {
   chorus_get_proposals: "collection",
   chorus_get_session: "non-collection",
   chorus_get_task: "non-collection",
+  chorus_get_task_workflow: "non-collection",
   chorus_get_unblocked_tasks: "collection",
   chorus_list_projects: "collection",
   chorus_list_sessions: "collection",
@@ -455,6 +456,7 @@ export const TOOL_COLLECTION_CLASSIFICATION = {
   chorus_submit_for_verify: "non-collection",
   chorus_update_reference: "non-collection",
   chorus_update_task: "non-collection",
+  chorus_workflow_transition_task: "non-collection",
 } as const satisfies Record<string, ToolCollectionClassification>;
 
 export function assertToolClassificationPolicy(

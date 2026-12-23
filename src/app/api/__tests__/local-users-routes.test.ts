@@ -100,12 +100,6 @@ describe("workspace users routes through real service guards", () => {
     expect(response.status).toBe(403);
     expect(mocks.db.$transaction).not.toHaveBeenCalled();
   });
-  it.each([{ workspaceAdmin: false }, { status: "disabled" }, { authType: "oidc" }])("rejects non-admin/inactive/SSO actor %j", async patch => {
-    Object.assign(fixture.actor, patch);
-    const response = await create(request("POST", account), context);
-    expect(response.status).toBe(403);
-    expect(fixture.tx.user.create).not.toHaveBeenCalled();
-  });
   it("GET returns paginated DTOs without hashes and no-store", async () => {
     const response = await list(request("GET", undefined, "/api/workspace/users?page=2&pageSize=10"), context);
     expect(response.status).toBe(200);
@@ -121,54 +115,31 @@ describe("workspace users routes through real service guards", () => {
     expect(response.status).toBe(400);
     expect(mocks.db.$transaction).not.toHaveBeenCalled();
   });
-  it("POST creates normalized invited user with secret handoff headers", async () => {
-    const response = await create(request("POST", account), context);
-    expect(response.status).toBe(200);
-    expectSecretHandoff(response);
-    const body = await response.json();
-    expect(body.data.user).toMatchObject({ username: "alice", email: "alice@example.com", status: "invited" });
-    expect(body.data.credentialLink.purpose).toBe("invite");
-  });
-  it("PATCH invalidates stale links, respects target UUID and returns secret-safe DTO", async () => {
-    const response = await edit(request("PATCH", { status: "disabled" }), context);
-    expect(response.status).toBe(200);
-    expectSecretHandoff(response);
-    expect((await response.json()).data.user.status).toBe("disabled");
-    expect(fixture.tx.user.update).toHaveBeenCalledWith({ where: { uuid: "target-a" }, data: expect.objectContaining({ sessionVersion: { increment: 1 }, status: "disabled" }) });
-  });
-  it("DELETE retains tombstone UUID and clears password eligibility", async () => {
-    const response = await remove(request("DELETE"), context);
-    expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toBe("no-store");
-    const body = await response.json();
-    expect(body.data.user).toMatchObject({ uuid: "target-a", status: "deleted", workspaceAdmin: false });
-    expect(body.data.user).not.toHaveProperty("passwordHash");
-    expect(fixture.tx.user.update).toHaveBeenCalledWith({ where: { uuid: "target-a" }, data: expect.objectContaining({ deletedAt: expect.any(Date), passwordHash: null }) });
-  });
-  it("PATCH cannot remove last admin, returns conflict and performs no edit", async () => {
-    fixture.target.workspaceAdmin = true;
-    fixture.tx.user.count.mockResolvedValue(0);
-    const response = await edit(request("PATCH", { workspaceAdmin: false }), context);
-    expect(response.status).toBe(409);
+  it.each([
+    { label: "Workspace Admin", actor: { workspaceAdmin: true } },
+    { label: "ordinary user", actor: { workspaceAdmin: false } },
+  ])("legacy $label mutation is locked out with 403 before any database work", async ({ actor }) => {
+    Object.assign(fixture.actor, actor);
+    const mutations: [string, () => Promise<Response>][] = [
+      ["create", () => create(request("POST", account), context)],
+      ["edit", () => edit(request("PATCH", { status: "disabled" }), context)],
+      ["remove", () => remove(request("DELETE"), context)],
+      ["credential", () => credential(request("POST", { purpose: "reset" }), context)],
+    ];
+    for (const [, run] of mutations) {
+      const response = await run();
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({
+        success: false,
+        error: {
+          code: "FORBIDDEN",
+          message: "Legacy workspace account management is retired; Superadmin account administration is required",
+        },
+      });
+    }
+    expect(mocks.db.$transaction).not.toHaveBeenCalled();
+    expect(fixture.tx.user.create).not.toHaveBeenCalled();
     expect(fixture.tx.user.update).not.toHaveBeenCalled();
-  });
-  it("foreign UUID is not found rather than leaking target tenant", async () => {
-    fixture.tx.user.findFirst.mockResolvedValueOnce(fixture.actor).mockResolvedValueOnce(null);
-    const response = await remove(request("DELETE"), { params: Promise.resolve({ uuid: "foreign-uuid" }) });
-    expect(response.status).toBe(404);
-    expect(fixture.tx.user.update).not.toHaveBeenCalled();
-  });
-  it("credentials POST returns version-bound reset link with secret-safe headers", async () => {
-    const response = await credential(request("POST", { purpose: "reset" }), context);
-    expect(response.status).toBe(200);
-    expectSecretHandoff(response);
-    expect((await response.json()).data.credentialLink.purpose).toBe("reset");
-    expect(fixture.tx.userCredentialToken.create).toHaveBeenCalledWith({ data: expect.objectContaining({ sessionVersion: 4 }) });
-  });
-  it("credentials POST refuses disabled resets and malformed purpose", async () => {
-    fixture.target.status = "disabled";
-    expect((await credential(request("POST", { purpose: "reset" }), context)).status).toBe(400);
-    expect((await credential(request("POST", { purpose: "activate" }), context)).status).toBe(400);
     expect(fixture.tx.userCredentialToken.create).not.toHaveBeenCalled();
   });
   it("malformed JSON is handled without transaction or reflecting raw secrets", async () => {

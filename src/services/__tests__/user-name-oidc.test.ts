@@ -24,7 +24,7 @@ function deferred() {
 beforeEach(() => {
   vi.resetAllMocks();
   stored = { id: 1, uuid: "self", companyUuid: "tenant", name: "Old name", nameCustomized: false, email: "old@example.test", oidcSub: "subject", status: "active", deletedAt: null, authType: "oidc" };
-  mockPrisma.company.findFirst.mockResolvedValue({ localAuthEnabled: false });
+  mockPrisma.company.findFirst.mockResolvedValue({ oidcEnabled: true, localAuthEnabled: false });
   mockPrisma.user.findFirst.mockImplementation(async () => ({ ...stored }));
   mockPrisma.user.findUniqueOrThrow.mockImplementation(async () => ({ ...stored }));
   mockPrisma.user.update.mockImplementation(async ({ data }) => Object.assign(stored, data));

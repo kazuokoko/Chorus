@@ -49,26 +49,38 @@ export const PATCH = withErrorHandler<{ uuid: string }>(
       return errors.notFound("Company");
     }
 
-    const body = await parseBody<CompanyUpdateInput>(request);
-    if (!body || typeof body !== "object" || "localAuthEnabled" in body) {
-      return errors.badRequest("Authentication mode cannot be changed through company editing");
+    const body = await parseBody<Record<string, unknown>>(request);
+    if (!body || typeof body !== "object") {
+      return errors.badRequest("Invalid company update payload");
     }
 
-    // Validate name
-    if (body.name !== undefined && body.name.trim() === "") {
+    /**
+     * B1 single-writer guard: the company profile endpoint accepts only the
+     * workspace name. Every authentication-related field is rejected here so a
+     * stale profile save can never mutate auth mode; authentication state is
+     * written exclusively through PATCH /api/admin/companies/:uuid/auth-mode
+     * (updateCompanyAuthMode), which audits the change and publishes the
+     * account-access event.
+     */
+    const AUTH_FIELDS = ["localAuthEnabled", "oidcEnabled", "oidcIssuer", "oidcClientId", "emailDomains"] as const;
+    const rejectedAuthFields = AUTH_FIELDS.filter((field) => field in body);
+    if (rejectedAuthFields.length > 0) {
+      return errors.badRequest(
+        `Authentication mode cannot be changed through company editing; use the auth-mode endpoint (${rejectedAuthFields.join(", ")})`,
+      );
+    }
+
+    // Validate name (name-only payload after the B1 auth-field rejection)
+    // Xác thực tên (payload chỉ chứa tên sau khi chặn trường auth ở B1)
+    const rawName = body.name;
+    if (rawName !== undefined && (typeof rawName !== "string" || rawName.trim() === "")) {
       return errors.validationError({ name: "Name cannot be empty" });
     }
 
-    // Build update data
+    // Build update data (name-only)
+    // Dữ liệu cập nhật (chỉ tên)
     const updateData: CompanyUpdateInput = {};
-    if (body.name !== undefined) updateData.name = body.name.trim();
-    if (body.emailDomains !== undefined)
-      updateData.emailDomains = body.emailDomains;
-    if (body.oidcIssuer !== undefined) updateData.oidcIssuer = body.oidcIssuer;
-    if (body.oidcClientId !== undefined)
-      updateData.oidcClientId = body.oidcClientId;
-    if (body.oidcEnabled !== undefined)
-      updateData.oidcEnabled = body.oidcEnabled;
+    if (typeof rawName === "string") updateData.name = rawName.trim();
 
     const updated = await companyService.updateCompany(company.id, updateData);
 

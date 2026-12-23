@@ -65,9 +65,10 @@ ACTION_TO_TURN_TRIGGER = {
     "document_workflow_proposal_revoked": "document_workflow",
     "document_workflow_proposal_closed": "document_workflow",
     "document_workflow_implementation_started": "document_workflow",
+    "workflow_status_entered": "workflow_status",
 }
 AUTONOMOUS_TURN_TRIGGERS = frozenset(
-    {"mentioned", "task_assigned", "elaboration_verified", "start_development", "yolo_requested", "document_workflow"})
+    {"mentioned", "task_assigned", "elaboration_verified", "start_development", "yolo_requested", "document_workflow", "workflow_status"})
 CONTROL_COMMANDS = frozenset({"interrupt", "resume", "deliver_turn"})
 
 # Pending turn ↔ notification correlation by the turn's ``createdAt`` (see match_turn_notification).
