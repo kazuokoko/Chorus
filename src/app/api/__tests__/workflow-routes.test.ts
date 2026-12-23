@@ -15,6 +15,7 @@ const workflowService = vi.hoisted(() => ({
   serializeEffectiveWorkflow: vi.fn(),
   materializeProjectWorkflowOverride: vi.fn(),
   resetProjectWorkflowToTemplate: vi.fn(),
+  getProjectWorkflowResetPlan: vi.fn(async () => ({ columns: [], templateError: null, canReset: true })),
   createProjectWorkflowStatus: vi.fn(),
   updateProjectWorkflowStatus: vi.fn(),
   deleteProjectWorkflowStatus: vi.fn(),
@@ -146,6 +147,7 @@ describe("effective workflow REST read access", () => {
 describe("project workflow mutation access", () => {
   const mutations: Array<[string, (body?: unknown) => Promise<Response>]> = [
     ["PUT override", (body) => overrideRoute.PUT(request("PUT", "/api/projects/pr-1/workflow/override", body ?? { automationMode: "agent_handoff" }), params({ uuid: "pr-1" }))],
+    ["GET reset preview", () => resetRoute.GET(request("GET", "/api/projects/pr-1/workflow/reset"), params({ uuid: "pr-1" }))],
     ["POST reset", (body) => resetRoute.POST(request("POST", "/api/projects/pr-1/workflow/reset", body ?? { confirm: true, migrationMap: {} }), params({ uuid: "pr-1" }))],
     ["POST status", (body) => statusesRoute.POST(request("POST", "/api/projects/pr-1/workflow/statuses", body ?? { key: "review", label: "Review", lifecycleCategory: "verification" }), params({ uuid: "pr-1" }))],
     ["PATCH status", (body) => statusRoute.PATCH(request("PATCH", "/api/projects/pr-1/workflow/statuses/st-1", body ?? { label: "Renamed" }), params({ uuid: "pr-1", statusUuid: "st-1" }))],

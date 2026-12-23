@@ -602,7 +602,9 @@
         "revokeTitle": "APIキーを失効",
         "revokeDescription": "エージェント{agentName}のキー{name}を失効させますか？このキーを使用するリクエストは直ちに失敗します。"
       }
-    }
+    },
+    "openPanel": "管理パネル",
+    "backToWorkspace": "ワークスペースに戻る"
   },
   "dashboard": {
     "title": "ダッシュボード",
@@ -846,7 +848,11 @@
       "statusKeyPlaceholder": "reopened",
       "statusLabelPlaceholder": "Reopened",
       "transitionKeyPlaceholder": "reopen",
-      "transitionLabelPlaceholder": "Reopen"
+      "transitionLabelPlaceholder": "Reopen",
+      "resetBlockedTitle": "このワークフローはまだリセットできません",
+      "resetTemplateInvalid": "会社テンプレートが無効です: {reason}。先にワークスペース管理者が設定で修正する必要があります。",
+      "resetColumnBlocked": "「{column}」には {count} 件のタスクがありますが、会社テンプレートに受け入れ先となる「{category}」の列がありません。タスクを別の列に移動するか、ワークスペース管理者に「{category}」の列の追加を依頼してください。",
+      "resetTaskCount": "({count} 件)"
     }
   },
   "fixedCwdAnchor": {

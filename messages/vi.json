@@ -602,7 +602,9 @@
         "revokeTitle": "Thu hồi khoá API",
         "revokeDescription": "Thu hồi khoá {name} của tác nhân {agentName}? Các yêu cầu dùng khoá này sẽ thất bại ngay lập tức."
       }
-    }
+    },
+    "openPanel": "Trang quản trị",
+    "backToWorkspace": "Về workspace"
   },
   "dashboard": {
     "title": "Bảng điều khiển",
@@ -846,7 +848,11 @@
       "statusKeyPlaceholder": "reopened",
       "statusLabelPlaceholder": "Reopened",
       "transitionKeyPlaceholder": "reopen",
-      "transitionLabelPlaceholder": "Reopen"
+      "transitionLabelPlaceholder": "Reopen",
+      "resetBlockedTitle": "Chưa thể reset workflow này",
+      "resetTemplateInvalid": "Workflow mẫu của công ty không hợp lệ: {reason}. Quản trị viên workspace cần sửa trong Settings trước.",
+      "resetColumnBlocked": "Cột \"{column}\" đang có {count} task, nhưng workflow mẫu không có cột nào thuộc nhóm \"{category}\" để nhận. Hãy chuyển các task đó sang cột khác, hoặc nhờ quản trị viên workspace thêm cột thuộc nhóm \"{category}\" vào workflow mẫu.",
+      "resetTaskCount": "({count} task)"
     }
   },
   "fixedCwdAnchor": {

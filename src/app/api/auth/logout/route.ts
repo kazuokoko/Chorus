@@ -3,6 +3,7 @@
 
 import { NextResponse } from "next/server";
 import { getCookieOptions } from "@/lib/cookie-utils";
+import { clearAdminCookie } from "@/lib/super-admin";
 
 // POST /api/auth/logout - Clear auth cookie
 export async function POST() {
@@ -19,6 +20,9 @@ export async function POST() {
   // Clear default auth cookies
   response.cookies.set("user_session", "", expireOpts);
   response.cookies.set("user_refresh", "", expireOpts);
+
+  // One sign-out ends both panels, or /admin would stay open on a shared machine.
+  clearAdminCookie(response);
 
   return response;
 }

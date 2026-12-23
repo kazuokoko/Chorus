@@ -148,6 +148,10 @@ const fixture = vi.hoisted(() => {
       }),
     },
     task: {
+      // Every fixture task is linked to a column; the real-database suite covers unlinked ones.
+      groupBy: vi.fn(async () => []),
+      findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) =>
+        state.tasks.find((row) => matches(row, where)) ?? null),
       findMany: vi.fn(async ({ where }: { where: Record<string, unknown> }) =>
         state.tasks.filter((row) => matches(row, where)).map((row) => ({ ...row }))),
       update: vi.fn(async ({ where, data }: { where: { uuid: string }; data: Record<string, unknown> }) => {

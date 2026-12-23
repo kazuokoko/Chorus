@@ -602,7 +602,9 @@
         "revokeTitle": "吊销 API 密钥",
         "revokeDescription": "确定要吊销智能体 {agentName} 的密钥 {name} 吗？使用该密钥的请求将立即失败。"
       }
-    }
+    },
+    "openPanel": "管理面板",
+    "backToWorkspace": "返回工作区"
   },
   "dashboard": {
     "title": "仪表盘",
@@ -846,7 +848,11 @@
       "statusKeyPlaceholder": "reopened",
       "statusLabelPlaceholder": "重新打开",
       "transitionKeyPlaceholder": "reopen",
-      "transitionLabelPlaceholder": "重新打开"
+      "transitionLabelPlaceholder": "重新打开",
+      "resetBlockedTitle": "暂时无法重置此工作流",
+      "resetTemplateInvalid": "公司模板无效：{reason}。请先由工作区管理员在设置中修复。",
+      "resetColumnBlocked": "“{column}”列有 {count} 个任务，但公司模板没有“{category}”类别的列可接收。请将这些任务移到其他列，或请工作区管理员在模板中添加“{category}”类别的列。",
+      "resetTaskCount": "（{count} 个任务）"
     }
   },
   "fixedCwdAnchor": {

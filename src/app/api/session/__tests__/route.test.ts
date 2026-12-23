@@ -55,6 +55,14 @@ describe("GET /api/session", () => {
     expect(json.data.company.uuid).toBe("c1");
   });
 
+  it.each([["Boss@example.com", true], ["other@example.com", false], [null, false]])("flags only the configured super-admin email: %s", async (email, expected) => {
+    vi.stubEnv("SUPER_ADMIN_EMAIL", "boss@example.com");
+    getAuthContext.mockResolvedValue({ type: "user", companyUuid: "c1", actorUuid: "u1" });
+    getUserByUuid.mockResolvedValue({ uuid: "u1", email, company: { uuid: "c1", name: "Co" } });
+    expect((await (await GET(makeRequest())).json()).data.user.isSuperAdmin).toBe(expected);
+    vi.unstubAllEnvs();
+  });
+
   it("401s with no auth context", async () => {
     getAuthContext.mockResolvedValue(null);
     const res = await GET(makeRequest());

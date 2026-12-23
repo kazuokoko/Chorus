@@ -13,6 +13,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { success, errors } from "@/lib/api-response";
 import { getAuthContext, isUser } from "@/lib/auth";
+import { isSuperAdminEmail } from "@/lib/super-admin";
 import { clearUserSessionCookies } from "@/lib/user-session";
 import { getUserByUuid } from "@/services/user.service";
 
@@ -41,6 +42,8 @@ export async function GET(request: NextRequest) {
       email: user.email,
       name: user.name,
       avatarSeed: user.avatarSeed,
+      // Shows the admin-panel entry only; /admin still requires its own password.
+      isSuperAdmin: isSuperAdminEmail(user.email ?? ""),
     },
     company: {
       uuid: user.company.uuid,

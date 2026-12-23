@@ -602,7 +602,9 @@
         "revokeTitle": "API 키 폐기",
         "revokeDescription": "에이전트 {agentName}의 키 {name}를 폐기할까요? 이 키를 사용하는 요청은 즉시 실패합니다."
       }
-    }
+    },
+    "openPanel": "관리자 패널",
+    "backToWorkspace": "워크스페이스로 돌아가기"
   },
   "dashboard": {
     "title": "대시보드",
@@ -846,7 +848,11 @@
       "statusKeyPlaceholder": "reopened",
       "statusLabelPlaceholder": "Reopened",
       "transitionKeyPlaceholder": "reopen",
-      "transitionLabelPlaceholder": "Reopen"
+      "transitionLabelPlaceholder": "Reopen",
+      "resetBlockedTitle": "아직 이 워크플로를 재설정할 수 없습니다",
+      "resetTemplateInvalid": "회사 템플릿이 올바르지 않습니다: {reason}. 워크스페이스 관리자가 설정에서 먼저 수정해야 합니다.",
+      "resetColumnBlocked": "\"{column}\" 열에 작업이 {count}개 있지만 회사 템플릿에 이를 받을 \"{category}\" 열이 없습니다. 작업을 다른 열로 옮기거나 워크스페이스 관리자에게 \"{category}\" 열 추가를 요청하세요.",
+      "resetTaskCount": "({count}개)"
     }
   },
   "fixedCwdAnchor": {

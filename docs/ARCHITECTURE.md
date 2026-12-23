@@ -1083,6 +1083,7 @@ The document-first workflow is additive to the idea-first model: it introduces a
 | **Custom Workflow** |
 | GET | /api/projects/:uuid/workflow | Effective workflow snapshot (ordered statuses, adjacency, bindings, automation settings, provenance) | User, Agent (`project:read` + viewer) |
 | PUT | /api/projects/:uuid/workflow/override | Materialize/update project workflow override and automation settings | Human project editor only |
+| GET | /api/projects/:uuid/workflow/reset | Reset preview: task counts, allowed template targets and blockers per column | Human project editor only |
 | POST | /api/projects/:uuid/workflow/reset | Reset override to template inheritance; requires `confirm=true` and same-category migration map for in-use statuses | Human project editor only |
 | POST/PATCH/DELETE | /api/projects/:uuid/workflow/statuses[/:statusUuid] | Project override status create/update/archive/delete with migration protection | Human project editor only |
 | PUT | /api/projects/:uuid/workflow/transitions | Atomically replace the directed transition graph | Human project editor only |

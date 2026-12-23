@@ -602,7 +602,9 @@
         "revokeTitle": "Revoke API key",
         "revokeDescription": "Revoke the key {name} of agent {agentName}? Requests using this key will fail immediately."
       }
-    }
+    },
+    "openPanel": "Admin panel",
+    "backToWorkspace": "Back to workspace"
   },
   "dashboard": {
     "title": "Dashboard",
@@ -846,7 +848,11 @@
       "statusKeyPlaceholder": "reopened",
       "statusLabelPlaceholder": "Reopened",
       "transitionKeyPlaceholder": "reopen",
-      "transitionLabelPlaceholder": "Reopen"
+      "transitionLabelPlaceholder": "Reopen",
+      "resetBlockedTitle": "This workflow can't be reset yet",
+      "resetTemplateInvalid": "The company template is not valid: {reason}. A workspace admin needs to fix it in Settings first.",
+      "resetColumnBlocked": "\"{column}\" has {count} task(s), but the company template has no \"{category}\" column to receive them. Move those tasks to another column, or ask a workspace admin to add a \"{category}\" column to the template.",
+      "resetTaskCount": "({count} tasks)"
     }
   },
   "fixedCwdAnchor": {

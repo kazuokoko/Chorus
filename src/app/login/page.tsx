@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { ArrowRight, Eye, EyeOff } from "lucide-react";
 import { clientLogger } from "@/lib/logger-client";
 import type { IdentifyRoleOption } from "@/types/admin";
+import { adminLandingPath } from "@/lib/admin-session";
 import { isImeComposing } from "@/lib/ime";
 import { getProjectIconColor, getProjectInitials, projectIconStyle } from "@/lib/project-colors";
 
@@ -45,7 +46,7 @@ export default function LoginPage() {
   // gets bounced to /login (e.g. a root-route probe that 401'd before the cookie was
   // refreshed), /login previously had no auth check and stranded the user on the form.
   // We prime the cookie (matcher-covered request → middleware refreshes from the refresh
-  // token) and then probe; an admin session goes to /admin, a user session to /projects.
+  // token) and then probe; a user session goes to /projects, an admin-only session to /admin.
   // A 401 / transient failure just falls through to render the form (the normal path).
   // Read the ?passwordChanged=1 marker once on mount (client-only page).
   // Đọc marker ?passwordChanged=1 một lần khi mount (trang chỉ phía client).
@@ -60,10 +61,10 @@ export default function LoginPage() {
     async function redirectIfAuthenticated() {
       try {
         // Admin session first (mirrors the root route's precedence).
-        const adminRes = await fetch("/api/admin/session");
-        const adminData = await adminRes.json().catch(() => ({}));
-        if (!cancelled && adminData?.success) {
-          router.replace("/admin");
+        const landing = await adminLandingPath();
+        if (cancelled) return;
+        if (landing) {
+          router.replace(landing);
           return;
         }
 

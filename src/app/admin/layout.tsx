@@ -7,8 +7,8 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { SidebarPreferences } from "@/components/sidebar-preferences";
-import { LayoutDashboard, Building2, Shield, LogOut } from "lucide-react";
-import { clientLogger } from "@/lib/logger-client";
+import { ArrowLeft, LayoutDashboard, Building2, Shield, LogOut } from "lucide-react";
+import { authFetch, logout } from "@/lib/auth-client";
 
 interface AdminUser {
   email: string;
@@ -24,9 +24,14 @@ export default function AdminLayout({
   const pathname = usePathname();
   const [user, setUser] = useState<AdminUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [hasWorkspace, setHasWorkspace] = useState(false);
 
   useEffect(() => {
     checkSession();
+    // Without a workspace session the link would only bounce back here.
+    authFetch("/api/session")
+      .then((response) => setHasWorkspace(response.ok))
+      .catch(() => setHasWorkspace(false));
   }, []);
 
   const checkSession = async () => {
@@ -47,12 +52,9 @@ export default function AdminLayout({
   };
 
   const handleLogout = async () => {
-    try {
-      await fetch("/api/admin/session", { method: "DELETE" });
-      router.push("/login");
-    } catch {
-      clientLogger.error("Logout failed");
-    }
+    // Ends the admin and workspace sessions together.
+    await logout();
+    router.push("/login");
   };
 
   if (loading) {
@@ -115,6 +117,14 @@ export default function AdminLayout({
 
         {/* User & Logout */}
         <div className="border-t p-4">
+          {hasWorkspace && (
+            <Button asChild variant="ghost" className="mb-2 w-full justify-start">
+              <Link href="/projects">
+                <ArrowLeft className="mr-2 h-4 w-4" />
+                {t("admin.backToWorkspace")}
+              </Link>
+            </Button>
+          )}
           <div className="mb-2 truncate text-sm text-muted-foreground">
             {user.email}
           </div>

@@ -421,13 +421,16 @@ describe("LoginPage role picker — identify multi_role", () => {
 describe("LoginPage — already-authenticated redirect (root-reopen fix)", () => {
   // Install a fetch stub where the user session probe reports an authenticated user,
   // so the mount-time check should redirect into the app instead of showing the form.
-  function installAuthedFetch(opts: { admin?: boolean } = {}) {
+  function installAuthedFetch(opts: { admin?: boolean; workspace?: boolean } = {}) {
     global.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const u = typeof input === "string" ? input : String(input);
       if (u === "/api/admin/session") {
         return { ok: true, json: async () => ({ success: !!opts.admin }) } as Response;
       }
       if (u === "/api/session") {
+        if (opts.workspace === false) {
+          return { ok: false, status: 401, json: async () => ({ success: false }) } as Response;
+        }
         return {
           ok: true,
           status: 200,
@@ -453,8 +456,19 @@ describe("LoginPage — already-authenticated redirect (root-reopen fix)", () =>
     // assert on the redirect call itself — the page-level contract — not DOM teardown.)
   });
 
-  it("redirects an authenticated super admin to /admin", async () => {
+  it("redirects to /projects when both a workspace and an admin session are active", async () => {
     installAuthedFetch({ admin: true });
+
+    render(<LoginPage />);
+
+    await waitFor(() => {
+      expect(mockRouterReplace).toHaveBeenCalledWith("/projects");
+    });
+    expect(mockRouterReplace).not.toHaveBeenCalledWith("/admin");
+  });
+
+  it("redirects a super admin without a workspace session to /admin", async () => {
+    installAuthedFetch({ admin: true, workspace: false });
 
     render(<LoginPage />);
 

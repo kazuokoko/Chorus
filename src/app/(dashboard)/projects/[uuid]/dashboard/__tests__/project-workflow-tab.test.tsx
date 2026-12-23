@@ -129,8 +129,8 @@ describe("ProjectWorkflowTab", () => {
           },
         }));
       }
-      if (url.endsWith("/workflow-template")) {
-        return new Response(JSON.stringify({ success: true, data: { template: { uuid: "tpl-1" }, statuses: baseWorkflow.statuses, transitions: [] } }));
+      if (url.endsWith("/workflow/reset") && init?.method !== "POST") {
+        return new Response(JSON.stringify({ success: true, data: { columns: [], templateError: null, canReset: true } }));
       }
       if (url.endsWith("/workflow/reset") && init?.method === "POST") {
         return new Response(JSON.stringify({ success: true, data: { workflow: baseWorkflow } }));
@@ -160,30 +160,19 @@ describe("ProjectWorkflowTab", () => {
   });
 
   describe("reset to template", () => {
-    const override = {
-      ...baseWorkflow,
-      mode: "override",
-      provenance: "project",
-      statuses: [
-        ...baseWorkflow.statuses,
-        { ...baseWorkflow.statuses[1], uuid: "st-reopen", key: "reopened", label: "Reopened", sortOrder: 3 },
-      ],
-    };
-    // Same shape as getCompanyDefaultTemplateDetail: statuses sit beside template.
-    const templateDetail = {
-      template: { uuid: "tpl-1" },
-      statuses: [
-        { ...baseWorkflow.statuses[1], uuid: "tpl-old", key: "old", label: "Old", archivedAt: "2026-01-01T00:00:00.000Z" },
-        ...baseWorkflow.statuses.map((s) => ({ ...s, uuid: s.uuid.replace("st-", "tpl-"), archivedAt: null })),
-      ],
-      transitions: [],
-    };
+    const override = { ...baseWorkflow, mode: "override", provenance: "project" };
+    // Same shape as getProjectWorkflowResetPlan.
+    const column = (key: string, category: string, taskCount: number, targets: string[]) => ({
+      uuid: `st-${key}`, key, label: key, lifecycleCategory: category, archived: false, taskCount,
+      targets: targets.map((target) => ({ uuid: `tpl-${target}`, key: target, label: target })),
+      defaultTargetUuid: targets[0] ? `tpl-${targets[0]}` : null,
+      blocked: taskCount > 0 && targets.length === 0,
+    });
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
-    async function openReset(template: Response, reset: Response) {
-      mocks.authFetch.mockImplementation(async (url: string) => {
-        if (url.endsWith("/workflow-template")) return template;
-        if (url.endsWith("/workflow/reset")) return reset;
+    async function openReset(plan: Response, reset: Response = json({})) {
+      mocks.authFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/workflow/reset")) return init?.method === "POST" ? reset : plan;
         return json({ success: true, data: { workflow: override } });
       });
       const user = userEvent.setup();
@@ -195,41 +184,48 @@ describe("ProjectWorkflowTab", () => {
       await user.click(await screen.findByRole("button", { name: en.projectSettings.workflow.resetToTemplate }));
       return user;
     }
-    const resetCalls = () => mocks.authFetch.mock.calls.filter(([url]) => String(url).endsWith("/workflow/reset"));
-    const confirm = async (user: ReturnType<typeof userEvent.setup>) => {
-      const button = screen.getByRole("button", { name: en.projectSettings.workflow.resetToTemplate });
-      await waitFor(() => expect(button).toBeEnabled());
-      await user.click(button);
-    };
+    const posts = () => mocks.authFetch.mock.calls.filter(([url, init]) => String(url).endsWith("/workflow/reset") && init?.method === "POST");
+    const confirmButton = () => screen.getByRole("button", { name: en.projectSettings.workflow.resetToTemplate });
+    const okPlan = { columns: [column("todo", "todo", 2, ["todo"]), column("qa", "verification", 0, ["to_verify"])], templateError: null, canReset: true };
 
-    it("maps every column to an active template column of the same category", async () => {
-      const user = await openReset(
-        json({ success: true, data: templateDetail }),
-        json({ success: true, data: { workflow: baseWorkflow } }),
-      );
-      await confirm(user);
+    it("submits the server's default target for every column", async () => {
+      const user = await openReset(json({ success: true, data: okPlan }), json({ success: true, data: { workflow: baseWorkflow } }));
+      await waitFor(() => expect(confirmButton()).toBeEnabled());
+      expect(screen.getByText("(2 tasks)")).toBeInTheDocument();
+      await user.click(confirmButton());
       await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalled());
-      expect(JSON.parse(resetCalls()[0][1].body)).toEqual({
-        confirm: true,
-        migrationMap: { "st-todo": "tpl-todo", "st-prog": "tpl-prog", "st-done": "tpl-done", "st-reopen": "tpl-prog" },
+      expect(JSON.parse(posts()[0][1].body)).toEqual({
+        confirm: true, migrationMap: { "st-todo": "tpl-todo", "st-qa": "tpl-to_verify" },
       });
     });
 
-    it("shows the server's message when the reset is rejected", async () => {
-      const user = await openReset(
-        json({ success: true, data: templateDetail }),
-        json({ success: false, error: { code: "x", message: "Reset rejected" } }, 400),
-      );
-      await confirm(user);
-      await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Reset rejected"));
-      expect(screen.getByText("Reset rejected")).toBeInTheDocument();
+    it("warns and blocks the reset while a column has nowhere to send its tasks", async () => {
+      await openReset(json({ success: true, data: {
+        columns: [column("todo", "todo", 1, ["todo"]), column("QA", "verification", 3, [])], templateError: null, canReset: false,
+      } }));
+      const alert = await screen.findByText(/"QA" has 3 task\(s\).*no "Verification" column/);
+      expect(alert).toBeInTheDocument();
+      expect(confirmButton()).toBeDisabled();
+      expect(posts()).toHaveLength(0);
     });
 
-    it("does not offer a reset when the template cannot be loaded", async () => {
-      await openReset(json({ success: false, error: { code: "x", message: "No access" } }, 403), json({}));
+    it("explains an invalid company template", async () => {
+      await openReset(json({ success: true, data: { columns: [], templateError: "Needs a terminal status", canReset: false } }));
+      expect(await screen.findByText(/Needs a terminal status/)).toBeInTheDocument();
+      expect(confirmButton()).toBeDisabled();
+    });
+
+    it("shows the server's message when the reset is rejected", async () => {
+      const user = await openReset(json({ success: true, data: okPlan }), json({ success: false, error: { code: "x", message: "Reset rejected" } }, 400));
+      await waitFor(() => expect(confirmButton()).toBeEnabled());
+      await user.click(confirmButton());
+      await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Reset rejected"));
+    });
+
+    it("does not offer a reset when the preview cannot be loaded", async () => {
+      await openReset(json({ success: false, error: { code: "x", message: "No access" } }, 403));
       await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("No access"));
       expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-      expect(resetCalls()).toHaveLength(0);
     });
   });
 });

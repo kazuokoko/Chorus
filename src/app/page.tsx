@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "@/hooks/use-progress-router";
 import { useTranslations } from "next-intl";
+import { adminLandingPath } from "@/lib/admin-session";
 import { authFetch, resyncRefreshTokenFromStore } from "@/lib/auth-client";
 
 export default function Home() {
@@ -14,11 +15,9 @@ export default function Home() {
     const checkAuth = async () => {
       try {
         // Check admin session
-        const adminResponse = await fetch("/api/admin/session");
-        const adminData = await adminResponse.json();
-
-        if (adminData.success) {
-          router.replace("/admin");
+        const landing = await adminLandingPath();
+        if (landing) {
+          router.replace(landing);
           return;
         }
 

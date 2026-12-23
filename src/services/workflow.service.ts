@@ -711,14 +711,20 @@ export async function resolveTaskWorkflowStatusUuid(
   db: Db = prisma,
 ): Promise<string | null> {
   const effective = await getEffectiveWorkflow(companyUuid, projectUuid, db);
-  const category = coreStatusToLifecycleCategory(coreStatus);
-  const statuses = effective.statuses as Array<{
+  return pickStatusUuidForCoreStatus(effective.statuses as ResetStatusRow[], coreStatus);
+}
+
+function pickStatusUuidForCoreStatus(
+  statuses: Array<{
     uuid: string;
     lifecycleCategory: string;
     isInitial?: boolean | null;
     sortOrder?: number | null;
     archivedAt?: Date | null;
-  }>;
+  }>,
+  coreStatus: string,
+): string | null {
+  const category = coreStatusToLifecycleCategory(coreStatus);
   // The default template groups closed under done (no separate closed
   // column), so fall back through the documented chain before giving up.
   const fallbacks = [category];
@@ -1520,11 +1526,135 @@ export async function deleteProjectWorkflowStatusBinding(
 
 // ===== Reset to template =====
 
+type ResetStatusRow = {
+  uuid: string;
+  key: string;
+  label: string;
+  lifecycleCategory: string;
+  sortOrder: number;
+  isInitial: boolean;
+  isTerminal: boolean;
+  archivedAt: Date | null;
+};
+
+/**
+ * Template columns that tasks of a project column may move to on reset. Closed
+ * tasks fall back to Done when the template has no Closed column, matching how
+ * the board already groups them.
+ */
+function resetTargetsFor(lifecycleCategory: string, templateStatuses: ResetStatusRow[]): ResetStatusRow[] {
+  const same = templateStatuses.filter((status) => status.lifecycleCategory === lifecycleCategory);
+  if (same.length > 0 || lifecycleCategory !== "closed") return same;
+  return templateStatuses.filter((status) => status.lifecycleCategory === "done");
+}
+
+async function loadResetContext(
+  companyUuid: string,
+  projectUuid: string,
+  templateUuid: string | null,
+  actorUuid: string | null,
+  db: Db,
+) {
+  const template = templateUuid
+    ? await db.workflowTemplate.findFirst({ where: { companyUuid, uuid: templateUuid } })
+    : await ensureCompanyDefaultTemplate(companyUuid, actorUuid, db);
+  if (!template) throw new WorkflowValidationError("template_not_found", "Workflow template not found");
+  const projectStatuses = await db.workflowStatus.findMany({
+    where: { companyUuid, scopeType: "project", scopeUuid: projectUuid },
+    orderBy: { sortOrder: "asc" },
+  }) as ResetStatusRow[];
+  const templateStatuses = await db.workflowStatus.findMany({
+    where: { companyUuid, scopeType: "template", scopeUuid: template.uuid, archivedAt: null },
+    orderBy: { sortOrder: "asc" },
+  }) as ResetStatusRow[];
+  const templateTransitions = await db.workflowTransition.findMany({ where: { companyUuid, scopeType: "template", scopeUuid: template.uuid } });
+  return { template, projectStatuses, templateStatuses, templateTransitions };
+}
+
+/**
+ * Tasks not linked to any project column yet (new or dangling), grouped by the
+ * column the board shows them in.
+ */
+async function unlinkedResetTasks(companyUuid: string, projectUuid: string, projectStatuses: ResetStatusRow[], db: Db) {
+  const where = {
+    companyUuid,
+    projectUuid,
+    OR: [
+      { workflowStatusUuid: null },
+      { workflowStatusUuid: { notIn: projectStatuses.map((status) => status.uuid) } },
+    ],
+  };
+  const groups = await db.task.groupBy({ by: ["status"], where, _count: { _all: true } }) as Array<{
+    status: string;
+    _count: { _all: number };
+  }>;
+  return groups.map((group) => ({
+    where: { ...where, status: group.status },
+    count: group._count._all,
+    columnUuid: pickStatusUuidForCoreStatus(projectStatuses, group.status),
+  }));
+}
+
+/**
+ * Preview a reset: where each project column's tasks can go, and what would
+ * make the reset fail. The UI uses it to warn before anything is submitted.
+ */
+export async function getProjectWorkflowResetPlan(
+  companyUuid: string,
+  projectUuid: string,
+  actorUuid: string | null,
+  db: Db = prisma,
+) {
+  const config = await ensureProjectWorkflowConfig(companyUuid, projectUuid, actorUuid, db);
+  const { projectStatuses, templateStatuses, templateTransitions } = await loadResetContext(
+    companyUuid, projectUuid, config.templateUuid, actorUuid, db,
+  );
+  let templateError: string | null = null;
+  try {
+    validateWorkflowGraph(templateStatuses, templateTransitions);
+  } catch (error) {
+    if (!(error instanceof WorkflowValidationError)) throw error;
+    templateError = error.message;
+  }
+  const counts = await db.task.groupBy({
+    by: ["workflowStatusUuid"],
+    where: { companyUuid, projectUuid, workflowStatusUuid: { in: projectStatuses.map((status) => status.uuid) } },
+    _count: { _all: true },
+  }) as Array<{ workflowStatusUuid: string | null; _count: { _all: number } }>;
+  const taskCounts = new Map(counts.map((row) => [row.workflowStatusUuid, row._count._all]));
+  for (const { columnUuid, count } of await unlinkedResetTasks(companyUuid, projectUuid, projectStatuses, db)) {
+    if (columnUuid) taskCounts.set(columnUuid, (taskCounts.get(columnUuid) ?? 0) + count);
+  }
+
+  const columns = projectStatuses
+    .map((status) => {
+      const targets = resetTargetsFor(status.lifecycleCategory, templateStatuses);
+      const taskCount = taskCounts.get(status.uuid) ?? 0;
+      return {
+        uuid: status.uuid,
+        key: status.key,
+        label: status.label,
+        lifecycleCategory: status.lifecycleCategory,
+        archived: status.archivedAt != null,
+        taskCount,
+        targets: targets.map(({ uuid, key, label }) => ({ uuid, key, label })),
+        defaultTargetUuid: (targets.find((target) => target.key === status.key) ?? targets[0])?.uuid ?? null,
+        blocked: taskCount > 0 && targets.length === 0,
+      };
+    })
+    .filter((column) => !column.archived || column.taskCount > 0);
+  return {
+    columns,
+    templateError,
+    canReset: templateError === null && columns.every((column) => !column.blocked),
+  };
+}
+
 /**
  * Reset a project override back to live template inheritance. Every task using
  * a project-local status must have an explicit mapping to an active template
- * status in the same lifecycle category. Destructive cleanup and task remapping
- * are atomic.
+ * status allowed by resetTargetsFor. Destructive cleanup and task remapping are
+ * atomic.
  */
 export async function resetProjectWorkflowToTemplate(
   companyUuid: string,
@@ -1541,15 +1671,9 @@ export async function resetProjectWorkflowToTemplate(
       workflow: serializeEffectiveWorkflow(await getEffectiveWorkflow(companyUuid, projectUuid, db)),
     };
   }
-  const template = config.templateUuid
-    ? await db.workflowTemplate.findFirst({ where: { companyUuid, uuid: config.templateUuid } })
-    : await ensureCompanyDefaultTemplate(companyUuid, actor.actorUuid ?? null, db);
-  if (!template) throw new WorkflowValidationError("template_not_found", "Workflow template not found");
-
-  type ResetStatusRow = { uuid: string; key: string; lifecycleCategory: string };
-  const projectStatuses = await db.workflowStatus.findMany({ where: { companyUuid, scopeType: "project", scopeUuid: projectUuid } }) as ResetStatusRow[];
-  const templateStatuses = await db.workflowStatus.findMany({ where: { companyUuid, scopeType: "template", scopeUuid: template.uuid, archivedAt: null } }) as ResetStatusRow[];
-  const templateTransitions = await db.workflowTransition.findMany({ where: { companyUuid, scopeType: "template", scopeUuid: template.uuid } });
+  const { template, projectStatuses, templateStatuses, templateTransitions } = await loadResetContext(
+    companyUuid, projectUuid, config.templateUuid, actor.actorUuid ?? null, db,
+  );
   validateWorkflowGraph(templateStatuses, templateTransitions);
   const projectByUuid = new Map(projectStatuses.map((status) => [status.uuid, status]));
   const templateByUuid = new Map(templateStatuses.map((status) => [status.uuid, status]));
@@ -1561,27 +1685,41 @@ export async function resetProjectWorkflowToTemplate(
     const target = templateByUuid.get(rawTarget) ?? templateByKey.get(validateWorkflowKey(rawTarget));
     if (!source) throw new WorkflowValidationError("migration_source_not_found", `Migration source ${from} is not a project workflow status`);
     if (!target) throw new WorkflowValidationError("migration_target_not_found", `Migration target ${rawTarget} is not an active template workflow status`);
-    if (source.lifecycleCategory !== target.lifecycleCategory) {
+    if (!resetTargetsFor(source.lifecycleCategory, templateStatuses).some((status) => status.uuid === target.uuid)) {
       throw new WorkflowValidationError("invalid_migration_target", "Reset migration targets must preserve lifecycle category");
     }
     normalizedMap.set(from, target.uuid);
   }
 
   const migratedTaskCount = await db.$transaction(async (tx: Db) => {
-    const tasks = await tx.task.findMany({
+    // Link stragglers first so they follow the same migration map as the rest.
+    for (const { where, columnUuid } of await unlinkedResetTasks(companyUuid, projectUuid, projectStatuses, tx)) {
+      if (columnUuid) await tx.task.updateMany({ where, data: { workflowStatusUuid: columnUuid } });
+    }
+    // One statement per column: updating task by task could outlast the
+    // transaction timeout on a large board.
+    let migrated = 0;
+    for (const [from, to] of normalizedMap) {
+      const { count } = await tx.task.updateMany({
+        where: { companyUuid, projectUuid, workflowStatusUuid: from },
+        data: { workflowStatusUuid: to },
+      });
+      migrated += count;
+    }
+    const unmapped = await tx.task.findFirst({
       where: {
         companyUuid,
         projectUuid,
-        workflowStatusUuid: { in: projectStatuses.map((status: ResetStatusRow) => status.uuid) },
+        workflowStatusUuid: { in: projectStatuses.map((status) => status.uuid) },
       },
       select: { uuid: true, workflowStatusUuid: true },
     });
-    for (const task of tasks) {
-      const target = task.workflowStatusUuid ? normalizedMap.get(task.workflowStatusUuid) : undefined;
-      if (!target) {
-        throw new WorkflowValidationError("missing_status_migration", `Task ${task.uuid} uses a workflow status without a reset migration target`);
-      }
-      await tx.task.update({ where: { uuid: task.uuid }, data: { workflowStatusUuid: target } });
+    if (unmapped) {
+      const label = projectStatuses.find((status) => status.uuid === unmapped.workflowStatusUuid)?.label;
+      throw new WorkflowValidationError(
+        "missing_status_migration",
+        `Column "${label}" still has tasks but no template column to move them to`,
+      );
     }
     await tx.workflowStatusAgentBinding.deleteMany({ where: { companyUuid, projectUuid } });
     await tx.workflowTransition.deleteMany({ where: { companyUuid, scopeType: "project", scopeUuid: projectUuid } });
@@ -1590,7 +1728,7 @@ export async function resetProjectWorkflowToTemplate(
       where: { projectUuid },
       data: { mode: "inherit", templateRevisionAtOverride: null, templateUuid: template.uuid },
     });
-    return tasks.length;
+    return migrated;
   });
 
   await auditWorkflowConfigured(companyUuid, projectUuid, actor, {

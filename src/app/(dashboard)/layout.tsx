@@ -38,6 +38,7 @@ import {
   ProjectQuickAccessProvider,
   useProjectQuickAccess,
 } from "@/contexts/project-quick-access-context";
+import { AdminPanelButton } from "@/components/admin-panel-button";
 import { SidebarProjectQuickAccess } from "@/components/sidebar-project-quick-access";
 import { NotificationBell } from "@/components/notification-bell";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -53,6 +54,7 @@ interface User {
   email: string;
   name: string;
   avatarSeed?: string | null;
+  isSuperAdmin?: boolean;
 }
 
 interface Project {
@@ -249,6 +251,7 @@ export default function DashboardLayout({
           email: data.data.user.email,
           name: data.data.user.name || data.data.user.email,
           avatarSeed: data.data.user.avatarSeed,
+          isSuperAdmin: data.data.user.isSuperAdmin === true,
         });
       }
       // A non-success body without a 401 is treated as transient: don't bounce, just
@@ -541,6 +544,7 @@ export default function DashboardLayout({
             low-key, not primary nav. Rendered in both the desktop aside and the
             mobile Sheet (both render SidebarContent). */}
         <WorkspaceUsersNavigation pathname={pathname} mobile={mobile} />
+        {user?.isSuperAdmin && <AdminPanelButton email={user.email} mobile={mobile} />}
         <SidebarPreferences mobile={mobile} />
 
         {/* User Profile */}

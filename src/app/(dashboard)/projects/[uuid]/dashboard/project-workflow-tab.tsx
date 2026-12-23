@@ -73,12 +73,22 @@ interface AgentOption {
   name: string;
 }
 
-interface TemplateStatusOption {
+interface ResetColumn {
   uuid: string;
   key: string;
   label: string;
   lifecycleCategory: string;
-  archivedAt?: string | null;
+  archived: boolean;
+  taskCount: number;
+  targets: Array<{ uuid: string; key: string; label: string }>;
+  defaultTargetUuid: string | null;
+  blocked: boolean;
+}
+
+interface ResetPlan {
+  columns: ResetColumn[];
+  templateError: string | null;
+  canReset: boolean;
 }
 
 /** API failures carry `error: { code, message }`; only the message is renderable. */
@@ -155,7 +165,7 @@ export function ProjectWorkflowTab({
 
   // Reset to template modal
   const [resetOpen, setResetOpen] = useState(false);
-  const [templateStatuses, setTemplateStatuses] = useState<TemplateStatusOption[]>([]);
+  const [resetPlan, setResetPlan] = useState<ResetPlan | null>(null);
   const [resetMigrationMap, setResetMigrationMap] = useState<Record<string, string>>({});
 
   const loadData = useCallback(async () => {
@@ -641,7 +651,7 @@ export function ProjectWorkflowTab({
   };
 
   const openResetDialog = async () => {
-    setTemplateStatuses([]);
+    setResetPlan(null);
     setResetMigrationMap({});
     setResetOpen(true);
     const fail = (message: string) => {
@@ -650,26 +660,19 @@ export function ProjectWorkflowTab({
       toast.error(message);
     };
     try {
-      const res = await authFetch("/api/settings/workflow-template");
+      const res = await authFetch(`/api/projects/${projectUuid}/workflow/reset`);
       const body = await res.json();
-      if (!res.ok || !body?.success || !Array.isArray(body.data?.statuses)) {
+      if (!res.ok || !body?.success || !Array.isArray(body.data?.columns)) {
         fail(apiErrorMessage(body, t("projectSettings.workflow.resetFailed")));
         return;
       }
-      const tplStatuses = (body.data.statuses as TemplateStatusOption[]).filter(
-        (tpl) => !tpl.archivedAt,
-      );
-      // The server only accepts targets in the same lifecycle category.
+      const plan = body.data as ResetPlan;
       const defaultMap: Record<string, string> = {};
-      for (const st of activeStatuses) {
-        const sameCategory = tplStatuses.filter(
-          (tpl) => tpl.lifecycleCategory === st.lifecycleCategory,
-        );
-        const target = sameCategory.find((tpl) => tpl.key === st.key) ?? sameCategory[0];
-        if (target) defaultMap[st.uuid] = target.uuid;
+      for (const column of plan.columns) {
+        if (column.defaultTargetUuid) defaultMap[column.uuid] = column.defaultTargetUuid;
       }
-      setTemplateStatuses(tplStatuses);
       setResetMigrationMap(defaultMap);
+      setResetPlan(plan);
     } catch {
       fail(t("projectSettings.workflow.resetFailed"));
     }
@@ -1475,39 +1478,67 @@ export function ProjectWorkflowTab({
               {t("projectSettings.workflow.resetConfirmDescription")}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {templateStatuses.length > 0 && (
-            <div className="space-y-2 py-2">
-              {activeStatuses.map((st) => (
-                <div key={st.uuid} className="flex items-center justify-between gap-3 text-xs">
-                  <span className="font-medium text-foreground">
-                    {getWorkflowStatusDisplayLabel(st, t)}
-                  </span>
-                  <Select
-                    value={resetMigrationMap[st.uuid] ?? ""}
-                    onValueChange={(val) =>
-                      setResetMigrationMap((prev) => ({ ...prev, [st.uuid]: val }))
-                    }
-                  >
-                    <SelectTrigger className="w-[200px]">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {templateStatuses
-                        .filter((tpl) => tpl.lifecycleCategory === st.lifecycleCategory)
-                        .map((tpl) => (
-                        <SelectItem key={tpl.uuid} value={tpl.uuid}>
-                          {tpl.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              ))}
+          {!resetPlan && (
+            <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              {t("projectSettings.workflow.loading")}
+            </div>
+          )}
+          {resetPlan && !resetPlan.canReset && (
+            <div role="alert" className="space-y-2 rounded-lg bg-destructive/10 p-3 text-xs text-destructive">
+              <p className="font-medium">{t("projectSettings.workflow.resetBlockedTitle")}</p>
+              {resetPlan.templateError && (
+                <p>{t("projectSettings.workflow.resetTemplateInvalid", { reason: resetPlan.templateError })}</p>
+              )}
+              {resetPlan.columns
+                .filter((column) => column.blocked)
+                .map((column) => (
+                  <p key={column.uuid}>
+                    {t("projectSettings.workflow.resetColumnBlocked", {
+                      column: getWorkflowStatusDisplayLabel(column, t),
+                      count: column.taskCount,
+                      category: t(`projectSettings.workflow.categories.${column.lifecycleCategory}`),
+                    })}
+                  </p>
+                ))}
+            </div>
+          )}
+          {resetPlan && (
+            <div className="max-h-[50vh] space-y-2 overflow-y-auto py-2">
+              {resetPlan.columns
+                .filter((column) => column.targets.length > 0)
+                .map((column) => (
+                  <div key={column.uuid} className="flex items-center justify-between gap-3 text-xs">
+                    <span className="min-w-0 font-medium text-foreground">
+                      {getWorkflowStatusDisplayLabel(column, t)}{" "}
+                      <span className="font-normal text-muted-foreground">
+                        {t("projectSettings.workflow.resetTaskCount", { count: column.taskCount })}
+                      </span>
+                    </span>
+                    <Select
+                      value={resetMigrationMap[column.uuid] ?? ""}
+                      onValueChange={(val) =>
+                        setResetMigrationMap((prev) => ({ ...prev, [column.uuid]: val }))
+                      }
+                    >
+                      <SelectTrigger className="w-[200px] shrink-0">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {column.targets.map((target) => (
+                          <SelectItem key={target.uuid} value={target.uuid}>
+                            {getWorkflowStatusDisplayLabel(target, t)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ))}
             </div>
           )}
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={handleConfirmReset} disabled={busy || templateStatuses.length === 0}>
+            <AlertDialogAction variant="destructive" onClick={handleConfirmReset} disabled={busy || !resetPlan?.canReset}>
               {t("projectSettings.workflow.resetToTemplate")}
             </AlertDialogAction>
           </AlertDialogFooter>
