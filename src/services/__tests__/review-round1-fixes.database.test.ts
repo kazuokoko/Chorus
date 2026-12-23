@@ -246,13 +246,87 @@ describe("review round-1 blocker regressions (task ae8a6589)", () => {
     expect(value.source).toBe("legacy_projection");
     expect(value.actorKind).toBeNull();
     expect(value.entryEventKey).toBeTruthy();
+    expect(value.automationPaused).toBe(false);
+    expect(value.automationBudgetCount).toBe(1);
     expect(await wakes(t)).toBe(1);
-    // FR-13 (round-2): agent-driven legacy entries share the automation
-    // circuit — the row exists, consumed one unit of budget, not paused.
+    // FR-13: agent-driven legacy entries count into the automation circuit.
     const circuit = await db.workflowAutomationCircuit.findFirst({ where: { taskUuid: t } });
     expect(circuit).not.toBeNull();
-    expect(circuit!.consecutiveAutomatedCount).toBe(1);
-    expect(circuit!.pausedAt).toBeNull();
+    expect(circuit?.consecutiveAutomatedCount).toBe(1);
+    expect(circuit?.pausedAt).toBeNull();
+  });
+
+  // Review round-1 blocker Q1: an agent legacy move against an already
+  // paused circuit must wake nobody and record truthful paused fields.
+  it("B1-Q1: agent legacy move into a paused circuit wakes nobody and audits paused", async () => {
+    const s = await setup();
+    const v = await makeAgent(s.companyUuid, s.userUuid, "verifier-paused");
+    const d = await makeAgent(s.companyUuid, s.userUuid, "dev-paused");
+    await makeConnection(s.companyUuid, v, "h", "/r");
+    await workflowService.upsertProjectWorkflowStatusBinding(s.companyUuid, s.projectUuid, s.k("to_verify"), { primaryAgentUuid: v }, s.h);
+    const t = await makeTask(s.companyUuid, s.projectUuid, s.userUuid, { status: "in_progress", workflowStatusUuid: s.k("in_progress"), assigneeType: "agent", assigneeUuid: d });
+    await db.workflowAutomationCircuit.create({
+      data: { companyUuid: s.companyUuid, taskUuid: t, consecutiveAutomatedCount: 8, pausedAt: new Date() },
+    });
+
+    await taskService.updateTask(t, { status: "to_verify" }, { actorType: "agent", actorUuid: d });
+
+    expect(await wakes(t)).toBe(0);
+    const entered = await activitiesFor(t, "workflow_status_entered");
+    expect(entered.length).toBe(1);
+    const value = entered[0].value as Record<string, unknown>;
+    expect(value.source).toBe("legacy_projection");
+    expect(value.automationPaused).toBe(true);
+    expect(value.stalledOutcome).toBe("automation_paused");
+    expect(value.deliveryRecipientRole).toBe("none");
+    const circuit = await db.workflowAutomationCircuit.findUniqueOrThrow({ where: { taskUuid: t } });
+    expect(circuit.consecutiveAutomatedCount).toBe(8);
+    expect(circuit.pausedAt).not.toBeNull();
+    // The circuit was already paused before this move, so no NEW pause record
+    // is written (parity with the engine lane: pauseNow is only true when the
+    // cap is freshly reached).
+    expect(await activitiesFor(t, "workflow_automation_paused")).toHaveLength(0);
+  });
+
+  // Review round-1 blocker Q2: alternating agent legacy moves bounded by the
+  // automation budget — the circuit pauses at the cap and later entries stop
+  // waking the bound agent.
+  it("B1-Q2: repeated agent legacy moves are bounded by the automation budget", async () => {
+    const s = await setup();
+    const a = await makeAgent(s.companyUuid, s.userUuid, "looper");
+    await makeConnection(s.companyUuid, a, "h", "/r");
+    for (const c of ["in_progress", "to_verify"]) {
+      await workflowService.upsertProjectWorkflowStatusBinding(s.companyUuid, s.projectUuid, s.k(c), { primaryAgentUuid: a }, s.h);
+    }
+    const t = await makeTask(s.companyUuid, s.projectUuid, s.userUuid, { status: "in_progress", workflowStatusUuid: s.k("in_progress"), assigneeType: "agent", assigneeUuid: a });
+
+    for (let i = 0; i < 12; i += 1) {
+      const next = i % 2 === 0 ? "to_verify" : "in_progress";
+      await taskService.updateTask(t, { status: next }, { actorType: "agent", actorUuid: a });
+    }
+
+    const entered = await activitiesFor(t, "workflow_status_entered");
+    expect(entered.length).toBe(12);
+    const last = entered[entered.length - 1].value as Record<string, unknown>;
+    expect(last.automationPaused).toBe(true);
+    expect(await wakes(t)).toBe(7); // budget 8: entries 1-7 wake, entry 8 pauses
+    const circuit = await db.workflowAutomationCircuit.findUniqueOrThrow({ where: { taskUuid: t } });
+    expect(circuit.consecutiveAutomatedCount).toBe(8);
+    expect(circuit.pausedAt).not.toBeNull();
+    // Review round-2 blocker fix: hitting the budget cap on the legacy
+    // projection lane must write exactly one visible `workflow_automation_paused`
+    // audit record with the engine's budget fields, just like the transition
+    // engine lane does.
+    const pausedRows = await activitiesFor(t, "workflow_automation_paused");
+    expect(pausedRows).toHaveLength(1);
+    const pausedValue = pausedRows[0].value as Record<string, unknown>;
+    expect(pausedValue.reason).toBe("automation_budget_reached");
+    expect(pausedValue.source).toBe("legacy_projection");
+    expect(pausedValue.taskUuid).toBe(t);
+    expect(pausedValue.automationBudgetCount).toBe(8);
+    expect(pausedValue.automationMaxConsecutive).toBe(8);
+    expect(pausedValue.automationPaused).toBe(true);
+    expect(pausedValue.automationBudget).toEqual({ count: 8, maxConsecutive: 8, paused: true });
   });
 
   // B4: FR-7 — the agent that performed the transition itself is still woken
@@ -333,6 +407,19 @@ describe("review round-1 blocker regressions (task ae8a6589)", () => {
     expect(moved.workflowStatusUuid).toBe(qaBackup.status.uuid);
     const archivedRow = await db.workflowStatus.findUniqueOrThrow({ where: { uuid: qa.status.uuid } });
     expect(archivedRow.archivedAt).not.toBeNull();
+
+    // The archive must be audited with its migration metadata so the change
+    // is traceable (review round-1 blocker: audit row was never asserted).
+    const audit = await db.activity.findMany({
+      where: { targetType: "project", targetUuid: s.projectUuid, action: "workflow_configured" },
+      orderBy: { createdAt: "asc" },
+    });
+    const archiveAudit = audit
+      .map((a) => a.value as Record<string, unknown>)
+      .find((v) => v.operation === "archive_status");
+    expect(archiveAudit).toBeDefined();
+    expect(archiveAudit?.migrationTargetStatusUuid).toBe(qaBackup.status.uuid);
+    expect(archiveAudit?.migratedTaskCount).toBe(1);
   });
 
   // B2 writer #2: proposal revocation closes tasks and projects the core

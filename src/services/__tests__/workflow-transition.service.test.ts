@@ -129,6 +129,12 @@ const fixture = vi.hoisted(() => {
         state.bindings.find((row) => matches(row, where)) ?? null),
     },
     workflowAutomationCircuit: {
+      // Used by the legacy reverse projection (workflow-projection.service) to
+      // read the automation circuit for FR-13 parity accounting.
+      findFirst: vi.fn(async ({ where }: { where: { taskUuid: string } }) => {
+        const row = state.circuits.find((item) => item.taskUuid === where.taskUuid);
+        return row ? { ...row } : null;
+      }),
       findUnique: vi.fn(async ({ where }: { where: { taskUuid: string } }) => {
         const row = state.circuits.find((item) => item.taskUuid === where.taskUuid);
         return row ? { ...row } : null;
