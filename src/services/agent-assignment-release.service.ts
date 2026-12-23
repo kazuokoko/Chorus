@@ -56,11 +56,24 @@ const IDEA_ASSIGNEE_CLEAR_DATA = {
   assignedByUuid: null,
 };
 
+/**
+ * Release an Agent's unfinished tasks/ideas inside the caller's transaction.
+ * Runs releaseTask/releaseIdea-compatible resets, logs activities, and returns a
+ * post-commit publish callback. Ghi lại công việc dở dang của Agent trong transaction
+ * của caller theo semantics releaseTask/releaseIdea, ghi activity và trả callback publish sau commit.
+ * @param companyUuid - Target company UUID. / UUID công ty đích.
+ * @param agentUuid - Agent UUID being deleted. / UUID Agent đang bị xóa.
+ * @param actorUuid - Actor identifier recorded on activities. / Định danh actor ghi trong activity.
+ * @param tx - Active transaction client. / Client transaction đang mở.
+ * @param actorType - Activity actor type, default "user". / Loại actor activity, mặc định "user".
+ * @returns Released task/idea UUIDs and publish callback. / UUID task/idea đã giải phóng và callback publish.
+ */
 export async function releaseAgentAssignments(
   companyUuid: string,
   agentUuid: string,
   actorUuid: string,
   tx: ReleaseDb,
+  actorType = "user",
 ): Promise<AgentAssignmentReleaseResult> {
   // Instance uuids must be read before the agent delete cascades them away.
   const instances = await tx.agentInstance.findMany({
@@ -134,7 +147,7 @@ export async function releaseAgentAssignments(
       projectUuid: entity.projectUuid,
       targetType: entity.targetType,
       targetUuid: entity.uuid,
-      actorType: "user",
+      actorType,
       actorUuid,
       action: "released",
     });

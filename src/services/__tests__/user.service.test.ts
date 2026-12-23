@@ -76,19 +76,47 @@ beforeEach(() => {
 
 // ===== findOrCreateUserByOidc =====
 describe("managed local/default/OIDC bypass protections", () => {
-  it("rejects an explicitly local company before OIDC user writes", async () => {
-    mockPrisma.company.findFirst.mockResolvedValue(makeCompany({ localAuthEnabled: true }));
+  it("rejects an explicitly local-only company (oidcEnabled=false) before OIDC user writes", async () => {
+    mockPrisma.company.findFirst.mockResolvedValue(makeCompany({ localAuthEnabled: true, oidcEnabled: false }));
     await expect(findOrCreateUserByOidc({ oidcSub: 's', email: 'a@test.com', companyUuid })).rejects.toMatchObject({ status: 401 });
     expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
     expect(mockPrisma.user.create).not.toHaveBeenCalled();
   });
-  it.each(['local', 'disabled', 'deleted'])("rejects existing %s OIDC subject without updating profile", async state => {
-    mockPrisma.user.findFirst.mockResolvedValue(makeUser(state === 'local' ? { authType: 'local' } : { status: state }));
+  it("allows OIDC login in a mixed company (localAuthEnabled=true, oidcEnabled=true) including mixed users", async () => {
+    const mixedUser = makeUser({ authType: "oidc", localCredentialEnabled: true, oidcSub: "real-idp-sub" });
+    mockPrisma.company.findFirst.mockResolvedValue(makeCompany({ localAuthEnabled: true, oidcEnabled: true }));
+    mockPrisma.user.findFirst.mockResolvedValue(mixedUser);
+    mockPrisma.user.findUniqueOrThrow.mockResolvedValue(mixedUser);
+
+    const result = await findOrCreateUserByOidc({ oidcSub: "real-idp-sub", email: "user@test.com", name: "Test User", companyUuid });
+    expect(result.uuid).toBe(userUuid);
+  });
+  it("links a pre-provisioned OIDC placeholder account by email on first trusted login", async () => {
+    const preprovisioned = makeUser({ authType: "oidc", oidcSub: "preprovision_0001", status: "active" });
+    mockPrisma.company.findFirst.mockResolvedValue(makeCompany({ localAuthEnabled: true, oidcEnabled: true }));
+    mockPrisma.user.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(preprovisioned);
+    mockPrisma.user.update.mockResolvedValue(makeUser({ oidcSub: "real-idp-sub" }));
+    mockPrisma.user.findUniqueOrThrow.mockResolvedValue(makeUser({ oidcSub: "real-idp-sub" }));
+
+    const result = await findOrCreateUserByOidc({ oidcSub: "real-idp-sub", email: "user@test.com", name: "Test User", companyUuid });
+    expect(result.oidcSub).toBe("real-idp-sub");
+    expect(mockPrisma.user.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 1 },
+      data: { oidcSub: "real-idp-sub" },
+    }));
+  });
+  it.each(['local-synthetic', 'disabled', 'deleted', 'invited'])("rejects existing %s account on OIDC subject lookup without updating profile", async state => {
+    const patch = state === 'local-synthetic' ? { authType: 'local', oidcSub: 'local_123' } : { status: state };
+    mockPrisma.user.findFirst.mockResolvedValue(makeUser(patch));
     await expect(findOrCreateUserByOidc({ oidcSub: 's', email: 'a@test.com', companyUuid })).rejects.toMatchObject({ status: 401 });
     expect(mockPrisma.user.update).not.toHaveBeenCalled();
   });
+  it.each(['local_123', 'preprovision_123', 'default_a@test.com'])("rejects synthetic incoming oidcSub %s", async oidcSub => {
+    await expect(findOrCreateUserByOidc({ oidcSub, email: 'a@test.com', companyUuid })).rejects.toMatchObject({ status: 401 });
+    expect(mockPrisma.company.findFirst).not.toHaveBeenCalled();
+  });
   it("never links a local account discovered by email into an OIDC subject", async () => {
-    mockPrisma.user.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(makeUser({ authType: 'local' }));
+    mockPrisma.user.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(makeUser({ authType: 'local', oidcSub: 'local_123' }));
     await expect(findOrCreateUserByOidc({ oidcSub: 's', email: 'a@test.com', companyUuid })).rejects.toMatchObject({ status: 401 });
     expect(mockPrisma.user.update).not.toHaveBeenCalled();
   });
@@ -97,8 +125,9 @@ describe("managed local/default/OIDC bypass protections", () => {
     await expect(findOrCreateDefaultUser('user@test.com')).rejects.toMatchObject({ status: 401 });
     expect(mockPrisma.user.upsert).not.toHaveBeenCalled();
   });
-  it.each(['local', 'invited', 'disabled', 'deleted'])("rejects default fallback over existing %s managed account", async state => {
-    mockPrisma.user.findFirst.mockResolvedValue(makeUser(state === 'local' ? { authType: 'local' } : { status: state }));
+  it.each(['local', 'mixed', 'invited', 'disabled', 'deleted'])("rejects default fallback over existing %s managed account", async state => {
+    const patch = state === 'local' ? { authType: 'local' } : state === 'mixed' ? { authType: 'oidc', localCredentialEnabled: true } : { status: state };
+    mockPrisma.user.findFirst.mockResolvedValue(makeUser(patch));
     await expect(findOrCreateDefaultUser('user@test.com')).rejects.toMatchObject({ status: 401 });
     expect(mockPrisma.user.upsert).not.toHaveBeenCalled();
   });
@@ -167,6 +196,83 @@ describe("findOrCreateUserByOidc", () => {
     });
 
     expect(mockPrisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("tombstone -> re-provision -> first login: the real subject binds the fresh placeholder, never the tombstone (B1b regression)", async () => {
+    // Full lifecycle sequence after the B1b fix (removeAdminAccount namespaces
+    // the IdP subject into the tombstone):
+    //  1. Superadmin removes a real OIDC user: the row keeps uuid/email for
+    //     history but its oidcSub becomes 'tombstone_<uuid>:<original sub>'.
+    //  2. A placeholder for the same email is re-provisioned (fresh row,
+    //     synthetic preprovision_ subject).
+    //  3. First trusted login with the REAL IdP subject must not 401 on the
+    //     tombstone (the subject lookup is an exact match on the raw sub, so
+    //     it cannot collide with the namespaced one) and must bind the real
+    //     subject to the fresh placeholder row.
+    const tombstoned = {
+      ...makeUser({ id: 10, uuid: "user-tombstoned", email: "user@test.com" }),
+      oidcSub: "tombstone_user-tombstoned:real-idp-sub", status: "deleted", deletedAt: new Date(),
+    };
+    const placeholder = {
+      ...makeUser({ id: 11, uuid: "user-fresh", email: "user@test.com", oidcSub: "preprovision_0002" }),
+    };
+    const rows = [tombstoned, placeholder];
+    mockPrisma.company.findFirst.mockResolvedValue(makeCompany({ localAuthEnabled: true }));
+    // Mirror prisma semantics: match only the exact filters the service passes.
+    mockPrisma.user.findFirst.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => {
+      if (where.oidcSub) return rows.find((r) => r.oidcSub === where.oidcSub) ?? null;
+      if (where.email) {
+        return rows.find((r) => r.email === where.email && (where.deletedAt === null ? r.deletedAt === null : true)) ?? null;
+      }
+      return null;
+    });
+    const linked = { ...placeholder, oidcSub: "real-idp-sub" };
+    mockPrisma.user.update.mockResolvedValue(linked);
+    mockPrisma.user.findUniqueOrThrow.mockResolvedValue(linked);
+
+    const result = await findOrCreateUserByOidc({
+      oidcSub: "real-idp-sub", email: "user@test.com", name: "Test User", companyUuid,
+    });
+
+    // No 401: login succeeds and lands on the fresh placeholder row.
+    expect(result.uuid).toBe("user-fresh");
+    expect(mockPrisma.user.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 11 },
+      data: { oidcSub: "real-idp-sub" },
+    }));
+    // The tombstoned row is never linked nor updated.
+    expect(mockPrisma.user.update).not.toHaveBeenCalledWith(expect.objectContaining({ where: { id: 10 } }));
+  });
+
+  it("excludes tombstoned rows from the email lookup (N5-R1)", async () => {
+    mockPrisma.user.findFirst
+      .mockResolvedValueOnce(null) // no subject match
+      .mockResolvedValueOnce(makeUser({ oidcSub: null })); // live placeholder by email
+    mockPrisma.user.update.mockResolvedValue(makeUser());
+
+    await findOrCreateUserByOidc({
+      oidcSub: "new-oidc-sub",
+      email: "user@test.com",
+      name: "Test User",
+      companyUuid,
+    });
+
+    // The email-path lookup must filter deletedAt: null so a tombstoned row
+    // (deleted via Superadmin account removal) can never shadow a live
+    // pre-provisioned placeholder sharing the same address.
+    const emailLookupCall = mockPrisma.user.findFirst.mock.calls[1];
+    expect(emailLookupCall?.[0]).toEqual(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          email: "user@test.com",
+          companyUuid,
+          deletedAt: null,
+        }),
+      })
+    );
+    expect(mockPrisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { oidcSub: "new-oidc-sub" } })
+    );
   });
 
   it("should link oidcSub to existing user by email", async () => {

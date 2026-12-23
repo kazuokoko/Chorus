@@ -87,6 +87,37 @@ export async function getAuthContext(
   return null;
 }
 
+// Resolve a user context for the minimal password-change and security-bootstrap
+// endpoints only. Accepts both normal user sessions (local or OIDC) and
+// server-enforced restricted `password_change` local sessions; rejects Agent API keys.
+export async function getPasswordChangeAuthContext(
+  request: NextRequest,
+): Promise<UserAuthContext | null> {
+  const userSession = await getUserSessionFromRequest(request, {
+    allowRestrictedPasswordChange: true,
+  });
+  if (userSession) {
+    return userSession;
+  }
+
+  const authHeader = request.headers.get("authorization");
+  if (authHeader?.toLowerCase().startsWith("bearer ")) {
+    const token = authHeader.substring(7).trim();
+    if (isOidcToken(token)) {
+      const oidcContext = await verifyOidcAccessToken(token);
+      if (oidcContext) return oidcContext;
+    }
+  }
+
+  const oidcCookieToken = request.cookies.get("oidc_access_token")?.value;
+  if (oidcCookieToken && isOidcToken(oidcCookieToken)) {
+    const oidcContext = await verifyOidcAccessToken(oidcCookieToken);
+    if (oidcContext) return oidcContext;
+  }
+
+  return null;
+}
+
 // Check if context is Agent
 export function isAgent(ctx: AuthContext): ctx is AgentAuthContext {
   return ctx.type === "agent";

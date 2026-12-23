@@ -1,10 +1,15 @@
-import type { AuthContext, AgentAuthContext } from "@/types/auth";
+import type { AuthContext, AgentAuthContext, UserSessionScope } from "@/types/auth";
 import { prisma } from "@/lib/prisma";
 import { getUserAccountState } from "@/services/local-user.service";
+import {
+  hasLocalCredential,
+  hasTrustedOidcIdentity,
+  isOwnerAccountEligible,
+} from "@/services/credential-primitives";
 import { computeEffectivePermissions } from "@/lib/authz/permissions";
 
 export type StreamCredential =
-  | { kind: "session"; sessionVersion?: number; authType?: string; expiresAt?: number }
+  | { kind: "session"; sessionVersion?: number; authType?: string; sessionScope?: UserSessionScope; expiresAt?: number }
   | { kind: "oidc"; issuer: string; expiresAt?: number }
   | { kind: "key"; keyUuid: string; expiresAt?: number };
 
@@ -31,18 +36,31 @@ export async function validateStreamCredential(auth: AuthContext, credential: St
     credential.expiresAt = key.expiresAt?.getTime();
     if (!auth.ownerUuid) return true;
     const owner = await getUserAccountState(auth.companyUuid, auth.ownerUuid);
-    return !!owner && owner.companyUuid === auth.companyUuid && !owner.deletedAt && owner.status === "active" &&
-      (owner.authType !== "local" || (owner.company.localAuthEnabled && !owner.company.oidcEnabled));
+    return isOwnerAccountEligible(owner, auth.companyUuid);
   }
   const user = await getUserAccountState(auth.companyUuid, auth.actorUuid);
   if (!user || user.companyUuid !== auth.companyUuid || user.deletedAt || user.status !== "active") return false;
   if (credential.kind === "oidc") {
-    const company = await prisma.company.findFirst({ where: { uuid: auth.companyUuid, oidcEnabled: true, oidcIssuer: credential.issuer, localAuthEnabled: false }, select: { uuid: true } });
-    return user.authType !== "local" && !!company;
+    const company = await prisma.company.findFirst({ where: { uuid: auth.companyUuid, oidcEnabled: true, oidcIssuer: credential.issuer }, select: { uuid: true } });
+    return hasTrustedOidcIdentity(user) && !!company;
   }
-  if (user.authType === "local") {
-    return user.company.localAuthEnabled && !user.company.oidcEnabled && credential.authType === "local" &&
+  if (credential.sessionScope === "password_change") return false;
+  if (credential.authType === "local") {
+    const hasLocal = hasLocalCredential({
+      authType: user.authType,
+      localCredentialEnabled: Boolean(user.localCredentialEnabled),
+    });
+    return user.company.localAuthEnabled && hasLocal && !user.passwordChangeRequiredAt &&
       Number.isInteger(credential.sessionVersion) && credential.sessionVersion === user.sessionVersion;
   }
-  return credential.authType !== "local" && !user.company.localAuthEnabled;
+  if (
+    credential.sessionVersion !== undefined &&
+    (!Number.isInteger(credential.sessionVersion) || credential.sessionVersion !== user.sessionVersion)
+  ) {
+    return false;
+  }
+  if (credential.authType === "oidc") {
+    return user.company.oidcEnabled && hasTrustedOidcIdentity(user);
+  }
+  return user.authType !== "local" && !user.company.localAuthEnabled;
 }

@@ -96,8 +96,16 @@ describe("superadmin initial admin setup route through real auth and service", (
     expect((await POST(request("POST", { action: "replace", expectedUserUuid: "target-a", initialAdmin: account }), context)).status).toBe(409);
     expect(fixture.tx.user.update).not.toHaveBeenCalled();
   });
-  it.each(["GET", "POST"])("rejects OIDC mode for %s", async method => {
+  // Mixed-mode contract (task 3e48e6ce): local-auth management is gated solely by
+  // localAuthEnabled, so mixed companies (OIDC + local) remain manageable.
+  it.each(["GET", "POST"])("allows initial-admin management in mixed mode for %s", async method => {
     fixture.tx.company.findUnique.mockResolvedValue({ localAuthEnabled: true, oidcEnabled: true });
+    const response = await (method === "GET" ? GET : POST)(request(method, method === "POST" ? { action: "revoke", expectedUserUuid: "target-a" } : undefined), context);
+    expect(response.status).toBe(200);
+    expectHeaders(response);
+  });
+  it.each(["GET", "POST"])("rejects when local auth is disabled for %s even with OIDC enabled", async method => {
+    fixture.tx.company.findUnique.mockResolvedValue({ localAuthEnabled: false, oidcEnabled: true });
     const response = await (method === "GET" ? GET : POST)(request(method, method === "POST" ? { action: "revoke", expectedUserUuid: "target-a" } : undefined), context);
     expect(response.status).toBe(403);
     expect(auditReads.findMany).not.toHaveBeenCalled();

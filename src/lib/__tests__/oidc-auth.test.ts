@@ -53,17 +53,56 @@ describe('verifyOidcAccessToken', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
-  it.each(['local', 'invited', 'disabled', 'deleted'])('rejects %s account even with valid IdP token', async state => {
+  it.each(['local-synthetic', 'preprovision-synthetic', 'invited', 'disabled', 'deleted', 'deletedAt'])('rejects %s account even with valid IdP token', async state => {
     const token = createFakeJwt({ alg: 'RS256' }, { iss: mockIssuer, sub: 'user-sub-789' });
     vi.mocked(jwtVerify).mockResolvedValue({ payload: { iss: mockIssuer, sub: 'user-sub-789' } } as any);
     vi.mocked(prisma.company.findFirst).mockResolvedValue(mockCompany as any);
-    vi.mocked(prisma.user.findFirst).mockResolvedValue({ ...mockUser, ...(state === 'local' ? { authType: 'local' } : { status: state }) } as any);
+    const patch =
+      state === 'local-synthetic'
+        ? { authType: 'local', oidcSub: 'local_user-456' }
+        : state === 'preprovision-synthetic'
+          ? { authType: 'oidc', oidcSub: 'preprovision_user-456' }
+          : state === 'deletedAt'
+            ? { deletedAt: new Date() }
+            : { status: state };
+    vi.mocked(prisma.user.findFirst).mockResolvedValue({ ...mockUser, ...patch } as any);
     expect(await verifyOidcAccessToken(token)).toBeNull();
   });
-  it('rejects explicitly local companies for token auth and expired-token recovery', async () => {
+
+  it.each(['local_abc', 'preprovision_abc', 'default_user@example.com'])('rejects synthetic token subject %s before database queries', async sub => {
+    const token = createFakeJwt({ alg: 'RS256' }, { iss: mockIssuer, sub });
+    vi.mocked(jwtVerify).mockResolvedValue({ payload: { iss: mockIssuer, sub } } as any);
+    expect(await verifyOidcAccessToken(token)).toBeNull();
+    expect(prisma.company.findFirst).not.toHaveBeenCalled();
+    expect(prisma.user.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('allows valid OIDC token auth and expired-token recovery in mixed companies with localAuthEnabled=true', async () => {
     const token = createFakeJwt({ alg: 'RS256' }, { iss: mockIssuer, sub: 'user-sub-789' });
     vi.mocked(jwtVerify).mockResolvedValue({ payload: { iss: mockIssuer, sub: 'user-sub-789' } } as any);
-    vi.mocked(prisma.company.findFirst).mockResolvedValue({ ...mockCompany, localAuthEnabled: true } as any);
+    vi.mocked(prisma.company.findFirst).mockResolvedValue({ ...mockCompany, localAuthEnabled: true, oidcClientId: 'client-1' } as any);
+    vi.mocked(prisma.user.findFirst).mockResolvedValue({ ...mockUser, localCredentialEnabled: true } as any);
+
+    const auth = await verifyOidcAccessToken(token);
+    expect(auth).toEqual({
+      type: 'user',
+      companyUuid: 'company-123',
+      actorUuid: 'user-456',
+      email: 'user@example.com',
+      name: 'Test User',
+    });
+    expect(await verifyOidcAccessTokenAllowExpired(token, 3600)).toEqual({
+      companyUuid: 'company-123',
+      issuer: mockIssuer,
+      clientId: 'client-1',
+    });
+  });
+
+  it('rejects local-only companies when OIDC is disabled', async () => {
+    const token = createFakeJwt({ alg: 'RS256' }, { iss: mockIssuer, sub: 'user-sub-789' });
+    vi.mocked(jwtVerify).mockResolvedValue({ payload: { iss: mockIssuer, sub: 'user-sub-789' } } as any);
+    // Query filters oidcEnabled: true, so local-only companies return null.
+    vi.mocked(prisma.company.findFirst).mockResolvedValue(null);
     expect(await verifyOidcAccessToken(token)).toBeNull();
     expect(await verifyOidcAccessTokenAllowExpired(token, 3600)).toBeNull();
     expect(prisma.user.findFirst).not.toHaveBeenCalled();

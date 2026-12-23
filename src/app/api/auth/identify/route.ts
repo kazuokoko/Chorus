@@ -12,6 +12,7 @@ import { IdentifyResponse, IdentifyRoleOption } from "@/types/admin";
 
 import { prisma } from "@/lib/prisma";
 import { throttleAuth } from "@/lib/auth-throttle";
+import { localCredentialDbWhere } from "@/services/credential-primitives";
 
 interface IdentifyRequest {
   identifier?: string;
@@ -43,9 +44,9 @@ export const POST = withErrorHandler(async (request: NextRequest) => {
   const candidates = isEmail ? await companyService.getCandidateCompaniesForEmail(email) : [];
   const localMatches = await prisma.user.findMany({
     where: {
-      authType: "local", deletedAt: null, status: { not: "deleted" },
+      ...localCredentialDbWhere(), deletedAt: null, status: { not: "deleted" },
       ...(email.includes("@") ? { localEmail: email } : { username: email }),
-      company: { localAuthEnabled: true, oidcEnabled: false },
+      company: { localAuthEnabled: true },
     },
     select: { company: { select: { uuid: true, name: true } } },
     orderBy: { companyUuid: "asc" },

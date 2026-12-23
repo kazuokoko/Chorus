@@ -67,6 +67,13 @@ model User {
   username         String?
   localEmail       String?
   passwordHash     String?
+  // True when the user has (or is being invited into) a Chorus-local credential.
+  // Backfilled true for existing authType="local" rows; mixed-mode behavior is
+  // derived from this flag plus tenant-bound identifiers, not authType alone.
+  localCredentialEnabled   Boolean   @default(false)
+  // Set when the Superadmin forces local-password rotation; cleared after a
+  // successful rotation. Never exposes credential material.
+  passwordChangeRequiredAt DateTime?
   status           String                @default("active")
   workspaceAdmin   Boolean               @default(false)
   sessionVersion   Int                   @default(0)

@@ -7,6 +7,7 @@ import { prisma } from "./prisma";
 import type { ApiKeyValidationResult } from "@/types/auth";
 import logger from "@/lib/logger";
 import { getUserAccountState } from "@/services/local-user.service";
+import { isOwnerAccountEligible } from "@/services/credential-primitives";
 import { rememberStreamCredential } from "@/lib/stream-credentials";
 
 // API Key prefix
@@ -88,8 +89,7 @@ export async function validateApiKey(
 
     if (apiKey.agent.ownerUuid) {
       const owner = await getUserAccountState(apiKey.agent.companyUuid, apiKey.agent.ownerUuid);
-      if (!owner || owner.companyUuid !== apiKey.agent.companyUuid || owner.deletedAt || owner.status !== "active" ||
-          (owner.authType === "local" && (!owner.company.localAuthEnabled || owner.company.oidcEnabled))) {
+      if (!isOwnerAccountEligible(owner, apiKey.agent.companyUuid)) {
         return { valid: false, error: "Agent owner is not eligible" };
       }
     }
