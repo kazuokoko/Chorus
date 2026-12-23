@@ -77,6 +77,17 @@ interface TemplateStatusOption {
   uuid: string;
   key: string;
   label: string;
+  lifecycleCategory: string;
+  archivedAt?: string | null;
+}
+
+/** API failures carry `error: { code, message }`; only the message is renderable. */
+function apiErrorMessage(
+  body: { error?: string | { message?: string } } | null | undefined,
+  fallback: string,
+): string {
+  const error = body?.error;
+  return (typeof error === "string" ? error : error?.message) || fallback;
 }
 
 const LIFECYCLE_CATEGORIES = ["todo", "in_progress", "verification", "done", "closed"] as const;
@@ -157,7 +168,7 @@ export function ProjectWorkflowTab({
       ]);
       const wfBody = await wfRes.json();
       if (!wfRes.ok || !wfBody?.success) {
-        setError(wfBody?.error || t("projectSettings.workflow.loadFailed"));
+        setError(apiErrorMessage(wfBody, t("projectSettings.workflow.loadFailed")));
         return;
       }
       const wf = wfBody.data.workflow as EffectiveWorkflowSnapshot;
@@ -225,7 +236,7 @@ export function ProjectWorkflowTab({
       });
       const body = await res.json();
       if (!res.ok || !body?.success) {
-        const msg = body?.error || t("projectSettings.workflow.saveFailed");
+        const msg = apiErrorMessage(body, t("projectSettings.workflow.saveFailed"));
         setError(msg);
         toast.error(msg);
         return;
@@ -299,7 +310,7 @@ export function ProjectWorkflowTab({
           });
       const body = await res.json();
       if (!res.ok || !body?.success) {
-        const msg = body?.error || t("projectSettings.workflow.saveFailed");
+        const msg = apiErrorMessage(body, t("projectSettings.workflow.saveFailed"));
         setError(msg);
         toast.error(msg);
         return;
@@ -375,7 +386,7 @@ export function ProjectWorkflowTab({
       );
       const body = await res.json();
       if (!res.ok || !body?.success) {
-        const msg = body?.error || t("projectSettings.workflow.saveFailed");
+        const msg = apiErrorMessage(body, t("projectSettings.workflow.saveFailed"));
         setError(msg);
         toast.error(msg);
         return;
@@ -413,7 +424,7 @@ export function ProjectWorkflowTab({
           setMigrationTargetUuid(candidates[0]?.uuid ?? "");
           return;
         }
-        const msg = body?.error || t("projectSettings.workflow.saveFailed");
+        const msg = apiErrorMessage(body, t("projectSettings.workflow.saveFailed"));
         setError(msg);
         toast.error(msg);
         return;
@@ -471,7 +482,7 @@ export function ProjectWorkflowTab({
       });
       const body = await res.json();
       if (!res.ok || !body?.success) {
-        const msg = body?.error || t("projectSettings.workflow.saveFailed");
+        const msg = apiErrorMessage(body, t("projectSettings.workflow.saveFailed"));
         setError(msg);
         toast.error(msg);
         return false;
@@ -595,7 +606,7 @@ export function ProjectWorkflowTab({
       );
       const body = await res.json();
       if (!res.ok || !body?.success) {
-        const msg = body?.error || t("projectSettings.workflow.saveFailed");
+        const msg = apiErrorMessage(body, t("projectSettings.workflow.saveFailed"));
         setError(msg);
         toast.error(msg);
         return;
@@ -619,7 +630,7 @@ export function ProjectWorkflowTab({
       );
       const body = await res.json();
       if (!res.ok || !body?.success) {
-        toast.error(body?.error || t("projectSettings.workflow.saveFailed"));
+        toast.error(apiErrorMessage(body, t("projectSettings.workflow.saveFailed")));
         return;
       }
       applyWorkflowResponse(body.data.workflow);
@@ -630,24 +641,37 @@ export function ProjectWorkflowTab({
   };
 
   const openResetDialog = async () => {
+    setTemplateStatuses([]);
+    setResetMigrationMap({});
     setResetOpen(true);
+    const fail = (message: string) => {
+      setResetOpen(false);
+      setError(message);
+      toast.error(message);
+    };
     try {
       const res = await authFetch("/api/settings/workflow-template");
       const body = await res.json();
-      if (res.ok && body?.success && Array.isArray(body.data?.template?.statuses)) {
-        const tplStatuses = (body.data.template.statuses as TemplateStatusOption[]).filter(
-          Boolean,
-        );
-        setTemplateStatuses(tplStatuses);
-        const defaultMap: Record<string, string> = {};
-        for (const st of activeStatuses) {
-          const matchByKey = tplStatuses.find((tpl) => tpl.key === st.key);
-          defaultMap[st.uuid] = matchByKey?.uuid ?? tplStatuses[0]?.uuid ?? "";
-        }
-        setResetMigrationMap(defaultMap);
+      if (!res.ok || !body?.success || !Array.isArray(body.data?.statuses)) {
+        fail(apiErrorMessage(body, t("projectSettings.workflow.resetFailed")));
+        return;
       }
+      const tplStatuses = (body.data.statuses as TemplateStatusOption[]).filter(
+        (tpl) => !tpl.archivedAt,
+      );
+      // The server only accepts targets in the same lifecycle category.
+      const defaultMap: Record<string, string> = {};
+      for (const st of activeStatuses) {
+        const sameCategory = tplStatuses.filter(
+          (tpl) => tpl.lifecycleCategory === st.lifecycleCategory,
+        );
+        const target = sameCategory.find((tpl) => tpl.key === st.key) ?? sameCategory[0];
+        if (target) defaultMap[st.uuid] = target.uuid;
+      }
+      setTemplateStatuses(tplStatuses);
+      setResetMigrationMap(defaultMap);
     } catch {
-      // Keep map empty if template fetch fails; user can still cancel
+      fail(t("projectSettings.workflow.resetFailed"));
     }
   };
 
@@ -662,7 +686,7 @@ export function ProjectWorkflowTab({
       });
       const body = await res.json();
       if (!res.ok || !body?.success) {
-        const msg = body?.error || t("projectSettings.workflow.resetFailed");
+        const msg = apiErrorMessage(body, t("projectSettings.workflow.resetFailed"));
         setError(msg);
         toast.error(msg);
         return;
@@ -1468,7 +1492,9 @@ export function ProjectWorkflowTab({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {templateStatuses.map((tpl) => (
+                      {templateStatuses
+                        .filter((tpl) => tpl.lifecycleCategory === st.lifecycleCategory)
+                        .map((tpl) => (
                         <SelectItem key={tpl.uuid} value={tpl.uuid}>
                           {tpl.label}
                         </SelectItem>
@@ -1481,7 +1507,7 @@ export function ProjectWorkflowTab({
           )}
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={handleConfirmReset} disabled={busy}>
+            <AlertDialogAction variant="destructive" onClick={handleConfirmReset} disabled={busy || templateStatuses.length === 0}>
               {t("projectSettings.workflow.resetToTemplate")}
             </AlertDialogAction>
           </AlertDialogFooter>

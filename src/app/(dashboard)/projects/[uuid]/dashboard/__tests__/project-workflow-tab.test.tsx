@@ -130,7 +130,7 @@ describe("ProjectWorkflowTab", () => {
         }));
       }
       if (url.endsWith("/workflow-template")) {
-        return new Response(JSON.stringify({ success: true, data: { template: { statuses: baseWorkflow.statuses } } }));
+        return new Response(JSON.stringify({ success: true, data: { template: { uuid: "tpl-1" }, statuses: baseWorkflow.statuses, transitions: [] } }));
       }
       if (url.endsWith("/workflow/reset") && init?.method === "POST") {
         return new Response(JSON.stringify({ success: true, data: { workflow: baseWorkflow } }));
@@ -157,5 +157,79 @@ describe("ProjectWorkflowTab", () => {
     // Reset to template dialog
     await user.click(screen.getByRole("button", { name: "重置为模板" }));
     expect(await screen.findByText("重置工作流为公司模板？")).toBeInTheDocument();
+  });
+
+  describe("reset to template", () => {
+    const override = {
+      ...baseWorkflow,
+      mode: "override",
+      provenance: "project",
+      statuses: [
+        ...baseWorkflow.statuses,
+        { ...baseWorkflow.statuses[1], uuid: "st-reopen", key: "reopened", label: "Reopened", sortOrder: 3 },
+      ],
+    };
+    // Same shape as getCompanyDefaultTemplateDetail: statuses sit beside template.
+    const templateDetail = {
+      template: { uuid: "tpl-1" },
+      statuses: [
+        { ...baseWorkflow.statuses[1], uuid: "tpl-old", key: "old", label: "Old", archivedAt: "2026-01-01T00:00:00.000Z" },
+        ...baseWorkflow.statuses.map((s) => ({ ...s, uuid: s.uuid.replace("st-", "tpl-"), archivedAt: null })),
+      ],
+      transitions: [],
+    };
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+    async function openReset(template: Response, reset: Response) {
+      mocks.authFetch.mockImplementation(async (url: string) => {
+        if (url.endsWith("/workflow-template")) return template;
+        if (url.endsWith("/workflow/reset")) return reset;
+        return json({ success: true, data: { workflow: override } });
+      });
+      const user = userEvent.setup();
+      render(
+        <NextIntlClientProvider locale="en" messages={en}>
+          <ProjectWorkflowTab projectUuid="project-1" canEdit />
+        </NextIntlClientProvider>,
+      );
+      await user.click(await screen.findByRole("button", { name: en.projectSettings.workflow.resetToTemplate }));
+      return user;
+    }
+    const resetCalls = () => mocks.authFetch.mock.calls.filter(([url]) => String(url).endsWith("/workflow/reset"));
+    const confirm = async (user: ReturnType<typeof userEvent.setup>) => {
+      const button = screen.getByRole("button", { name: en.projectSettings.workflow.resetToTemplate });
+      await waitFor(() => expect(button).toBeEnabled());
+      await user.click(button);
+    };
+
+    it("maps every column to an active template column of the same category", async () => {
+      const user = await openReset(
+        json({ success: true, data: templateDetail }),
+        json({ success: true, data: { workflow: baseWorkflow } }),
+      );
+      await confirm(user);
+      await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalled());
+      expect(JSON.parse(resetCalls()[0][1].body)).toEqual({
+        confirm: true,
+        migrationMap: { "st-todo": "tpl-todo", "st-prog": "tpl-prog", "st-done": "tpl-done", "st-reopen": "tpl-prog" },
+      });
+    });
+
+    it("shows the server's message when the reset is rejected", async () => {
+      const user = await openReset(
+        json({ success: true, data: templateDetail }),
+        json({ success: false, error: { code: "x", message: "Reset rejected" } }, 400),
+      );
+      await confirm(user);
+      await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Reset rejected"));
+      expect(screen.getByText("Reset rejected")).toBeInTheDocument();
+    });
+
+    it("does not offer a reset when the template cannot be loaded", async () => {
+      await openReset(json({ success: false, error: { code: "x", message: "No access" } }, 403), json({}));
+      await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("No access"));
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(resetCalls()).toHaveLength(0);
+    });
   });
 });
