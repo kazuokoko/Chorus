@@ -72,7 +72,7 @@ describe("ProjectSettingsModal without workflow settings", () => {
     expect(document.querySelector("#document-first-enabled")).toBeNull();
     expect(document.querySelector("#default-workflow-type")).toBeNull();
     expect(screen.queryByTestId("workflow-disabled-reset-note")).toBeNull();
-    expect(screen.queryByText(/projectSettings\.workflow/i)).toBeNull();
+    expect(screen.getByRole("tab", { name: "projectSettings.workflow.tab" })).toBeInTheDocument();
 
     fireEvent.click(save);
     await waitFor(() => expect(updateProjectAction).toHaveBeenCalledTimes(1));

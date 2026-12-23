@@ -24,7 +24,7 @@ Discovery and collaboration tools (`chorus_get_*`, `chorus_list_*`, `chorus_chec
 
 Exception to the discovery-tool visibility shorthand: `chorus_get_project_team` requires `project:read`, plus project `viewer` access and personal-owner scoping at read time. Team membership never grants permissions or project access.
 
-> Note: `chorus_create_tasks` and `chorus_update_task` field edits are public because handler-level assignee / authorship guards enforce who can actually mutate state. Operational status transitions (`in_progress`, `to_verify`) still require the caller to be the task's assignee at the service layer — the permission gate is about tool visibility, not operation authorization.
+> Note: `chorus_create_tasks` and `chorus_update_task` field edits are public because handler-level assignee / authorship guards enforce who can actually mutate state. Operational status transitions (`in_progress`, `to_verify`) still require the caller to be the task's assignee at the service layer — the permission gate is about tool visibility, not operation authorization. The scoped exception is `chorus_workflow_transition_task`: it is `task:write`-gated and can authorize the current status's primary/backup workflow-bound logical agent for one graph-valid transition without changing task assignment.
 
 ### Gated Tool → Required Permission Matrix
 
@@ -72,6 +72,7 @@ The following table summarizes every permission-gated MCP tool. Each tool has ex
 | `chorus_submit_for_verify` | `task:write` |
 | `chorus_report_criteria_self_check` | `task:write` |
 | `chorus_report_work` | `task:write` |
+| `chorus_workflow_transition_task` | `task:write` |
 | `chorus_admin_create_project` | `project:write` |
 | `chorus_admin_create_project_group` | `project:write` |
 | `chorus_admin_update_project_group` | `project:write` |
@@ -670,6 +671,202 @@ Each round is the shared elaboration round shape (`uuid`, `roundNumber`, `status
 - `acceptanceSummary`: `{ total, required, passed, failed, pending, requiredPassed, requiredFailed, requiredPending }`
 - `proposalUuid`: The task's proposal, or `null` for a Quick Task
 - `ideaUuid`: The Feature a Quick Task is directly linked to, or `null` (always `null` for proposal tasks, whose Feature is reached via the proposal's `inputUuids`)
+
+### chorus_get_task_workflow
+
+**Description**: Read the effective dynamic workflow state for one task from the calling agent's point of view. Publicly registered, with call-time `task:read` capability and project-viewer authorization. The read never persists a task-state repair: a missing or dangling stored workflow status is resolved only for the response.
+
+**Input**:
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| taskUuid | string | Yes | Task UUID |
+
+**Output**: Workflow state JSON including:
+- `coreStatus`, `workflowStatusUuid`, `storedWorkflowStatusUuid`, `workflowStatusResolvedLazily`, and the resolved `workflowStatus` metadata
+- `workflow`: the effective workflow snapshot (statuses, directed transitions, bindings, automation mode/budget, provenance)
+- `activeBinding` and `instructions` for the current workflow status, including logical primary/backup agent UUIDs after instance-pin resolution
+- `actor`: the caller's resolved authority lane (`workflow_agent` or `assignee_agent`), binding role, and whether any transition is currently allowed
+- `automation`: mode, consecutive automated count, budget, and paused state
+- `outgoingTransitions`: every directed edge from the current status with target metadata, automation policy, protected-final flag, caller-specific `allowed`, and `rejectionReason`
+- `allowedTransitions`, `outgoingTransitionCount`, and `explicitTargetRequired` (`true` when more than one outgoing edge exists)
+
+**Example request**:
+
+```json
+{
+  "taskUuid": "7f8a2d64-5d1f-4b59-b694-98f65f4f58de"
+}
+```
+
+**Example response** (truncated; UUIDs are illustrative):
+
+```json
+{
+  "taskUuid": "7f8a2d64-5d1f-4b59-b694-98f65f4f58de",
+  "projectUuid": "6f5358e4-3b6f-4f6d-a4f2-c5f82d26d891",
+  "coreStatus": "to_verify",
+  "workflowStatusUuid": "status-review",
+  "storedWorkflowStatusUuid": "status-review",
+  "workflowStatusResolvedLazily": false,
+  "workflowStatus": {
+    "uuid": "status-review",
+    "key": "review",
+    "label": "Review",
+    "lifecycleCategory": "verification",
+    "enterCoreStatus": "to_verify",
+    "isInitial": false,
+    "isTerminal": false,
+    "sortOrder": 30
+  },
+  "activeBinding": {
+    "uuid": "binding-review",
+    "statusUuid": "status-review",
+    "enabled": true,
+    "primaryAgentUuid": "agent-primary",
+    "primaryAgentInstanceUuid": "instance-primary",
+    "backupAgentUuid": "agent-backup",
+    "backupAgentInstanceUuid": null,
+    "logicalPrimaryAgentUuid": "agent-primary",
+    "logicalBackupAgentUuid": "agent-backup",
+    "instructions": "Review the implementation and move it forward only when the evidence is complete."
+  },
+  "actor": {
+    "actorUuid": "agent-primary",
+    "actorKind": "workflow_agent",
+    "bindingRole": "primary",
+    "assigneeLogicalAgentUuid": "agent-implementer",
+    "canTransition": true
+  },
+  "automation": {
+    "mode": "full_auto",
+    "maxConsecutive": 8,
+    "budget": 8,
+    "consecutiveAutomatedCount": 2,
+    "paused": false,
+    "pausedAt": null
+  },
+  "outgoingTransitions": [
+    {
+      "uuid": "transition-approve",
+      "key": "approve",
+      "label": "Approve",
+      "fromStatusUuid": "status-review",
+      "toStatusUuid": "status-done",
+      "toStatusKey": "done",
+      "toStatusLabel": "Done",
+      "targetLifecycleCategory": "done",
+      "targetCoreStatus": "done",
+      "automationPolicy": "final_completion_allowed",
+      "protectedFinal": true,
+      "allowed": true,
+      "rejectionReason": null
+    },
+    {
+      "uuid": "transition-needs-work",
+      "key": "needs_work",
+      "label": "Needs work",
+      "fromStatusUuid": "status-review",
+      "toStatusUuid": "status-in-progress",
+      "toStatusKey": "in_progress",
+      "toStatusLabel": "In Progress",
+      "targetLifecycleCategory": "in_progress",
+      "targetCoreStatus": "in_progress",
+      "automationPolicy": "manual_only",
+      "protectedFinal": false,
+      "allowed": false,
+      "rejectionReason": "manual_only_transition"
+    }
+  ],
+  "allowedTransitions": [
+    {
+      "uuid": "transition-approve",
+      "key": "approve",
+      "label": "Approve",
+      "fromStatusUuid": "status-review",
+      "toStatusUuid": "status-done",
+      "toStatusKey": "done",
+      "toStatusLabel": "Done",
+      "targetLifecycleCategory": "done",
+      "targetCoreStatus": "done",
+      "automationPolicy": "final_completion_allowed",
+      "protectedFinal": true,
+      "allowed": true,
+      "rejectionReason": null
+    }
+  ],
+  "outgoingTransitionCount": 2,
+  "explicitTargetRequired": true
+}
+```
+
+### chorus_workflow_transition_task
+
+**Description**: Execute one directed dynamic-workflow transition for a task through the scoped workflow authority. Registration requires `task:write`; runtime authorization permits either the active primary/backup workflow-bound logical agent (instance pins resolve to their owning logical agent) or the task assignee through the legacy-compatible lane. The task's `assigneeType`/`assigneeUuid` never changes as a side effect.
+
+**Required Permission**: `task:write`
+
+**Input**:
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| taskUuid | string | Yes | Task UUID |
+| targetStatusUuid | string | No | Target workflow status UUID. Required when the current status has multiple outgoing transitions unless `transitionUuid` is supplied |
+| transitionUuid | string | No | Exact directed transition UUID; useful when multiple edges reach the same target or when the caller wants edge-level selection |
+| expectedWorkflowStatusUuid | string | No | Current workflow status UUID expected by the caller. A mismatch is rejected as `stale_source` |
+| sessionUuid | string | No | Session UUID for sub-agent attribution |
+
+**Output**: Transition result JSON with previous/next workflow and core statuses, transition metadata, automation circuit state, and the formatted task.
+
+**Runtime rules**:
+- The transition must be a configured outgoing edge from the task's current workflow status. Fan-out statuses require an explicit target/edge; the engine never chooses a business path implicitly.
+- Edge automation policy and project automation mode are enforced (`manual_gates`, `agent_handoff`, `full_auto`). `manual_only` edges reject agents.
+- Protected final transitions remain human-gated except in the configured automated-final path. Automated final completion additionally requires every required acceptance criterion to be dev-passed with non-empty evidence and writes `workflow_final_completion_auto` audit.
+- Authorization and validation failures are audited as `workflow_transition_rejected`; state, circuit, task, and audit writes share the transition transaction.
+
+**Example request** — continue from the read above while protecting against a concurrent move:
+
+```json
+{
+  "taskUuid": "7f8a2d64-5d1f-4b59-b694-98f65f4f58de",
+  "targetStatusUuid": "status-done",
+  "transitionUuid": "transition-approve",
+  "expectedWorkflowStatusUuid": "status-review",
+  "sessionUuid": "e34e1dc4-ded2-4a71-b1d8-8ee4546d52f5"
+}
+```
+
+**Example success response** (the embedded `task` object is omitted here for brevity):
+
+```json
+{
+  "ok": true,
+  "taskUuid": "7f8a2d64-5d1f-4b59-b694-98f65f4f58de",
+  "projectUuid": "6f5358e4-3b6f-4f6d-a4f2-c5f82d26d891",
+  "fromWorkflowStatusUuid": "status-review",
+  "toWorkflowStatusUuid": "status-done",
+  "transitionUuid": "transition-approve",
+  "transitionKey": "approve",
+  "fromCoreStatus": "to_verify",
+  "toCoreStatus": "done",
+  "coreStatusChanged": true,
+  "automation": {
+    "automated": true,
+    "consecutiveAutomatedCount": 3,
+    "budget": 8,
+    "paused": false,
+    "reset": false
+  }
+}
+```
+
+**Example tool error** when the board or another agent moved first:
+
+```json
+{
+  "error": "Task workflow status changed before the transition was executed",
+  "code": "stale_source",
+  "details": null
+}
+```
 
 ### chorus_get_activity
 

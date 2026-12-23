@@ -15,6 +15,7 @@ import type { AuthContext } from "@/types/auth";
 import { createDocumentFromProposal } from "./document.service";
 import { createTasksFromProposal } from "./task.service";
 import * as documentWorkflowService from "./document-workflow.service";
+import { projectCoreStatusChangeIntoWorkflow } from "./workflow-projection.service";
 import { ApiError } from "@/lib/api-handler";
 import {
   DOCUMENT_TYPE_KEY_REGEX,
@@ -1650,7 +1651,7 @@ export async function revokeProposal(
   const [tasksToClose, docsToDelete] = await Promise.all([
     prisma.task.findMany({
       where: { proposalUuid: proposal.uuid, status: { not: "closed" } },
-      select: { uuid: true, title: true },
+      select: { uuid: true, title: true, projectUuid: true, status: true },
     }),
     prisma.document.findMany({
       where: { proposalUuid: proposal.uuid },
@@ -1662,6 +1663,9 @@ export async function revokeProposal(
   const deletedDocuments = docsToDelete.map((d) => ({ uuid: d.uuid, title: d.title }));
 
   // 3. Execute all cleanup within a transaction
+  // Collected inside the transaction; fired after commit (listeners read
+  // through the global Prisma client).
+  const projectionPublishers: Array<() => void> = [];
   const txResult = await prisma.$transaction(async (tx) => {
     const taskUuids = closedTasks.map((t) => t.uuid);
     const docUuids = deletedDocuments.map((d) => d.uuid);
@@ -1696,6 +1700,25 @@ export async function revokeProposal(
         where: { proposalUuid: proposal.uuid },
         data: { status: "closed" },
       });
+
+      // FR-4: revocation is a legacy status mutator — project every closed
+      // task's core transition back into the workflow board (closed maps to
+      // the done column via the lifecycle-category fallback) so the canonical
+      // 'workflow_status_entered' activity is emitted instead of the board
+      // silently drifting behind Task.status. The pre-transaction read may be
+      // slightly stale under concurrency; that only affects the audit fields.
+      for (const t of tasksToClose) {
+        const projection = await projectCoreStatusChangeIntoWorkflow(tx, {
+          companyUuid,
+          projectUuid: t.projectUuid,
+          taskUuid: t.uuid,
+          fromCoreStatus: t.status,
+          toCoreStatus: "closed",
+          actorType,
+          actorUuid: revokedByUuid,
+        });
+        if (projection.publish) projectionPublishers.push(projection.publish);
+      }
     }
 
     let cancelledRuns: Array<{ uuid: string; companyUuid: string; projectUuid: string; documentUuid: string }> = [];
@@ -1749,6 +1772,10 @@ export async function revokeProposal(
 
     return { cancelledRuns, runRevisionWake };
   }, { timeout: 15000 });
+
+  // Post-commit: workflow-projection wake activities for closed tasks, then
+  // the usual proposal/document-workflow fan-out.
+  for (const publish of projectionPublishers) publish();
 
   eventBus.emitChange({ companyUuid: proposal.companyUuid, projectUuid: proposal.projectUuid, entityType: "proposal", entityUuid: proposalUuid, action: "updated" });
 

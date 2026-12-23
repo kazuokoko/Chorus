@@ -12,3 +12,7 @@ export * as activityService from "./activity.service";
 export * as assignmentService from "./assignment.service";
 export * as elaborationService from "./elaboration.service";
 export * as referenceArtifactService from "./reference-artifact.service";
+export * as workflowService from "./workflow.service";
+export * as workflowTemplateService from "./workflow-template.service";
+export * as workflowTransitionService from "./workflow-transition.service";
+export * as workflowProjectionService from "./workflow-projection.service";

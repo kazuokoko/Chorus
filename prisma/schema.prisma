@@ -49,6 +49,12 @@ model Company {
   documentVersions           DocumentVersion[]
   documentWorkflowRuns       DocumentWorkflowRun[]
   projectDocumentTypes       ProjectDocumentType[]
+  workflowTemplates          WorkflowTemplate[]
+  workflowStatuses           WorkflowStatus[]
+  workflowTransitions        WorkflowTransition[]
+  projectWorkflowConfigs     ProjectWorkflowConfig[]
+  workflowStatusAgentBindings WorkflowStatusAgentBinding[]
+  workflowAutomationCircuits WorkflowAutomationCircuit[]
 }
 
 // User (human, OIDC login)
@@ -331,6 +337,8 @@ model Project {
   members              ProjectMember[]
   documentVersions     DocumentVersion[]
   documentWorkflowRuns DocumentWorkflowRun[]
+  workflowConfig       ProjectWorkflowConfig[]
+  workflowAgentBindings WorkflowStatusAgentBinding[]
 
   // DEPRECATED (kept for backwards compatibility — do not drop in this phase;
   // no new migration). Document-first is always available according to the
@@ -587,6 +595,9 @@ model Task {
   cwdHost                 String? // Host anchor for a discovered runtime cwd assignment
   runtimeCwd              String? // Runtime cwd executed through any online connection on cwdHost
   assignedAt              DateTime? // Assignment timestamp
+  // Workflow state plane: canonical business/board state (nullable until
+  // backfilled/lazily resolved). Task.status remains the core lifecycle.
+  workflowStatusUuid      String?
   assignedByType          String? // user | agent (explicit assignment provenance)
   assignedByUuid          String? // User or Agent UUID (polymorphic provenance)
   proposalUuid            String? // Source Proposal UUID (traceable, optional)
@@ -601,6 +612,7 @@ model Task {
   sessionCheckins         SessionTaskCheckin[]
   // Structured acceptance criteria (independent table)
   acceptanceCriteriaItems AcceptanceCriterion[]
+  automationCircuit       WorkflowAutomationCircuit?
 
   @@index([companyUuid])
   @@index([projectUuid])
@@ -608,6 +620,7 @@ model Task {
   @@index([ideaUuid])
   @@index([assigneeUuid])
   @@index([status])
+  @@index([workflowStatusUuid])
 }
 
 // Task dependency (DAG edge)
@@ -1324,4 +1337,156 @@ model ElaborationQuestion {
 
   @@unique([roundUuid, questionId])
   @@index([roundUuid])
+}
+
+// ===== Workflow engine persistence (Jira-like workflow feature) =====
+// All rows are company-scoped and UUID-first. Task.status remains the fixed
+// core lifecycle; the workflow plane is layered on top through
+// Task.workflowStatusUuid. See Tech Design — Workflow engine and agent
+// automation (proposal c1b5da34-8c87-4477-8d4a-0dbde7408e39).
+
+// Company-level reusable workflow template.
+model WorkflowTemplate {
+  id           Int       @id @default(autoincrement())
+  uuid         String    @unique @default(uuid())
+  companyUuid  String
+  company      Company   @relation(fields: [companyUuid], references: [uuid])
+  name         String
+  description  String?
+  isDefault    Boolean   @default(false)
+  // Monotonically incremented whenever template content changes.
+  revision     Int       @default(1)
+  createdByUuid String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([companyUuid])
+}
+
+// Persisted workflow status owned either by a template (scopeType="template",
+// scopeUuid=WorkflowTemplate.uuid) or by a project workflow (scopeType="project",
+// scopeUuid=Project.uuid).
+model WorkflowStatus {
+  id               Int       @id @default(autoincrement())
+  uuid             String    @unique @default(uuid())
+  companyUuid      String
+  company          Company   @relation(fields: [companyUuid], references: [uuid])
+  scopeType        String // template | project
+  scopeUuid        String
+  // Immutable lowercase machine key, unique within scope.
+  key              String
+  label            String
+  description      String?
+  color            String?
+  icon             String?
+  sortOrder        Int       @default(0)
+  // Compatibility metadata: todo | in_progress | verification | done | closed
+  lifecycleCategory String
+  // Optional exact core status applied when entering this workflow status.
+  enterCoreStatus  String? // open | assigned | in_progress | to_verify | done | closed
+  isInitial        Boolean   @default(false)
+  isTerminal       Boolean   @default(false)
+  // Protects migrated default rows from destructive deletion without migration.
+  isSystemSeeded   Boolean   @default(false)
+  archivedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([scopeType, scopeUuid, key], map: "WorkflowStatus_scopeType_scopeUuid_key_key")
+  @@index([companyUuid])
+  @@index([scopeType, scopeUuid])
+}
+
+// Directed edge in the workflow graph, owned by the same scope as its statuses.
+model WorkflowTransition {
+  id              Int       @id @default(autoincrement())
+  uuid            String    @unique @default(uuid())
+  companyUuid     String
+  company         Company   @relation(fields: [companyUuid], references: [uuid])
+  scopeType       String // template | project
+  scopeUuid       String
+  key             String
+  label           String?
+  fromStatusUuid  String
+  toStatusUuid    String
+  sortOrder       Int       @default(0)
+  // inherit | agent_allowed | manual_only | final_completion_allowed
+  automationPolicy String   @default("inherit")
+  createdByUuid   String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([scopeType, scopeUuid, fromStatusUuid, toStatusUuid], map: "WorkflowTransition_scopeType_scopeUuid_fromStatusUuid_toSta")
+  @@index([companyUuid])
+  @@index([scopeType, scopeUuid])
+  @@index([fromStatusUuid])
+  @@index([toStatusUuid])
+}
+
+// Project inheritance/override state plus automation safety limits.
+model ProjectWorkflowConfig {
+  id                        Int       @id @default(autoincrement())
+  uuid                      String    @unique @default(uuid())
+  companyUuid               String
+  company                   Company   @relation(fields: [companyUuid], references: [uuid])
+  projectUuid               String    @unique
+  project                   Project   @relation(fields: [projectUuid], references: [uuid], onDelete: Cascade)
+  templateUuid              String?
+  // inherit: read live from template. override: project-local copy.
+  mode                      String    @default("inherit")
+  // Template revision captured when the override was materialized.
+  templateRevisionAtOverride Int?
+  // manual_gates | agent_handoff | full_auto
+  automationMode            String    @default("manual_gates")
+  // Automation safety limit: max consecutive automated transitions per task
+  // before the circuit pauses automation. Configurable 1-20, never disabled.
+  automationMaxConsecutive  Int       @default(8)
+  createdByUuid             String?
+  createdAt                 DateTime  @default(now())
+  updatedAt                 DateTime  @updatedAt
+
+  @@index([companyUuid])
+}
+
+// Agent automation binding for a workflow status (project-scoped only in v1).
+model WorkflowStatusAgentBinding {
+  id                        Int       @id @default(autoincrement())
+  uuid                      String    @unique @default(uuid())
+  companyUuid               String
+  company                   Company   @relation(fields: [companyUuid], references: [uuid])
+  projectUuid               String
+  project                   Project   @relation(fields: [projectUuid], references: [uuid], onDelete: Cascade)
+  statusUuid                String
+  primaryAgentUuid          String?
+  primaryAgentInstanceUuid  String?
+  backupAgentUuid           String?
+  backupAgentInstanceUuid   String?
+  instructions              String?
+  enabled                   Boolean   @default(true)
+  createdAt                 DateTime  @default(now())
+  updatedAt                 DateTime  @updatedAt
+
+  @@unique([projectUuid, statusUuid])
+  @@index([companyUuid])
+  @@index([statusUuid])
+}
+
+// Per-task automation circuit-breaker state. Exactly one row per task;
+// makes loop protection deterministic rather than prompt-only.
+model WorkflowAutomationCircuit {
+  id                          Int       @id @default(autoincrement())
+  uuid                        String    @unique @default(uuid())
+  companyUuid                 String
+  company                     Company   @relation(fields: [companyUuid], references: [uuid])
+  taskUuid                    String    @unique
+  task                        Task      @relation(fields: [taskUuid], references: [uuid], onDelete: Cascade)
+  // Consecutive automated transitions since the last human/manual reset.
+  consecutiveAutomatedCount   Int       @default(0)
+  pausedAt                    DateTime?
+  // Idempotency key of the last processed status-entry event.
+  lastEntryEventKey           String?
+  createdAt                   DateTime  @default(now())
+  updatedAt                   DateTime  @updatedAt
+
+  @@index([companyUuid])
 }

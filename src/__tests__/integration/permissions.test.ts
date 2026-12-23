@@ -319,6 +319,15 @@ const PM_AGENT_ADDED_IN_0_14_0 = [
   "chorus_remove_reference",
 ];
 
+// jira-like-workflow-agent (unreleased, post-0.27.0): chorus_workflow_transition_task
+// is task:write-gated — developer_agent, pm_agent and admin_agent all carry
+// task:write, so it appears in all three visibility sets. The companion read
+// tool chorus_get_task_workflow is public-registered with a call-time
+// task:read capability check, so it never surfaces in this gated enumeration.
+const WORKFLOW_AGENT_TASK_WRITE_ADDITIONS = [
+  "chorus_workflow_transition_task",
+];
+
 // ===== Shared beforeEach =====
 
 beforeEach(() => {
@@ -385,13 +394,14 @@ describe("Scenario 1: custom permissions agent end-to-end (AC1)", () => {
   });
 
   it("MCP tools/list shows exactly the tools gated by the custom permission set", () => {
-    // Under customPermissions the only matches in the permission map are the 5
-    // developer.ts tools (gated on task:write). idea:read and task:read point
+    // Under customPermissions the only matches in the permission map are the
+    // developer.ts tools (gated on task:write) — the 0.6.x five plus the
+    // jira-workflow transition tool. idea:read and task:read point
     // at public.ts tools which aren't gated via registerPermissionedTool, so
     // they don't surface here — they're always visible to any authenticated agent.
     const auth = makeAgentAuth(customPermissions);
     const tools = enumerateGatedMcpTools(auth);
-    expect(tools).toEqual(new Set(OLD_DEVELOPER_TOOLS));
+    expect(tools).toEqual(new Set([...OLD_DEVELOPER_TOOLS, ...WORKFLOW_AGENT_TASK_WRITE_ADDITIONS]));
   });
 
   it("MCP tools/list must NOT expose pm-write / admin / proposal-read tools", () => {
@@ -472,10 +482,10 @@ describe("Scenario 1: custom permissions agent end-to-end (AC1)", () => {
 // ============================================================
 
 describe("Scenario 2: preset parity with 0.6.x baseline (AC2)", () => {
-  it("developer_agent preset registers exactly the 0.6.x developer tool set", () => {
+  it("developer_agent preset registers exactly the 0.6.x developer tool set plus the jira-workflow transition tool", () => {
     const auth = makeAgentAuth([...ROLE_PRESETS.developer_agent], ["developer_agent"]);
     const tools = enumerateGatedMcpTools(auth);
-    expect(tools).toEqual(new Set(OLD_DEVELOPER_TOOLS));
+    expect(tools).toEqual(new Set([...OLD_DEVELOPER_TOOLS, ...WORKFLOW_AGENT_TASK_WRITE_ADDITIONS]));
   });
 
   it("admin_agent preset registers exactly the 0.6.x admin ∪ pm ∪ developer tool set plus 0.9.0 chorus_create_report and 0.9.4 chorus_pm_validate_elaboration", () => {
@@ -506,6 +516,8 @@ describe("Scenario 2: preset parity with 0.6.x baseline (AC2)", () => {
       "chorus_pm_create_document_type",
       "chorus_pm_update_document_type",
       "chorus_pm_delete_document_type",
+      // jira-like-workflow-agent: task:write-gated transition execution.
+      ...WORKFLOW_AGENT_TASK_WRITE_ADDITIONS,
     ]);
     expect(tools).toEqual(expected);
   });
@@ -541,6 +553,7 @@ describe("Scenario 2: preset parity with 0.6.x baseline (AC2)", () => {
       "chorus_pm_create_document_type",
       "chorus_pm_update_document_type",
       "chorus_pm_delete_document_type",
+      ...WORKFLOW_AGENT_TASK_WRITE_ADDITIONS,
     ].sort());
   });
 

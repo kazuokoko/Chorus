@@ -583,6 +583,26 @@ function buildPromptBody(n) {
     case "idea_creation_requested":
     case "research_requested":
       return buildOperationPrompt(n);
+    case "workflow_status_entered": {
+      const details =
+        typeof n.message === "string" && n.message.trim()
+          ? `\n\nWorkflow context:\n${n.message.trim()}`
+          : "";
+      return (
+        `[Chorus] Task '${n.entityTitle}' entered a workflow-bound column ` +
+        `(taskUuid: ${n.entityUuid}, projectUuid: ${n.projectUuid}).` +
+        `${details}\n\n` +
+        `This is a TRIGGER-ONLY workflow wake: you are NOT the task assignee and you MUST NOT ` +
+        `change Task.assigneeType or Task.assigneeUuid (do not claim or reassign the task).\n` +
+        `Next steps:\n` +
+        `1. Inspect the task and its workflow state with chorus_get_task and chorus_get_task_workflow.\n` +
+        `2. Follow the column instructions above to perform the work for this column.\n` +
+        `3. When complete, move the task along an allowed outgoing transition using ` +
+        `chorus_workflow_transition_task (do not exceed the automation budget).\n` +
+        `4. If you are blocked or cannot proceed, post a comment with chorus_add_comment explaining ` +
+        `the blocker and end your turn.\n${mentionGuidance(n, "task")}`
+      );
+    }
     default:
       return null;
   }
@@ -655,4 +675,5 @@ export const WAKE_ACTIONS = new Set([
   "document_workflow_proposal_revoked",
   "document_workflow_proposal_closed",
   "document_workflow_implementation_started",
+  "workflow_status_entered",
 ]);

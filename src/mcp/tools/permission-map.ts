@@ -83,6 +83,7 @@ export const TOOL_PERMISSIONS = {
   chorus_submit_for_verify: "task:write",
   chorus_report_criteria_self_check: "task:write",
   chorus_report_work: "task:write",
+  chorus_workflow_transition_task: "task:write",
 
   // ===== admin.ts =====
   // Project write (includes Project and ProjectGroup mutations per §2.3)
@@ -130,6 +131,7 @@ export const TOOL_READ_PERMISSIONS: Record<string, Permission> = {
   chorus_get_available_ideas: "idea:read",
   chorus_get_elaboration: "idea:read",
   chorus_get_task: "task:read",
+  chorus_get_task_workflow: "task:read",
   chorus_list_tasks: "task:read",
   chorus_get_available_tasks: "task:read",
   chorus_get_unblocked_tasks: "task:read",
@@ -163,6 +165,8 @@ export const TOOL_PROJECT_ACCESS_OVERRIDES = {
   chorus_get_document_workflow_elaboration: { scope: "resource", required: "viewer" },
   chorus_get_activity: { scope: "resource", required: "viewer" },
   chorus_get_task: { scope: "resource", required: "viewer" },
+  chorus_get_task_workflow: { scope: "resource", required: "viewer" },
+  chorus_workflow_transition_task: { scope: "resource", required: "viewer" },
   chorus_list_tasks: { scope: "resource", required: "viewer" },
   chorus_get_proposals: { scope: "resource", required: "viewer" },
   chorus_get_available_ideas: { scope: "resource", required: "viewer" },

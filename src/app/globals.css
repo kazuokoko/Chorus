@@ -185,6 +185,17 @@
   background-color: var(--swatch-dark);
 }
 
+/* Workflow-template settings status color dot. Status colors are user-chosen
+   data-driven hexes, so they arrive inline as CSS vars; the dark variant is a
+   computed same-hue lift (see workflow-template-settings.tsx) because inline
+   styles carry no `dark:`. */
+.wf-status-swatch {
+  background-color: var(--swatch);
+}
+.dark .wf-status-swatch {
+  background-color: var(--swatch-dark);
+}
+
 /* Streamdown code block fixes - Tailwind @source can't extract all classes from streamdown chunks */
 /* Shiki syntax highlighting token colors */
 pre code span[style*="--sdm-c"] {

@@ -24,6 +24,7 @@ import * as documentService from "@/services/document.service";
 import * as documentTypeService from "@/services/document-type.service";
 import * as documentWorkflowService from "@/services/document-workflow.service";
 import * as taskService from "@/services/task.service";
+import { getTaskWorkflowForActor } from "@/services/workflow-agent.service";
 import * as proposalService from "@/services/proposal.service";
 import * as referenceArtifactService from "@/services/reference-artifact.service";
 import { REFERENCE_TYPES } from "@/services/reference-artifact.service";
@@ -43,6 +44,7 @@ import * as checkinService from "@/services/checkin.service";
 import { getProjectAgentTeam } from "@/services/project-agent-team.service";
 import { registerPermissionedTool } from "./register-helpers";
 import { isAssignmentOwnedByActor } from "@/lib/uuid-resolver";
+import { hasPermission } from "@/lib/auth";
 import { ApiError } from "@/lib/api-handler";
 import {
   ACCEPTANCE_CRITERIA_REQUIRED_MESSAGE,
@@ -495,6 +497,37 @@ export function registerPublicTools(server: McpServer, auth: AgentAuthContext) {
       return {
         content: [{ type: "text", text: JSON.stringify({ ...task, references }, null, 2) }],
       };
+    }
+  );
+
+  // chorus_get_task_workflow - Agent-facing workflow state and caller-specific transition authority
+  server.registerTool(
+    "chorus_get_task_workflow",
+    {
+      description: "Get a task's effective workflow, current workflow/core state, active binding/instructions, automation budget state, and caller-specific allowed outgoing transitions. Publicly registered; call-time task:read capability and project viewer access are enforced.",
+      inputSchema: z.object({
+        taskUuid: z.string().describe("Task UUID"),
+      }),
+    },
+    async ({ taskUuid }) => {
+      if (!hasPermission(auth, "task:read")) {
+        return { content: [{ type: "text", text: "Missing agent capability: task:read" }], isError: true };
+      }
+      try {
+        const workflow = await getTaskWorkflowForActor({
+          companyUuid: auth.companyUuid,
+          taskUuid,
+          actor: { type: "agent", uuid: auth.actorUuid },
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify(workflow, null, 2) }],
+        };
+      } catch (error) {
+        if (error instanceof ApiError) {
+          return { content: [{ type: "text", text: error.message }], isError: true };
+        }
+        throw error;
+      }
     }
   );
 

@@ -10,8 +10,26 @@ import { resolveAssigneeAgentUuid } from "@/lib/uuid-resolver";
 import { filterRecipientsByProjectAccess } from "./project-access.service";
 import logger from "@/lib/logger";
 import { getIdeaTeamOrchestrators } from "./idea-team.service";
+import { listConnectionsForAgent } from "./daemon-connection.service";
 
 const nlLogger = logger.child({ module: "notification-listener" });
+
+const MAX_SEEN_WORKFLOW_ENTRY_KEYS = 2000;
+const seenWorkflowEntryKeys = new Set<string>();
+
+export function resetWorkflowStatusEntryDedupForTests(): void {
+  seenWorkflowEntryKeys.clear();
+}
+
+function markWorkflowEntrySeen(entryEventKey: string): boolean {
+  if (seenWorkflowEntryKeys.has(entryEventKey)) return false;
+  if (seenWorkflowEntryKeys.size >= MAX_SEEN_WORKFLOW_ENTRY_KEYS) {
+    const oldest = seenWorkflowEntryKeys.values().next().value;
+    if (oldest !== undefined) seenWorkflowEntryKeys.delete(oldest);
+  }
+  seenWorkflowEntryKeys.add(entryEventKey);
+  return true;
+}
 
 // Map (action, targetType) → notification type
 // The activity action names from MCP tools are bare (e.g., "assigned", "submitted")
@@ -61,6 +79,7 @@ function resolveNotificationType(action: string, targetType: string): string | n
     "idea:elaboration_resolved": "elaboration_answered",
     "idea:elaboration_skipped": "elaboration_answered",
     "idea:report_created": "report_created",
+    "task:workflow_status_entered": "workflow_status_entered",
   };
   return mapping[key] ?? null;
 }
@@ -693,8 +712,271 @@ function buildMessage(
       return `${actorName} cancelled document workflow "${entityTitle}"`;
     case "document_workflow_done":
       return `Document workflow "${entityTitle}" is done`;
+    case "workflow_status_entered":
+      return buildWorkflowStatusEnteredMessage(entityTitle, v, "primary");
     default:
       return `${actorName} performed an action on "${entityTitle}"`;
+  }
+}
+
+interface WorkflowBindingPayload {
+  uuid?: string | null;
+  enabled?: boolean;
+  primaryAgentUuid?: string | null;
+  primaryAgentInstanceUuid?: string | null;
+  backupAgentUuid?: string | null;
+  backupAgentInstanceUuid?: string | null;
+  instructions?: string | null;
+}
+
+interface ResolvedWorkflowTarget {
+  role: "primary" | "backup";
+  agentUuid: string;
+  pinned: boolean;
+  pinnedHost: string | null;
+  pinnedCwd: string | null;
+}
+
+function buildWorkflowStatusEnteredMessage(
+  entityTitle: string,
+  v: Record<string, unknown>,
+  role: "primary" | "backup",
+): string {
+  const toLabel =
+    typeof v.toWorkflowStatusLabel === "string" && v.toWorkflowStatusLabel
+      ? v.toWorkflowStatusLabel
+      : typeof v.toWorkflowStatusKey === "string" && v.toWorkflowStatusKey
+        ? v.toWorkflowStatusKey
+        : "workflow status";
+  const toKey = typeof v.toWorkflowStatusKey === "string" ? v.toWorkflowStatusKey : "";
+  const toUuid = typeof v.toWorkflowStatusUuid === "string" ? v.toWorkflowStatusUuid : "";
+  const fromLabel =
+    typeof v.fromWorkflowStatusLabel === "string" && v.fromWorkflowStatusLabel
+      ? v.fromWorkflowStatusLabel
+      : typeof v.fromWorkflowStatusKey === "string" && v.fromWorkflowStatusKey
+        ? v.fromWorkflowStatusKey
+        : "previous status";
+  const fromKey = typeof v.fromWorkflowStatusKey === "string" ? v.fromWorkflowStatusKey : "";
+  const transitionLabel =
+    typeof v.transitionLabel === "string" && v.transitionLabel
+      ? v.transitionLabel
+      : typeof v.transitionKey === "string" && v.transitionKey
+        ? v.transitionKey
+        : "transition";
+  const transitionKey = typeof v.transitionKey === "string" ? v.transitionKey : "";
+  const instructions =
+    typeof v.instructions === "string" && v.instructions.trim()
+      ? v.instructions.trim()
+      : "(none)";
+  const budgetCount = typeof v.automationBudgetCount === "number" ? v.automationBudgetCount : 0;
+  const budgetMax = typeof v.automationMaxConsecutive === "number" ? v.automationMaxConsecutive : 8;
+  const paused = v.automationPaused === true;
+  const outgoing = Array.isArray(v.outgoingTransitions)
+    ? (v.outgoingTransitions as Array<Record<string, unknown>>)
+        .map((t) => {
+          const tKey = typeof t.key === "string" ? t.key : "";
+          const destLabel =
+            typeof t.toStatusLabel === "string" && t.toStatusLabel
+              ? t.toStatusLabel
+              : typeof t.toStatusKey === "string"
+                ? t.toStatusKey
+                : String(t.toStatusUuid ?? "");
+          const destUuid = typeof t.toStatusUuid === "string" ? t.toStatusUuid : "";
+          const policy = typeof t.automationPolicy === "string" ? t.automationPolicy : "inherit";
+          return `${tKey || destLabel} -> ${destLabel} (targetStatusUuid: ${destUuid}, policy: ${policy})`;
+        })
+        .join("; ")
+    : "";
+
+  return [
+    `Task "${entityTitle}" entered workflow status "${toLabel}"${toKey ? ` (${toKey}` : ""}${toUuid ? `, statusUuid: ${toUuid}` : ""}${toKey ? ")" : ""} from "${fromLabel}"${fromKey ? ` (${fromKey})` : ""} via "${transitionLabel}"${transitionKey ? ` (${transitionKey})` : ""}.`,
+    `Recipient role: ${role}.`,
+    `Automation budget: ${budgetCount}/${budgetMax}${paused ? " (PAUSED)" : ""}.`,
+    `Column instructions: ${instructions}`,
+    `Allowed outgoing transitions: ${outgoing || "(none)"}`,
+  ].join("\n");
+}
+
+async function resolveBindingTarget(
+  companyUuid: string,
+  role: "primary" | "backup",
+  agentUuid: string | null | undefined,
+  instanceUuid: string | null | undefined,
+): Promise<ResolvedWorkflowTarget | null> {
+  if (instanceUuid) {
+    const instance = await prisma.agentInstance?.findFirst?.({
+      where: { companyUuid, uuid: instanceUuid },
+      select: { agentUuid: true, host: true, cwd: true },
+    });
+    if (!instance?.agentUuid) return null;
+    return {
+      role,
+      agentUuid: instance.agentUuid,
+      pinned: true,
+      pinnedHost: instance.host ?? "",
+      pinnedCwd: instance.cwd ?? null,
+    };
+  }
+  if (agentUuid) {
+    return {
+      role,
+      agentUuid,
+      pinned: false,
+      pinnedHost: null,
+      pinnedCwd: null,
+    };
+  }
+  return null;
+}
+
+async function isWorkflowTargetOnline(
+  companyUuid: string,
+  target: ResolvedWorkflowTarget,
+): Promise<boolean> {
+  const connections = await listConnectionsForAgent(companyUuid, target.agentUuid);
+  if (target.pinned) {
+    return connections.some(
+      (c) =>
+        c.host === (target.pinnedHost ?? "") &&
+        c.cwd === (target.pinnedCwd ?? null) &&
+        c.effectiveStatus === "online",
+    );
+  }
+  return connections.some((c) => c.effectiveStatus === "online");
+}
+
+async function handleWorkflowStatusEnteredActivity(event: ActivityEvent): Promise<void> {
+  if (!event.value || typeof event.value !== "object") {
+    nlLogger.warn({ eventUuid: event.uuid }, "Ignoring workflow_status_entered with invalid payload");
+    return;
+  }
+  const value = event.value as Record<string, unknown>;
+  const toStatusUuid = typeof value.toWorkflowStatusUuid === "string" ? value.toWorkflowStatusUuid : "";
+  const entryEventKey = typeof value.entryEventKey === "string" ? value.entryEventKey : "";
+  if (!toStatusUuid || !entryEventKey) {
+    nlLogger.warn({ eventUuid: event.uuid }, "Ignoring workflow_status_entered missing status/entryEventKey");
+    return;
+  }
+
+  if (value.automationPaused === true || value.stalledOutcome === "automation_paused") {
+    return;
+  }
+
+  if (!markWorkflowEntrySeen(entryEventKey)) {
+    return;
+  }
+
+  try {
+    let binding: WorkflowBindingPayload | null =
+      value.binding && typeof value.binding === "object"
+        ? (value.binding as WorkflowBindingPayload)
+        : null;
+    if (!binding) {
+      binding =
+        (await prisma.workflowStatusAgentBinding?.findFirst?.({
+          where: {
+            companyUuid: event.companyUuid,
+            projectUuid: event.projectUuid,
+            statusUuid: toStatusUuid,
+          },
+        })) ?? null;
+    }
+    if (!binding || binding.enabled === false) return;
+
+    const [primary, backup] = await Promise.all([
+      resolveBindingTarget(
+        event.companyUuid,
+        "primary",
+        binding.primaryAgentUuid,
+        binding.primaryAgentInstanceUuid,
+      ),
+      resolveBindingTarget(
+        event.companyUuid,
+        "backup",
+        binding.backupAgentUuid,
+        binding.backupAgentInstanceUuid,
+      ),
+    ]);
+
+    const rawTargets = [primary, backup].filter((t): t is ResolvedWorkflowTarget => t !== null);
+    if (rawTargets.length === 0) return;
+
+    const accessible = await filterRecipientsByProjectAccess(
+      event.companyUuid,
+      event.projectUuid,
+      rawTargets.map((t) => ({ type: "agent", uuid: t.agentUuid })),
+    );
+    const allowedAgentUuids = new Set(accessible.map((r) => r.uuid));
+    // FR-7: entering an agent-bound status intentionally re-triggers the
+    // bound agent — including the very agent that performed the transition.
+    // Self-exclusion here would silently drop wakes (e.g. an agent moving its
+    // own task into a bound column and never being notified). Loop risk is
+    // bounded by the FR-13 automation circuit, which BOTH lanes now share:
+    // transition-lane entries with actorKind 'workflow_agent' and agent-driven
+    // legacy projection entries (actorType 'agent') entering an agent-bound
+    // column consume the same per-task budget (moves into unbound columns
+    // never trigger automation and never count), so once the budget is
+    // reached the projection lane records automationPaused and this
+    // handler's early return above
+    // suppresses further wakes until an explicit human/editor recovery.
+    const eligible = rawTargets.filter((t) => allowedAgentUuids.has(t.agentUuid));
+
+    const eligiblePrimary = eligible.find((t) => t.role === "primary") ?? null;
+    const eligibleBackup = eligible.find((t) => t.role === "backup") ?? null;
+    const selectedTargets: ResolvedWorkflowTarget[] = [];
+
+    if (eligiblePrimary) {
+      selectedTargets.push(eligiblePrimary);
+      const primaryOnline = await isWorkflowTargetOnline(event.companyUuid, eligiblePrimary);
+      if (!primaryOnline && eligibleBackup) {
+        const sameExactTarget =
+          eligibleBackup.agentUuid === eligiblePrimary.agentUuid &&
+          eligibleBackup.pinned === eligiblePrimary.pinned &&
+          eligibleBackup.pinnedHost === eligiblePrimary.pinnedHost &&
+          eligibleBackup.pinnedCwd === eligiblePrimary.pinnedCwd;
+        if (!sameExactTarget) {
+          selectedTargets.push(eligibleBackup);
+        }
+      }
+    } else if (eligibleBackup) {
+      selectedTargets.push(eligibleBackup);
+    }
+
+    if (selectedTargets.length === 0) return;
+
+    const [entityTitle, actorName, projectName] = await Promise.all([
+      resolveEntityTitle(event.targetType, event.targetUuid),
+      resolveActorName(event.actorType, event.actorUuid),
+      resolveProjectName(event.companyUuid, event.projectUuid),
+    ]);
+
+    const valueWithInstructions =
+      typeof value.instructions === "string"
+        ? value
+        : { ...value, instructions: binding.instructions ?? null };
+
+    const notifications: NotificationCreateParams[] = selectedTargets.map((target) => ({
+      companyUuid: event.companyUuid,
+      projectUuid: event.projectUuid,
+      recipientType: "agent",
+      recipientUuid: target.agentUuid,
+      entityType: event.targetType,
+      entityUuid: event.targetUuid,
+      entityTitle,
+      projectName,
+      action: "workflow_status_entered",
+      message: buildWorkflowStatusEnteredMessage(entityTitle, valueWithInstructions, target.role),
+      actorType: event.actorType,
+      actorUuid: event.actorUuid,
+      actorName,
+      workflowPinned: target.pinned,
+      pinnedHost: target.pinnedHost,
+      pinnedCwd: target.pinnedCwd,
+    }));
+
+    await notificationService.createBatch(notifications);
+  } catch (error) {
+    nlLogger.error({ err: error, eventUuid: event.uuid }, "Failed to process workflow_status_entered activity");
   }
 }
 
@@ -814,6 +1096,10 @@ export async function handleActivity(event: ActivityEvent): Promise<void> {
   await notifyIdeaTeamHandoff(event);
   const notificationType = resolveNotificationType(event.action, event.targetType);
   if (!notificationType) return; // Not a notifiable action
+  if (notificationType === "workflow_status_entered") {
+    await handleWorkflowStatusEnteredActivity(event);
+    return;
+  }
 
   try {
     // Resolve context in parallel
@@ -930,13 +1216,46 @@ export async function handleActivity(event: ActivityEvent): Promise<void> {
   }
 }
 
+const pendingActivityHandlers = new Set<Promise<void>>();
+
+/**
+ * Wait until every locally queued activity notification handler has settled,
+ * including handlers enqueued recursively while earlier ones settle. / Chờ
+ * toàn bộ handler notification của activity đang xếp hàng local settle xong,
+ * kể cả handler được enqueue đệ quy trong lúc handler trước đang settle.
+ *
+ * Exported for real-database integration tests, which must not close their
+ * database pool while the intentionally fire-and-forget listener is still
+ * using it. Production request paths do not await the listener. / Export cho
+ * integration test dùng database thật vì test không được đóng pool khi listener
+ * fire-and-forget vẫn đang dùng pool; request path production không await listener.
+ *
+ * @returns Resolves after the listener is locally idle; handler failures are
+ *   already logged and swallowed by `handleActivity`. / Resolve sau khi listener
+ *   idle local; lỗi handler đã được `handleActivity` log và nuốt.
+ */
+export async function waitForNotificationListenerIdleForTests(): Promise<void> {
+  while (pendingActivityHandlers.size > 0) {
+    await Promise.allSettled([...pendingActivityHandlers]);
+  }
+}
+
 // Subscribe to activity events
 eventBus.on("activity", (event: ActivityEvent & { _remote?: boolean }) => {
   // Skip events relayed from other instances via Redis — the originating
   // instance already created notifications, so processing again would duplicate.
   if (event._remote) return;
-  // Fire-and-forget — don't block the activity creation flow
-  handleActivity(event);
+  // Fire-and-forget — don't block the activity creation flow. Keep a test-only
+  // settlement handle so integration tests can quiesce the listener before
+  // tearing down their database instead of racing asynchronous notification work.
+  const pending = handleActivity(event);
+  pendingActivityHandlers.add(pending);
+  const forget = () => {
+    pendingActivityHandlers.delete(pending);
+  };
+  // Handle fulfillment and rejection in place: unlike `.finally()`, this never
+  // creates a second rejected promise just because the handler itself failed.
+  void pending.then(forget, forget);
 });
 
 nlLogger.info("Subscribed to activity events");

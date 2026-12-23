@@ -18,6 +18,7 @@ import {
   type DerivedIdeaStatus,
 } from "@/services/idea.service";
 import { loadIdeaTaskContexts } from "@/services/idea-task-context.service";
+import { projectCoreStatusChangeIntoWorkflow } from "@/services/workflow-projection.service";
 
 type ReleaseDb = Omit<typeof prisma, "$connect" | "$disconnect" | "$on" | "$transaction" | "$extends">;
 
@@ -92,7 +93,7 @@ export async function releaseAgentAssignments(
   const [taskCandidates, ideas] = await Promise.all([
     tx.task.findMany({
       where: { companyUuid, status: { in: [...RELEASABLE_TASK_STATUSES] }, OR: assigneeMatch },
-      select: { uuid: true, projectUuid: true },
+      select: { uuid: true, projectUuid: true, status: true },
     }),
     tx.idea.findMany({
       where: { companyUuid, OR: assigneeMatch },
@@ -114,13 +115,36 @@ export async function releaseAgentAssignments(
   // row is left alone. A task only needs to still be unfinished; an idea must
   // still have the status read above, since that decides whether elaboration is
   // reset. Only rows actually updated count as released (activity + SSE).
+  // Publishers must fire after the caller's transaction commits (listeners
+  // read through the global Prisma client), so every lane collects into one
+  // array drained by the returned publish().
+  const publishers: Array<() => void> = [];
+
   const tasks: { uuid: string; projectUuid: string }[] = [];
   for (const task of taskCandidates) {
     const { count } = await tx.task.updateMany({
       where: { companyUuid, uuid: task.uuid, status: { in: [...RELEASABLE_TASK_STATUSES] }, OR: assigneeMatch },
       data: TASK_RELEASE_DATA,
     });
-    if (count > 0) tasks.push({ uuid: task.uuid, projectUuid: task.projectUuid });
+    if (count > 0) {
+      tasks.push({ uuid: task.uuid, projectUuid: task.projectUuid });
+      // FR-4: the release flow is a legacy status mutator — project the
+      // core transition back into the workflow board so agent-bound columns
+      // (e.g. in_progress → todo on release) emit the canonical
+      // 'workflow_status_entered' activity instead of silently bypassing the
+      // board. assigned → open stays in the same lifecycle category, so the
+      // projection is a no-op there.
+      const projection = await projectCoreStatusChangeIntoWorkflow(tx, {
+        companyUuid,
+        projectUuid: task.projectUuid,
+        taskUuid: task.uuid,
+        fromCoreStatus: task.status,
+        toCoreStatus: "open",
+        actorType: "user",
+        actorUuid,
+      });
+      if (projection.publish) publishers.push(projection.publish);
+    }
   }
 
   // releaseIdea semantics: an elaborated Idea keeps its status; anything else
@@ -136,7 +160,6 @@ export async function releaseAgentAssignments(
     if (count > 0) ideasToRelease.push({ uuid: idea.uuid, projectUuid: idea.projectUuid });
   }
 
-  const publishers: Array<() => void> = [];
   const released = [
     ...tasks.map((t) => ({ targetType: "task" as const, ...t })),
     ...ideasToRelease.map((i) => ({ targetType: "idea" as const, ...i })),

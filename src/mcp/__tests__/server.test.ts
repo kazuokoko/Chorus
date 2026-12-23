@@ -37,6 +37,7 @@ import { registerSessionTools } from "@/mcp/tools/session";
 import {
   TOOL_PERMISSIONS,
   TOOL_PROJECT_ACCESS_OVERRIDES,
+  TOOL_READ_PERMISSIONS,
   getToolProjectAccessPolicy,
 } from "@/mcp/tools/permission-map";
 import { enablePresence } from "@/mcp/tools/presence";
@@ -233,6 +234,15 @@ const OLD_DEVELOPER_TOOLS = [
   "chorus_report_work",
 ];
 
+// Current task:write developer surface. The workflow transition tool is an
+// additive post-0.6.x capability, so it is kept separate from the frozen
+// backward-compatibility baseline while still participating in exact-surface
+// assertions.
+const DEVELOPER_TOOLS = [
+  ...OLD_DEVELOPER_TOOLS,
+  "chorus_workflow_transition_task",
+];
+
 const OLD_ADMIN_TOOLS = [
   "chorus_admin_create_project",
   "chorus_admin_approve_proposal",
@@ -266,9 +276,9 @@ describe("MCP tool permission wiring", () => {
   });
 
   describe("backward-compat: developer_agent preset (AC4)", () => {
-    it("developer_agent with empty custom permissions sees exactly the 0.6.x developer tool set", () => {
+    it("developer_agent with empty custom permissions sees the 0.6.x developer tool set plus the scoped workflow transition tool", () => {
       const registered = registeredFor([...ROLE_PRESETS.developer_agent]);
-      expect(registered).toEqual(new Set(OLD_DEVELOPER_TOOLS));
+      expect(registered).toEqual(new Set(DEVELOPER_TOOLS));
     });
   });
 
@@ -317,7 +327,7 @@ describe("MCP tool permission wiring", () => {
       const expected = new Set([
         ...OLD_ADMIN_TOOLS,
         ...OLD_PM_TOOLS,
-        ...OLD_DEVELOPER_TOOLS,
+        ...DEVELOPER_TOOLS,
         // 0.9.0: public-namespaced, document:write-gated. admin_agent carries
         // document:write so the tool is visible to admin presets.
         "chorus_create_report",
@@ -360,9 +370,9 @@ describe("MCP tool permission wiring", () => {
       expect(registered.size).toBe(0);
     });
 
-    it("adding task:write exposes exactly the 5 developer.ts tools", () => {
+    it("adding task:write exposes exactly the developer.ts tools", () => {
       const registered = registeredFor(["task:read", "task:write"]);
-      expect(registered).toEqual(new Set(OLD_DEVELOPER_TOOLS));
+      expect(registered).toEqual(new Set(DEVELOPER_TOOLS));
     });
   });
 
@@ -398,6 +408,16 @@ describe("MCP tool permission wiring", () => {
 
     it("chorus_create_report is gated on document:write (AC2 of add-idea-completion-report)", () => {
       expect(TOOL_PERMISSIONS.chorus_create_report).toBe("document:write");
+    });
+
+    it("workflow transition execution requires task:write", () => {
+      expect(TOOL_PERMISSIONS.chorus_workflow_transition_task).toBe("task:write");
+    });
+
+    it("workflow read uses call-time task:read and both workflow tools keep project-viewer authorization", () => {
+      expect(TOOL_READ_PERMISSIONS.chorus_get_task_workflow).toBe("task:read");
+      expect(getToolProjectAccessPolicy("chorus_get_task_workflow")).toEqual({ scope: "resource", required: "viewer" });
+      expect(getToolProjectAccessPolicy("chorus_workflow_transition_task")).toEqual({ scope: "resource", required: "viewer" });
     });
   });
 

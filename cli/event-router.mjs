@@ -19,6 +19,7 @@ export const ACTION_TO_TURN_TRIGGER = {
   document_workflow_proposal_revoked: "document_workflow",
   document_workflow_proposal_closed: "document_workflow",
   document_workflow_implementation_started: "document_workflow",
+  workflow_status_entered: "workflow_status",
 };
 const nonempty = (value) => typeof value === "string" && value.length > 0;
 

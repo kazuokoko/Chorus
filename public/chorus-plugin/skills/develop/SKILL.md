@@ -47,6 +47,19 @@ For multi-agent parallel execution, Chorus integrates with Claude Code Agent Tea
 | `chorus_release_task` | Release a claimed task (assigned -> open) |
 | `chorus_update_task` | Update task status (in_progress / to_verify) |
 | `chorus_submit_for_verify` | Submit task for admin verification with summary |
+| `chorus_get_task_workflow` | Inspect dynamic workflow state, active binding/instructions, and caller-specific allowed outgoing transitions |
+| `chorus_workflow_transition_task` | Execute a scoped dynamic workflow transition without changing task assignment |
+
+
+**Dynamic workflow columns:** when you wake on a `workflow_status` event (or otherwise work inside a project custom workflow), follow this operational sequence:
+
+1. **Treat the wake as trigger-only.** Entering an agent-bound workflow status woke you to perform the column work — the task assignee never changes because of a workflow wake or transition. Never use workflow execution to claim, reassign, or reroute the task.
+2. **Read the task and workflow state.** Call `chorus_get_task` and `chorus_get_task_workflow`; read the active binding instructions, the automation state (including whether automation is paused and the consecutive automated count), and the caller-specific allowed outgoing transitions.
+3. **Do the column work.** Execute the work the column exists for. Report progress exactly as in the normal flow with `chorus_report_work` and self-check acceptance criteria with `chorus_report_criteria_self_check` — evidence and self-check requirements are unchanged inside workflows.
+4. **Transition through one allowed edge.** Finish with `chorus_workflow_transition_task` using an edge marked allowed for you — never force the move through `chorus_update_task` or `chorus_submit_for_verify`. Select the target explicitly: pass `targetStatusUuid` or `transitionUuid` whenever `explicitTargetRequired` is true, and pass `expectedWorkflowStatusUuid` from your read so a concurrent move fails closed as `stale_source`; on `stale_source`, re-read and decide again instead of retrying blindly.
+5. **Comment and stop when blocked.** If no edge is allowed for you, the only edges are `manual_only`, a dependency or protected human gate blocks movement, or automation is paused, add a task comment explaining the blocker and stop — do not improvise legacy status mutations.
+
+Offline and backup behavior: a hard-pinned offline primary is notify-only — the wake is recorded for that pinned target but no execution starts while it is offline — and the task is never arbitrarily rerouted. When the primary is offline (or no eligible primary exists), a configured backup receives its own wake and may perform the column work; if the backup is unavailable the workflow stays visibly stalled rather than skipping or reassigning. Loop-guard recovery: when consecutive automated transitions exhaust the per-task budget, automation is paused — no further automated wakes fire while paused, and the task resumes only through a manual human transition or an explicit project-editor resume. Full-automation boundaries: projects select `manual_gates`, `agent_handoff`, or `full_auto` mode and edges carry automation policies; even in a `full_auto` project, final completion happens only when the workflow configures it and every required acceptance criterion is dev-passed with non-empty evidence. Dependencies, `manual_only` edges, protected final human gates, and evidence requirements are never bypassed, and workflow automation never grants blanket `task:admin` authority.
 
 **Work Reporting:**
 
