@@ -9,13 +9,16 @@ import { Button } from "@/components/ui/button";
 import {
   ArrowLeft,
   ChevronDown,
-  FolderKanban,
   Settings,
   LogOut,
   Menu,
 } from "lucide-react";
 import { authFetch, logout as authLogout, clearUserManager } from "@/lib/auth-client";
 import { getProjectNavItems } from "@/app/(dashboard)/project-nav-items";
+import {
+  getGlobalNavItems,
+  isGlobalPagePathname,
+} from "@/app/(dashboard)/global-nav-items";
 import { PixelCanvasWidget } from "@/components/pixel-canvas-widget";
 import { RealtimeProvider } from "@/contexts/realtime-context";
 import { AgentPresenceProvider } from "@/contexts/agent-presence-context";
@@ -149,11 +152,9 @@ export default function DashboardLayout({
       .catch(() => setCurrentGroupName(null));
   }, [currentGroupUuid]);
 
-  // Global pages: /projects, /settings
-  const isGlobalPage =
-    pathname === "/projects" ||
-    pathname === "/settings" || pathname.startsWith("/settings/") ||
-    pathname.startsWith("/project-groups");
+  // Global pages: /projects, /settings, /project-groups, /workspace
+  // (classification extracted to global-nav-items.ts for unit testing).
+  const isGlobalPage = isGlobalPagePathname(pathname);
   const isProjectContext = currentProjectUuid && !isGlobalPage;
   // Pages that opt out of the centered max-w-[1200px] container and use the
   // full main width — they have wide horizontal content (the task kanban
@@ -289,9 +290,7 @@ export default function DashboardLayout({
   // mounted in the shell below.
   // Settings is NOT here — it moved to the resident footer (below), so it shows
   // on every dashboard page (project + global), not just the global-nav branch.
-  const globalNavItems = [
-    { href: "/projects", label: t("nav.projects"), icon: FolderKanban },
-  ];
+  const globalNavItems = getGlobalNavItems(t);
 
   const isNavActive = (href: string) => {
     // Exact match for dashboard
