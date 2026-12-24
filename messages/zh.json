@@ -269,6 +269,7 @@
     "yesterday": "昨天"
   },
   "nav": {
+    "workspacePixel": "Pixel Workspace",
     "projects": "项目",
     "settings": "设置",
     "overview": "概览",
@@ -1758,8 +1759,18 @@
     "lastActive": "最后活跃 {time}",
     "checkins": "{count} 个任务"
   },
+  "pixelWorkspace": {
+    "title": "Pixel 工作区",
+    "description": "{projectName} 中活跃智能体的实时视图",
+    "workers": "智能体",
+    "workerCount": "{count} 个智能体",
+    "empty": "当前没有活跃的智能体。",
+    "refreshError": "刷新失败，显示最近一次数据。",
+    "retry": "重试"
+  },
   "pixelCanvas": {
-    "title": "工作区"
+    "title": "工作区",
+    "workerCount": "{count} 个智能体"
   },
   "notifications": {
     "title": "通知",

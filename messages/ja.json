@@ -269,6 +269,7 @@
     "yesterday": "昨日"
   },
   "nav": {
+    "workspacePixel": "Pixel Workspace",
     "projects": "プロジェクト",
     "settings": "設定",
     "overview": "概要",
@@ -1758,8 +1759,18 @@
     "lastActive": "最終アクティブ {time}",
     "checkins": "課題 {count} 件"
   },
+  "pixelWorkspace": {
+    "title": "Pixel ワークスペース",
+    "description": "{projectName} のアクティブなエージェントのライブビュー",
+    "workers": "エージェント",
+    "workerCount": "{count}件のエージェント",
+    "empty": "現在アクティブなエージェントはいません。",
+    "refreshError": "更新できませんでした。最終のデータを表示しています。",
+    "retry": "再試行"
+  },
   "pixelCanvas": {
-    "title": "ワークスペース"
+    "title": "ワークスペース",
+    "workerCount": "{count}件のエージェント"
   },
   "notifications": {
     "title": "通知",

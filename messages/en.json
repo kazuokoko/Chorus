@@ -269,6 +269,7 @@
     "yesterday": "Yesterday"
   },
   "nav": {
+    "workspacePixel": "Pixel Workspace",
     "projects": "Projects",
     "settings": "Settings",
     "overview": "Overview",
@@ -1758,8 +1759,18 @@
     "lastActive": "Last active {time}",
     "checkins": "{count} task(s)"
   },
+  "pixelWorkspace": {
+    "title": "Pixel Workspace",
+    "description": "Live view of active workers in {projectName}",
+    "workers": "Workers",
+    "workerCount": "{count, plural, one {# agent} other {# agents}}",
+    "empty": "No active workers right now.",
+    "refreshError": "Couldn't refresh. Showing last known data.",
+    "retry": "Retry"
+  },
   "pixelCanvas": {
-    "title": "Workspace"
+    "title": "Workspace",
+    "workerCount": "{count, plural, one {# agent} other {# agents}}"
   },
   "notifications": {
     "title": "Notifications",

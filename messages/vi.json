@@ -269,6 +269,7 @@
     "yesterday": "Hôm qua"
   },
   "nav": {
+    "workspacePixel": "Pixel Workspace",
     "projects": "Dự án",
     "settings": "Cài đặt",
     "overview": "Tổng quan",
@@ -1758,8 +1759,18 @@
     "lastActive": "Hoạt động lần cuối {time}",
     "checkins": "{count} task"
   },
+  "pixelWorkspace": {
+    "title": "Pixel Workspace",
+    "description": "Xem trực tiếp các agent đang hoạt động trong {projectName}",
+    "workers": "Agent",
+    "workerCount": "{count} agent",
+    "empty": "Hiện không có agent nào đang hoạt động.",
+    "refreshError": "Không thể làm mới. Đang hiển thị dữ liệu gần nhất.",
+    "retry": "Thử lại"
+  },
   "pixelCanvas": {
-    "title": "Workspace"
+    "title": "Workspace",
+    "workerCount": "{count} agent"
   },
   "notifications": {
     "title": "Thông báo",

@@ -9,18 +9,13 @@ import { Button } from "@/components/ui/button";
 import {
   ArrowLeft,
   ChevronDown,
-  LayoutDashboard,
-  FileText,
-  Tags,
-  CheckSquare,
-  Activity,
   FolderKanban,
   Settings,
   LogOut,
   Menu,
-  Network,
 } from "lucide-react";
 import { authFetch, logout as authLogout, clearUserManager } from "@/lib/auth-client";
+import { getProjectNavItems } from "@/app/(dashboard)/project-nav-items";
 import { PixelCanvasWidget } from "@/components/pixel-canvas-widget";
 import { RealtimeProvider } from "@/contexts/realtime-context";
 import { AgentPresenceProvider } from "@/contexts/agent-presence-context";
@@ -286,18 +281,6 @@ export default function DashboardLayout({
     );
   }
 
-  // Project navigation items - build URLs using UUIDs
-  const getProjectNavItems = (projectUuid: string) => [
-    { href: `/projects/${projectUuid}/dashboard`, label: t("nav.overview"), icon: LayoutDashboard },
-    // Ideas list page removed — idea browsing lives in the Dashboard (Overview).
-    // The /ideas RESTful URLs are 308-redirected to the Dashboard in middleware.
-    { href: `/projects/${projectUuid}/documents`, label: t("nav.documents"), icon: FileText },
-    { href: `/projects/${projectUuid}/proposals`, label: t("nav.proposals"), icon: Tags },
-    { href: `/projects/${projectUuid}/tasks`, label: t("nav.tasks"), icon: CheckSquare },
-    { href: `/projects/${projectUuid}/graph`, label: t("nav.graph"), icon: Network },
-    { href: `/projects/${projectUuid}/activity`, label: t("nav.activity"), icon: Activity },
-  ];
-
   // Global navigation items.
   // Note: the former /agent-connections page + its RadioTower nav item were
   // removed — that view now lives in the daemon chat modal opened from the
@@ -421,7 +404,7 @@ export default function DashboardLayout({
 
               {/* Project Navigation Items */}
               <div className={`mt-2 flex flex-col ${navGap}`}>
-                {getProjectNavItems(currentProjectUuid).map((item) => {
+                {getProjectNavItems(currentProjectUuid, t).map((item) => {
                   const isActive = isNavActive(item.href);
                   const Icon = item.icon;
                   return (

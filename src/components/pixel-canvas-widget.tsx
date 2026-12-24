@@ -11,9 +11,9 @@ import {
 import {
   PixelCanvas,
   type SlotData,
-  type SlotState,
   type PixelCanvasEffect,
 } from "@/components/pixel-canvas";
+import { workersToSlots } from "@/components/pixel-workspace-workers";
 import { getProjectActiveSessionsAction } from "@/app/(dashboard)/projects/[uuid]/actions";
 import { useRealtimeEvent } from "@/contexts/realtime-context";
 import { usePixelActivity } from "@/contexts/pixel-activity-context";
@@ -38,9 +38,7 @@ interface PixelCanvasWidgetProps {
 export function PixelCanvasWidget({ projectUuid, projectName }: PixelCanvasWidgetProps) {
   const t = useTranslations("pixelCanvas");
   const { open, setOpen, setAvailable } = usePixelActivity();
-  const [slots, setSlots] = useState<SlotData[]>(
-    Array.from({ length: 7 }, () => ({ state: "empty" as SlotState }))
-  );
+  const [slots, setSlots] = useState<SlotData[]>(() => workersToSlots([]));
   const [agentCount, setAgentCount] = useState(0);
   const [effects, setEffects] = useState<PixelCanvasEffect[]>([]);
 
@@ -62,16 +60,8 @@ export function PixelCanvasWidget({ projectUuid, projectName }: PixelCanvasWidge
     if (!result.success || !result.data) return;
 
     const sessions = result.data;
-    const newSlots: SlotData[] = Array.from({ length: 7 }, (_, i) => {
-      const session = sessions[i];
-      if (!session) return { state: "empty" as SlotState };
-      return {
-        state: "typing" as SlotState,
-        sessionName: session.sessionName,
-      };
-    });
-
-    setSlots(newSlots);
+    // Shared worker-to-slot mapping (also used by the full Pixel Workspace page).
+    setSlots(workersToSlots(sessions));
     setAgentCount(sessions.length);
   }, [projectUuid]);
 
@@ -98,6 +88,7 @@ export function PixelCanvasWidget({ projectUuid, projectName }: PixelCanvasWidge
             slots={slots}
             projectName={projectName}
             agentCount={agentCount}
+            agentCountLabel={t("workerCount", { count: agentCount })}
             collapsed={!open}
             effects={effects}
             onEffectsConsumed={handleEffectsConsumed}

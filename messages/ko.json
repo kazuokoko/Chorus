@@ -269,6 +269,7 @@
     "yesterday": "어제"
   },
   "nav": {
+    "workspacePixel": "Pixel Workspace",
     "projects": "프로젝트",
     "settings": "설정",
     "overview": "개요",
@@ -1758,8 +1759,18 @@
     "lastActive": "{time} 마지막 활동",
     "checkins": "작업 {count}개"
   },
+  "pixelWorkspace": {
+    "title": "Pixel 워크스페이스",
+    "description": "{projectName}의 활성 에이전트 실시간 보기",
+    "workers": "에이전트",
+    "workerCount": "{count}개의 에이전트",
+    "empty": "현재 활성 에이전트가 없습니다.",
+    "refreshError": "새로 고침하지 못했습니다. 마지막 데이터를 표시합니다.",
+    "retry": "다시 시도"
+  },
   "pixelCanvas": {
-    "title": "워크스페이스"
+    "title": "워크스페이스",
+    "workerCount": "{count}개의 에이전트"
   },
   "notifications": {
     "title": "알림",

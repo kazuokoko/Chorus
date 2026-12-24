@@ -23,6 +23,12 @@ export interface PixelCanvasProps {
   slots: SlotData[];
   projectName: string;
   agentCount: number;
+  /**
+   * Locale-formatted worker-count label drawn in the canvas top bar
+   * (e.g. "3 agents"). Callers MUST pass locale-driven copy (next-intl
+   * plural message) — the canvas no longer hardcodes any count text.
+   */
+  agentCountLabel: string;
   collapsed?: boolean;
   effects?: PixelCanvasEffect[];
   onEffectsConsumed?: () => void;
@@ -124,6 +130,7 @@ export function PixelCanvas({
   slots,
   projectName,
   agentCount,
+  agentCountLabel,
   collapsed = false,
   effects,
   onEffectsConsumed,
@@ -150,6 +157,7 @@ export function PixelCanvas({
   const slotsDataRef = useRef(slots);
   const projectNameRef = useRef(projectName);
   const agentCountRef = useRef(agentCount);
+  const agentCountLabelRef = useRef(agentCountLabel);
   const collapsedRef = useRef(collapsed);
 
   // Effects
@@ -177,6 +185,10 @@ export function PixelCanvas({
   useEffect(() => {
     agentCountRef.current = agentCount;
   }, [agentCount]);
+
+  useEffect(() => {
+    agentCountLabelRef.current = agentCountLabel;
+  }, [agentCountLabel]);
 
   useEffect(() => {
     collapsedRef.current = collapsed;
@@ -219,8 +231,10 @@ export function PixelCanvas({
 
     ctx.textAlign = "right";
     ctx.fillStyle = "#336";
-    const count = agentCountRef.current;
-    ctx.fillText(`${count} agent${count !== 1 ? "s" : ""}`, 250, H / 2);
+    // Locale-driven count label supplied by the caller (next-intl plural
+    // copy). The canvas never builds count text itself — no hardcoded
+    // English like "N agent(s)" here anymore.
+    ctx.fillText(agentCountLabelRef.current, 250, H / 2);
 
     ctx.textAlign = "start";
     ctx.textBaseline = "alphabetic";

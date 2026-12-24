@@ -446,8 +446,15 @@ export async function getSessionName(sessionUuid: string): Promise<string | null
 }
 
 /**
- * Get all active workers for a project's PixelCanvas.
- * Returns up to 5 unique workers (for PixelCanvas slots).
+ * Maximum number of worker entries used for PixelCanvas visual slots.
+ * The TRUE total number of active workers can exceed this — see
+ * {@link getActiveWorkersForProject} which returns the exact count
+ * alongside the slot-capped worker list.
+ */
+export const ACTIVE_WORKERS_SLOT_CAP = 7;
+
+/**
+ * Internal collector shared by the capped and uncapped worker queries.
  *
  * Sources (merged, session-based workers listed first):
  * 1. Session-based: each unique active+fresh session with active checkins = one sub-agent worker
@@ -455,10 +462,16 @@ export async function getSessionName(sessionUuid: string): Promise<string | null
  *    on those tasks = the main agent working directly (e.g. OpenClaw single-agent mode).
  *    Even if the same agent has sessions on other tasks, the main agent still counts
  *    as a separate worker when it works on tasks without delegating to a session.
+ *
+ * @param cap - maximum number of worker entries to return, or `null` to return
+ *   ALL active workers (no cap). When capped, the session pass returns early at
+ *   the cap and the sessionless pass stops once the cap is reached — preserving
+ *   the legacy capped behaviour exactly.
  */
-export async function getActiveSessionsForProject(
+async function collectActiveWorkers(
   companyUuid: string,
-  projectUuid: string
+  projectUuid: string,
+  cap: number | null
 ): Promise<TaskSessionInfo[]> {
   // 1. Session-based workers: each unique active+fresh session = one sub-agent worker
   const checkins = await prisma.sessionTaskCheckin.findMany({
@@ -496,7 +509,7 @@ export async function getActiveSessionsForProject(
       agentName: c.session.agent.name,
       checkinAt: c.checkinAt.toISOString(),
     });
-    if (results.length >= 7) return results;
+    if (cap !== null && results.length >= cap) return results;
   }
 
   // 2. Sessionless workers: agents doing in_progress tasks without a session
@@ -557,7 +570,7 @@ export async function getActiveSessionsForProject(
     if (!agentUuid || seenDirectAgents.has(agentUuid)) continue;
     seenDirectAgents.add(agentUuid);
     uniqueAgentTasks.push({ agentUuid, updatedAt: task.updatedAt });
-    if (results.length + uniqueAgentTasks.length >= 7) break;
+    if (cap !== null && results.length + uniqueAgentTasks.length >= cap) break;
   }
 
   if (uniqueAgentTasks.length > 0) {
@@ -582,4 +595,57 @@ export async function getActiveSessionsForProject(
   }
 
   return results;
+}
+
+/**
+ * Get active workers for a project's PixelCanvas (legacy capped shape).
+ *
+ * Returns up to {@link ACTIVE_WORKERS_SLOT_CAP} unique workers for the canvas
+ * slots. Kept for backwards compatibility with existing callers (e.g. the
+ * legacy pixel-canvas widget); new callers that need the TRUE total worker
+ * count should use {@link getActiveWorkersForProject} instead.
+ *
+ * @throws whatever the underlying Prisma queries throw
+ */
+export async function getActiveSessionsForProject(
+  companyUuid: string,
+  projectUuid: string
+): Promise<TaskSessionInfo[]> {
+  return collectActiveWorkers(companyUuid, projectUuid, ACTIVE_WORKERS_SLOT_CAP);
+}
+
+/**
+ * Result shape for the project Pixel Workspace page.
+ *
+ * - `workers`: at most {@link ACTIVE_WORKERS_SLOT_CAP} entries — enough to fill
+ *   the 7 visual canvas slots, deterministic order (session-based first, then
+ *   sessionless agents).
+ * - `workerCount`: the TRUE total number of active workers, even when it
+ *   exceeds the slot cap. UIs must display this count, NOT `workers.length`.
+ */
+export interface ProjectActiveWorkers {
+  workers: TaskSessionInfo[];
+  workerCount: number;
+}
+
+/**
+ * Get the project's active workers with the exact total count.
+ *
+ * Same dedup/semantics as {@link getActiveSessionsForProject} (active+fresh
+ * session checkins first, then sessionless agents deduped by resolved agent
+ * uuid), but without the early-return cap: the full set is collected so
+ * `workerCount` reflects reality even when more than 7 workers are active.
+ *
+ * @returns `{ workers, workerCount }` where `workers` is capped at
+ *   {@link ACTIVE_WORKERS_SLOT_CAP} for canvas slots.
+ */
+export async function getActiveWorkersForProject(
+  companyUuid: string,
+  projectUuid: string
+): Promise<ProjectActiveWorkers> {
+  const all = await collectActiveWorkers(companyUuid, projectUuid, null);
+  return {
+    workers: all.slice(0, ACTIVE_WORKERS_SLOT_CAP),
+    workerCount: all.length,
+  };
 }
