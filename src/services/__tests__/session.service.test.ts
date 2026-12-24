@@ -687,6 +687,76 @@ describe("getActiveSessionsForProject", () => {
   });
 });
 
+// ===== getActiveWorkersForProject =====
+describe("getActiveWorkersForProject", () => {
+  it("returns the TRUE total workerCount even when the workers array is capped at 7 (mixed session + sessionless kinds)", async () => {
+    const { getActiveWorkersForProject } = await import("@/services/session.service");
+
+    // 8 session-based workers (more than the 7-slot display cap).
+    const checkins = Array.from({ length: 8 }, (_, i) => ({
+      taskUuid: `t${i}`,
+      checkinAt: now,
+      session: {
+        uuid: `s${i}`,
+        name: `worker-${i}`,
+        agentUuid: `a${i}`,
+        agent: { name: `Agent ${i}` },
+      },
+    }));
+    mockPrisma.sessionTaskCheckin.findMany.mockResolvedValue(checkins);
+
+    // 2 sessionless workers (agents with in_progress tasks, no session checkin).
+    mockPrisma.task.findMany.mockResolvedValue([
+      { uuid: "t8", assigneeType: "agent", assigneeUuid: "a8", updatedAt: now },
+      { uuid: "t9", assigneeType: "agent", assigneeUuid: "a9", updatedAt: now },
+    ]);
+    mockPrisma.agent.findMany.mockResolvedValue([
+      { uuid: "a8", name: "Agent 8" },
+      { uuid: "a9", name: "Agent 9" },
+    ]);
+
+    const result = await getActiveWorkersForProject(companyUuid, projectUuid);
+
+    // workerCount is the TRUE total (8 session + 2 sessionless = 10)...
+    expect(result.workerCount).toBe(10);
+    // ...while the workers array is capped at exactly 7 display slots.
+    expect(result.workers).toHaveLength(7);
+    // The cap must not truncate the COUNT: capping the count at 7 (the old
+    // bug this test guards) would make workerCount === workers.length.
+    expect(result.workerCount).toBeGreaterThan(result.workers.length);
+    // First 7 entries are the session-based workers (session pass runs first).
+    expect(result.workers.slice(0, 7).map((w) => w.sessionUuid)).toEqual(
+      ["s0", "s1", "s2", "s3", "s4", "s5", "s6"]
+    );
+  });
+
+  it("returns workerCount equal to workers.length when the total is within the 7-slot cap", async () => {
+    const { getActiveWorkersForProject } = await import("@/services/session.service");
+
+    mockPrisma.sessionTaskCheckin.findMany.mockResolvedValue([
+      {
+        taskUuid: "t1",
+        checkinAt: now,
+        session: { uuid: "s1", name: "worker-1", agentUuid: "a1", agent: { name: "Agent 1" } },
+      },
+      {
+        taskUuid: "t2",
+        checkinAt: now,
+        session: { uuid: "s2", name: "worker-2", agentUuid: "a2", agent: { name: "Agent 2" } },
+      },
+    ]);
+    mockPrisma.task.findMany.mockResolvedValue([
+      { uuid: "t3", assigneeType: "agent", assigneeUuid: "a3", updatedAt: now },
+    ]);
+    mockPrisma.agent.findMany.mockResolvedValue([{ uuid: "a3", name: "Agent 3" }]);
+
+    const result = await getActiveWorkersForProject(companyUuid, projectUuid);
+
+    expect(result.workerCount).toBe(3);
+    expect(result.workers).toHaveLength(3);
+  });
+});
+
 // ===== Staleness filter contract =====
 describe("staleness filter (1h cutoff)", () => {
   it("SESSION_STALE_THRESHOLD_MS is exactly 1 hour", () => {

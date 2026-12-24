@@ -1765,7 +1765,9 @@
     "workers": "에이전트",
     "workerCount": "{count}개의 에이전트",
     "empty": "현재 활성 에이전트가 없습니다.",
+    "moreAgents": "+{count}개 더",
     "refreshError": "새로 고침하지 못했습니다. 마지막 데이터를 표시합니다.",
+    "loadError": "워크스페이스를 불러오지 못했습니다. 다시 시도해 주세요.",
     "retry": "다시 시도"
   },
   "pixelCanvas": {

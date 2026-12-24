@@ -1765,7 +1765,9 @@
     "workers": "エージェント",
     "workerCount": "{count}件のエージェント",
     "empty": "現在アクティブなエージェントはいません。",
+    "moreAgents": "あと {count} 件",
     "refreshError": "更新できませんでした。最終のデータを表示しています。",
+    "loadError": "ワークスペースを読み込めませんでした。再試行してください。",
     "retry": "再試行"
   },
   "pixelCanvas": {

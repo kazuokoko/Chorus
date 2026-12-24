@@ -63,7 +63,9 @@ export function ProjectWorkspaceView({
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base text-destructive">
               <AlertTriangle className="h-4 w-4" />
-              {t("refreshError")}
+              {/* Dedicated copy: NOTHING has ever loaded here, so the
+                  "showing last known data" refresh wording would be wrong. */}
+              {t("loadError")}
             </CardTitle>
             <CardDescription>{t("description", { projectName })}</CardDescription>
           </CardHeader>
@@ -159,6 +161,12 @@ export function ProjectWorkspaceView({
                   </Badge>
                 </li>
               ))}
+              {/* Slot-capped list: explain the missing workers next to the true total */}
+              {workerCount > workers.length && (
+                <li className="flex items-center rounded-md border border-dashed border-border px-3 py-2 text-sm text-muted-foreground">
+                  {t("moreAgents", { count: workerCount - workers.length })}
+                </li>
+              )}
             </ul>
           )}
         </CardContent>

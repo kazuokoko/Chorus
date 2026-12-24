@@ -1765,7 +1765,9 @@
     "workers": "Agent",
     "workerCount": "{count} agent",
     "empty": "Hiện không có agent nào đang hoạt động.",
+    "moreAgents": "+{count} agent khác",
     "refreshError": "Không thể làm mới. Đang hiển thị dữ liệu gần nhất.",
+    "loadError": "Không thể tải không gian làm việc. Vui lòng thử lại.",
     "retry": "Thử lại"
   },
   "pixelCanvas": {

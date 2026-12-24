@@ -95,6 +95,15 @@ describe("ProjectWorkspaceView", () => {
     expect(screen.getAllByText("workerCount:10").length).toBeGreaterThanOrEqual(1);
   });
 
+  it("explains the overflow with a localized '+N more' note when the list is slot-capped", () => {
+    // Mirrors the real service shape: workers sliced to 7, workerCount is the TRUE total.
+    const workers = Array.from({ length: 7 }, (_, i) => worker(i));
+    hookState.current = state({ workers, workerCount: 10 });
+    render(<ProjectWorkspaceView projectUuid="p1" projectName="Chorus" />);
+    expect(screen.getByText("moreAgents:3")).toBeInTheDocument();
+    expect(screen.queryByText("moreAgents:0")).toBeNull();
+  });
+
   it("lists workers with their session name and agent badge", () => {
     hookState.current = state({ workers: [worker(1)], workerCount: 1 });
     render(<ProjectWorkspaceView projectUuid="p1" projectName="Chorus" />);
@@ -110,7 +119,10 @@ describe("ProjectWorkspaceView", () => {
     });
     const user = userEvent.setup();
     render(<ProjectWorkspaceView projectUuid="p1" projectName="Chorus" />);
-    expect(screen.getByText("refreshError")).toBeInTheDocument();
+    // Dedicated initial-load-error copy (NOT the refreshError wording,
+    // which claims "showing last known data" that does not exist yet).
+    expect(screen.getByText("loadError")).toBeInTheDocument();
+    expect(screen.queryByText("refreshError")).toBeNull();
     const retry = screen.getByRole("button", { name: "retry" });
     await user.click(retry);
     expect(refreshMock).toHaveBeenCalledTimes(1);

@@ -1765,7 +1765,9 @@
     "workers": "Workers",
     "workerCount": "{count, plural, one {# agent} other {# agents}}",
     "empty": "No active workers right now.",
+    "moreAgents": "{count, plural, one {+1 more agent} other {+# more agents}}",
     "refreshError": "Couldn't refresh. Showing last known data.",
+    "loadError": "Couldn't load the workspace. Please try again.",
     "retry": "Retry"
   },
   "pixelCanvas": {
