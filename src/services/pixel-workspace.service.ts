@@ -22,8 +22,9 @@ export interface PixelWorkspaceWorker {
   agentUuid: string;
   /** Agent display name. Tên hiển thị của agent. */
   agentName: string;
-  /** ISO timestamp of the earliest check-in (session workers only).
-   * ISO timestamp check-in sớm nhất (chỉ với worker có session). */
+  /** ISO timestamp: earliest check-in for session workers; the task's
+   * updatedAt for sessionless (direct) workers. ISO timestamp: check-in sớm
+   * nhất với worker có session; updatedAt của task với worker trực tiếp. */
   checkinAt?: string;
 }
 
@@ -111,32 +112,45 @@ export async function listActivePixelWorkspaces(
 
   // Group check-ins by project, deduping by session (first check-in wins).
   // Gom check-in theo dự án, khử trùng theo session (check-in đầu thắng).
+  /** Display-capped worker lists per project (session workers). */
   const sessionWorkersByProject = new Map<
     string,
     PixelWorkspaceWorker[]
   >();
-  /** Unique session-backed agents per project (total count before cap). */
-  const sessionAgentCountByProject = new Map<string, number>();
+  /** Unique session UUIDs per project — UNCAPTED, used for dedupe and totals.
+   * UUID session duy nhất theo dự án — KHÔNG giới hạn, dùng để khử trùng và đếm tổng. */
+  const seenSessionsByProject = new Map<string, Set<string>>();
   const tasksWithCheckins = new Set<string>();
   const agentUuids = new Set<string>();
 
   for (const c of checkins) {
     const projectUuid = c.task.projectUuid;
     if (!projectUuidSet.has(projectUuid)) continue;
+    // Mark the task as having a check-in BEFORE the session dedupe: a session
+    // checked in to several tasks must still exclude every one of its tasks
+    // from the sessionless candidates (no phantom direct workers).
+    // Đánh dấu task có check-in TRƯỚC khi khử trùng theo session: một session
+    // check-in vào nhiều task vẫn phải loại mọi task của nó khỏi ứng viên
+    // sessionless (không tạo worker trực tiếp ảo).
+    tasksWithCheckins.add(c.task.uuid);
+    let seenSessions = seenSessionsByProject.get(projectUuid);
+    if (!seenSessions) {
+      seenSessions = new Set<string>();
+      seenSessionsByProject.set(projectUuid, seenSessions);
+    }
+    // Dedupe by session UUID within the project (uncapped set).
+    // khử trùng theo UUID session trong dự án (tập không giới hạn).
+    if (seenSessions.has(c.session.uuid)) continue;
+    seenSessions.add(c.session.uuid);
+    agentUuids.add(c.session.agentUuid);
     let list = sessionWorkersByProject.get(projectUuid);
     if (!list) {
       list = [];
       sessionWorkersByProject.set(projectUuid, list);
     }
-    // Dedupe by session UUID within the project. khử trùng theo UUID session.
-    if (list.some((w) => w.sessionUuid === c.session.uuid)) continue;
-    tasksWithCheckins.add(c.task.uuid);
-    const existingCount = sessionAgentCountByProject.get(projectUuid) ?? 0;
-    sessionAgentCountByProject.set(projectUuid, existingCount + 1);
-    // Display cap applies only to the workers array; total counting continues.
-    // Giới hạn 7 chỉ áp dụng cho mảng workers; việc đếm tổng vẫn tiếp tục.
+    // Display cap applies only to the workers array; totals use seenSessions.
+    // Giới hạn 7 chỉ áp dụng cho mảng workers; tổng đếm dùng seenSessions.
     if (list.length >= MAX_WORKERS_PER_PROJECT) continue;
-    agentUuids.add(c.session.agentUuid);
     list.push({
       sessionUuid: c.session.uuid,
       sessionName: c.session.name,
@@ -215,14 +229,19 @@ export async function listActivePixelWorkspaces(
   const summaries: PixelWorkspaceSummary[] = [];
   for (const p of projects) {
     const workers: PixelWorkspaceWorker[] = [];
-    const seenAgents = new Set<string>();
 
     const sessionList = sessionWorkersByProject.get(p.uuid) ?? [];
-    for (const w of sessionList) {
-      seenAgents.add(w.agentUuid);
-      workers.push(w);
-    }
+    workers.push(...sessionList);
 
+    // Sessionless dedupe is INDEPENDENT of session workers: an agent that both
+    // holds a session and works directly on a task counts as two workers
+    // (matches getActiveSessionsForProject). Dedupe only against other
+    // sessionless workers, by resolved agent uuid.
+    // Khử trùng sessionless ĐỘC LẬP với worker session: một agent vừa có
+    // session vừa làm task trực tiếp được đếm là hai worker (khớp với
+    // getActiveSessionsForProject). Chỉ khử trùng với các worker sessionless
+    // khác, theo uuid agent đã resolve.
+    const seenDirectAgents = new Set<string>();
     for (const t of sessionlessCandidates) {
       if (t.projectUuid !== p.uuid) continue;
       if (!t.assigneeUuid) continue;
@@ -231,36 +250,34 @@ export async function listActivePixelWorkspaces(
           ? instanceMap.get(t.assigneeUuid)
           : t.assigneeUuid;
       if (!agentUuid) continue;
-      // Dedupe by resolved agent uuid within the project. khử trùng theo uuid agent.
-      if (seenAgents.has(agentUuid)) continue;
-      seenAgents.add(agentUuid);
-      // Display cap applies only to the workers array; total counting continues.
-      // Giới hạn 7 chỉ áp dụng cho mảng workers; việc đếm tổng vẫn tiếp tục.
+      // Skip workers whose agent name cannot be resolved (e.g. deleted agent)
+      // — they must not appear as blank workers nor inflate the total.
+      // Bỏ qua worker không resolve được tên agent (vd agent đã xóa) — không
+      // được hiện thành worker tên rỗng cũng không làm tăng tổng đếm.
+      const agentName = agentNames.get(agentUuid);
+      if (!agentName) continue;
+      if (seenDirectAgents.has(agentUuid)) continue;
+      seenDirectAgents.add(agentUuid);
+      // Display cap applies only to the workers array; totals keep counting.
+      // Giới hạn 7 chỉ áp dụng cho mảng workers; tổng đếm vẫn tiếp tục.
       if (workers.length >= MAX_WORKERS_PER_PROJECT) continue;
       workers.push({
         sessionUuid: '',
-        sessionName: agentNames.get(agentUuid) ?? '',
+        sessionName: agentName,
         agentUuid,
-        agentName: agentNames.get(agentUuid) ?? '',
+        agentName,
+        checkinAt: t.updatedAt.toISOString(),
       });
     }
 
-    // workerCount = total unique workers (session + sessionless) before cap.
-    // Session agents may repeat (multiple sessions per agent); sessionless is
-    // deduped by resolved agent uuid — subtract agents already seen as
-    // session workers so the total counts distinct workers, not duplicates.
-    // workerCount = tổng số worker duy nhất (session + sessionless) trước giới hạn.
-    // Một agent có thể có nhiều session; sessionless khử trùng theo uuid agent —
-    // trừ đi những agent đã xuất hiện ở session workers để tổng đếm đúng số
-    // worker riêng biệt, không đếm trùng.
-    const sessionlessOnly = [...seenAgents].filter(
-      (a) =>
-        !(sessionWorkersByProject.get(p.uuid) ?? []).some(
-          (w) => w.agentUuid === a,
-        ),
-    ).length;
+    // workerCount = unique session workers + unique resolvable sessionless
+    // agents, before the display cap. No subtraction: direct workers are
+    // deduped independently of session agents.
+    // workerCount = số session worker duy nhất + số agent sessionless hợp lệ
+    // duy nhất, trước giới hạn hiển thị. Không trừ bớt: worker trực tiếp được
+    // khử trùng độc lập với agent có session.
     const workerCount =
-      (sessionAgentCountByProject.get(p.uuid) ?? 0) + sessionlessOnly;
+      (seenSessionsByProject.get(p.uuid)?.size ?? 0) + seenDirectAgents.size;
 
     // Projects with no active workers are excluded. Dự án không có worker bị loại.
     if (workerCount === 0) continue;
