@@ -24,6 +24,9 @@ import React from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { readFileSync, existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { ProjectWorkspaceView } from "../../app/(dashboard)/projects/[uuid]/workspace/project-workspace-view";
 import type {
   AgentPresenceValue,
   AgentPresenceStatus,
@@ -100,6 +103,27 @@ vi.mock("@/lib/auth-client", () => ({
 
 vi.mock("@/lib/logger-client", () => ({
   clientLogger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+}));
+
+// Project-page regression coverage (review note e68ba445 round 1): render the
+// real ProjectWorkspaceView next to the floating entry to prove the legacy
+// pixel popup affordance never comes back on a project page. Keep the canvas
+// and the workers hook mocked so the page renders lightweight here.
+const projectHookState = vi.hoisted(() => ({
+  current: null as null | {
+    workers: unknown[];
+    workerCount: number;
+    isLoading: boolean;
+    hasData: boolean;
+    refreshError: string | null;
+    refresh: () => void;
+  },
+}));
+vi.mock("@/hooks/use-project-active-workers", () => ({
+  useProjectActiveWorkers: () => projectHookState.current,
+}));
+vi.mock("@/components/pixel-canvas", () => ({
+  PixelCanvas: () => <div data-testid="pixel-canvas-mock" />,
 }));
 
 // useAgentPresence is the single data spine; mock it per-test.
@@ -548,5 +572,80 @@ describe("DaemonPresenceEntry — legacy pixel popup entry is gone", () => {
 
     await screen.findByText("npx @chorus-aidlc/chorus daemon");
     expect(screen.getByRole("button", { name: "Open chat" })).toBeTruthy();
+  });
+
+  // Behavioral coverage (review note e68ba445 round 1; claim corrected per
+  // review blocker B1-popup-test-cannot-fail, round 1): the floating entry
+  // renders in BOTH the global and project dashboard contexts (same
+  // dashboard layout shell). This composition test guards the CURRENT
+  // composition — the real ProjectWorkspaceView renders intact next to
+  // DaemonPresenceEntry and the popover exposes no legacy affordance.
+  //
+  // HONEST SCOPE: this test cannot regress-detect the OLD code, because the
+  // legacy popup module was deleted in 9b482630 and cannot be mounted here;
+  // it passed against the old component too. The falsifiable runtime guard is
+  // the static source-level test below (proven to fail against 9b482630^)
+  // plus the e2e check that OPENS the presence popover and asserts the
+  // legacy copy is absent at runtime (.e2e/e2e.mjs).
+  it("popup cleanup holds from within a project context/page composition", async () => {
+    projectHookState.current = {
+      workers: [],
+      workerCount: 0,
+      isLoading: false,
+      hasData: true,
+      refreshError: null,
+      refresh: () => {},
+    };
+    setPresence({ status: "ok", onlineCount: 0, connections: [] });
+
+    try {
+      const user = userEvent.setup();
+      render(
+        <>
+          <DaemonPresenceEntry />
+          <ProjectWorkspaceView projectUuid="p1" projectName="Project One" />
+        </>,
+      );
+
+      // The project page renders its own h1 alongside the floating entry.
+      const heading = screen.getByRole("heading", { level: 1 });
+      expect(heading.textContent).toContain("Pixel Workspace");
+
+      await user.click(screen.getByRole("button", { name: TRIGGER_LABEL }));
+      await screen.findByText("npx @chorus-aidlc/chorus daemon");
+      expect(
+        screen.queryByRole("button", { name: "Open pixel workspace" }),
+      ).toBeNull();
+      expect(screen.queryByText("Open pixel workspace")).toBeNull();
+    } finally {
+      projectHookState.current = null;
+    }
+  });
+
+  // Static source-level coverage: the legacy popup implementation was deleted
+  // in commit 9b482630. Guard the deletion so the mount, provider wrapper,
+  // deleted modules, and the locale key never silently return.
+  it("layout shell and deleted modules stay free of the legacy popup (static)", () => {
+    const layoutPath = resolve("src/app/(dashboard)/layout.tsx");
+    const layoutSource = readFileSync(layoutPath, "utf8");
+    expect(layoutSource).not.toMatch(/PixelCanvasWidget/);
+    expect(layoutSource).not.toMatch(/PixelActivityProvider/);
+    expect(layoutSource).not.toMatch(/pixel-canvas-widget/);
+    expect(layoutSource).not.toMatch(/pixel-activity-context/);
+
+    expect(existsSync(resolve("src/components/pixel-canvas-widget.tsx"))).toBe(
+      false,
+    );
+    expect(existsSync(resolve("src/contexts/pixel-activity-context.tsx"))).toBe(
+      false,
+    );
+
+    for (const locale of ["en", "zh", "ko", "ja", "vi"]) {
+      const messages = JSON.parse(
+        readFileSync(resolve(`messages/${locale}.json`), "utf8"),
+      ) as Record<string, Record<string, unknown>>;
+      expect(messages.agentPresence).toBeTruthy();
+      expect(messages.agentPresence).not.toHaveProperty("openPixelWorkspace");
+    }
   });
 });

@@ -1774,7 +1774,6 @@
     "retry": "Retry"
   },
   "pixelCanvas": {
-    "title": "Workspace",
     "workerCount": "{count, plural, one {# agent} other {# agents}}"
   },
   "notifications": {

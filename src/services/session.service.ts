@@ -598,12 +598,13 @@ async function collectActiveWorkers(
 }
 
 /**
- * Get active workers for a project's PixelCanvas (legacy capped shape).
+ * Get the project's active workers in the capped shape (≤
+ * {@link ACTIVE_WORKERS_SLOT_CAP} entries — the PixelCanvas slot count).
  *
- * Returns up to {@link ACTIVE_WORKERS_SLOT_CAP} unique workers for the canvas
- * slots. Kept for backwards compatibility with existing callers (e.g. the
- * legacy pixel-canvas widget); new callers that need the TRUE total worker
- * count should use {@link getActiveWorkersForProject} instead.
+ * Capped-shape helper kept for its test coverage and for callers that only
+ * need the slot-filling list; callers that need the TRUE total worker count
+ * must use {@link getActiveWorkersForProject} instead (which returns
+ * `{ workers, workerCount }` without truncating the count).
  *
  * @throws whatever the underlying Prisma queries throw
  */

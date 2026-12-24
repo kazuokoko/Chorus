@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useEffect, useCallback } from "react";
+import { useDarkClass } from "@/hooks/use-dark-class";
 import { clientLogger } from "@/lib/logger-client";
 
 // ────────────────────────── Types ──────────────────────────
@@ -55,6 +56,41 @@ const CHAR_POSITIONS: { cx: number; cy: number; topY: number }[] = [
   { cx: 95, cy: 149, topY: 138 },  // slot 5: south-west-staffs-left
   { cx: 133, cy: 168, topY: 158 }, // slot 6: south-west-staffs-right
 ];
+
+// ── Top-bar palettes (theme-aware, review blocker B1-theme-coverage) ──
+// Light-mode palette keeps the original fixed colors; dark-mode palette is a
+// darkened variant so the strip stays legible against the dark canvas/page
+// background. renderTopBar reads the active palette from a ref so the game
+// loop never needs to re-subscribe.
+
+interface TopBarPalette {
+  /** Strip background fill */
+  bg: string;
+  /** 1px highlight on the strip's top edge */
+  topEdge: string;
+  /** 1px shadow on the strip's bottom edge */
+  bottomEdge: string;
+  /** Project-name text color */
+  nameText: string;
+  /** Worker-count label text color */
+  countText: string;
+}
+
+const TOP_BAR_PALETTE_LIGHT: TopBarPalette = {
+  bg: "#d0d0e0",
+  topEdge: "#e4e4f0",
+  bottomEdge: "#9999aa",
+  nameText: "#333",
+  countText: "#336",
+};
+
+const TOP_BAR_PALETTE_DARK: TopBarPalette = {
+  bg: "#26263a",
+  topEdge: "#3a3a55",
+  bottomEdge: "#14141f",
+  nameText: "#d0d0e0",
+  countText: "#9aa3d0",
+};
 
 // Y-sort order: draw characters from back (low Y) to front (high Y)
 const DRAW_ORDER = Array.from({ length: NUM_SLOTS }, (_, i) => i).sort(
@@ -160,6 +196,17 @@ export function PixelCanvas({
   const agentCountLabelRef = useRef(agentCountLabel);
   const collapsedRef = useRef(collapsed);
 
+  // Theme-aware top bar per CLAUDE.md canvas convention: Canvas 2D can't read
+  // CSS tokens, so resolve the palette from the `.dark` class on <html> via
+  // useDarkClass() (MutationObserver-backed) and repaint on flip. The game
+  // loop redraws every tick, so flipping the ref is enough to repaint.
+  // Default is light so SSR/first paint matches the previous behavior.
+  const isDark = useDarkClass();
+  const paletteRef = useRef<TopBarPalette>(TOP_BAR_PALETTE_LIGHT);
+  useEffect(() => {
+    paletteRef.current = isDark ? TOP_BAR_PALETTE_DARK : TOP_BAR_PALETTE_LIGHT;
+  }, [isDark]);
+
   // Effects
   const activeEffectsRef = useRef<ActiveEffect[]>([]);
 
@@ -211,18 +258,23 @@ export function PixelCanvas({
   // ── Render functions ──
 
   const renderTopBar = useCallback((ctx: CanvasRenderingContext2D) => {
+    // Theme-aware top bar (review blocker B1-theme-coverage, round 1): the
+    // palette comes from paletteRef, which tracks the `.dark` class on <html>
+    // via useDarkClass(), so the strip is legible in BOTH light and dark mode
+    // instead of being a fixed pale strip in dark mode.
     const H = 16;
-    ctx.fillStyle = "#d0d0e0";
+    const palette = paletteRef.current;
+    ctx.fillStyle = palette.bg;
     ctx.fillRect(0, 0, CANVAS_W, H);
-    ctx.fillStyle = "#e4e4f0";
+    ctx.fillStyle = palette.topEdge;
     ctx.fillRect(0, 0, CANVAS_W, 1);
-    ctx.fillStyle = "#9999aa";
+    ctx.fillStyle = palette.bottomEdge;
     ctx.fillRect(0, H - 1, CANVAS_W, 1);
 
     ctx.font = "bold 7px monospace";
     ctx.textBaseline = "middle";
 
-    ctx.fillStyle = "#333";
+    ctx.fillStyle = palette.nameText;
     ctx.textAlign = "left";
     const name = projectNameRef.current;
     const displayName =
@@ -230,7 +282,7 @@ export function PixelCanvas({
     ctx.fillText(displayName, 6, H / 2);
 
     ctx.textAlign = "right";
-    ctx.fillStyle = "#336";
+    ctx.fillStyle = palette.countText;
     // Locale-driven count label supplied by the caller (next-intl plural
     // copy). The canvas never builds count text itself — no hardcoded
     // English like "N agent(s)" here anymore.

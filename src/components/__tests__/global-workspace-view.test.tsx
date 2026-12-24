@@ -2,6 +2,8 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PixelWorkspaceSummary } from "@/services/pixel-workspace.service";
 import type { UseActiveWorkspacesResult } from "@/hooks/use-active-workspaces";
@@ -68,11 +70,14 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("GlobalWorkspaceView", () => {
-  it("shows a loading skeleton while the first fetch is in flight", () => {
+  it("shows the semantic page heading plus a loading skeleton while the first fetch is in flight", () => {
     hookState.current = state({ isLoading: true, hasData: false });
     const { container } = render(<GlobalWorkspaceView />);
     expect(container.querySelector(".animate-pulse")).toBeTruthy();
-    expect(screen.queryByText("globalTitle")).toBeNull();
+    // Deliberate change from the previous negative assertion: the heading is
+    // present in EVERY state (loading / initial error / data), so the page
+    // always carries its semantic <h1>. See review note ff605f34 round 2.
+    expect(screen.getByRole("heading", { level: 1, name: "globalTitle" })).toBeInTheDocument();
   });
 
   it("shows the localized global empty state when no project has active workers", () => {
@@ -132,6 +137,31 @@ describe("GlobalWorkspaceView", () => {
     });
   });
 
+  it("statically asserts the WorkspaceTile source has no interactive semantics", () => {
+    // React handlers do not appear in rendered outerHTML, so DOM assertions
+    // above cannot catch a newly-added onClick. This source-level guard reads
+    // the actual component source and fails if WorkspaceTile ever gains
+    // interactive semantics (review note ff605f34 round 2).
+    const source = readFileSync(
+      resolve(__dirname, "../../app/(dashboard)/workspace/global-workspace-view.tsx"),
+      "utf8"
+    );
+    const start = source.indexOf("function WorkspaceTile");
+    expect(start).toBeGreaterThan(-1);
+    // Slice from the tile function up to the next top-level doc comment that
+    // precedes GlobalWorkspaceView.
+    const end = source.indexOf("export function GlobalWorkspaceView", start);
+    expect(end).toBeGreaterThan(start);
+    const tileSource = source.slice(start, end);
+    expect(tileSource).not.toMatch(/onClick/);
+    expect(tileSource).not.toMatch(/\brole=/);
+    expect(tileSource).not.toMatch(/tabIndex/);
+    expect(tileSource).not.toMatch(/<a\s/);
+    expect(tileSource).not.toMatch(/<button/);
+    expect(tileSource).not.toMatch(/\bLink\b/);
+    expect(tileSource).toContain("data-testid=\"tile\"");
+  });
+
   it("shows an explicit error card with retry when the initial fetch fails", async () => {
     hookState.current = state({
       isLoading: false,
@@ -140,6 +170,8 @@ describe("GlobalWorkspaceView", () => {
     });
     const user = userEvent.setup();
     render(<GlobalWorkspaceView />);
+    // The semantic page heading is present in the error state too.
+    expect(screen.getByRole("heading", { level: 1, name: "globalTitle" })).toBeInTheDocument();
     // Dedicated initial-load-error copy (NOT the refreshError wording,
     // which claims "last known data" that does not exist yet).
     expect(screen.getByText("loadError")).toBeInTheDocument();

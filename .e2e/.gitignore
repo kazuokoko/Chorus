@@ -1,0 +1,5 @@
+# Generated runtime artifacts — do not commit
+jwt.txt
+*.log
+*.png
+e2e-results.json

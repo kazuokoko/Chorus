@@ -158232,6 +158232,1163 @@
               ]
             }
           ]
+        },
+        {
+          "type": "frame",
+          "id": "PR59Y",
+          "x": 0,
+          "y": 50000,
+          "name": "Chorus - Project Workspace Page (/projects/[uuid]/workspace)",
+          "width": 1440,
+          "height": 900,
+          "fill": "#FAF8F4",
+          "children": [
+            {
+              "type": "frame",
+              "id": "R2b2e",
+              "name": "Sidebar",
+              "width": 240,
+              "height": "fill_container",
+              "fill": "#FFFFFF",
+              "stroke": "#E5E0D8",
+              "strokeWidth": {
+                "right": 1
+              },
+              "strokeAlignment": "inner",
+              "strokeLinejoin": "round",
+              "layout": "vertical",
+              "gap": 48,
+              "padding": [
+                32,
+                24
+              ],
+              "justifyContent": "space_between",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "H7njL8",
+                  "name": "Sidebar Top",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 48,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "M6hOxu",
+                      "name": "Logo",
+                      "gap": 12,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 4,
+                          "id": "Fgyn9",
+                          "name": "logoMark2",
+                          "fill": "#C67A52",
+                          "width": 28,
+                          "height": 28
+                        },
+                        {
+                          "type": "text",
+                          "id": "KozRM",
+                          "name": "logoText2",
+                          "fill": "#2C2C2C",
+                          "content": "Chorus",
+                          "fontFamily": "IBM Plex Sans",
+                          "fontSize": 18,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "ZuPo3",
+                      "name": "Navigation",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 8,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "IGCIb",
+                          "name": "Back to Projects",
+                          "width": "fill_container",
+                          "gap": 12,
+                          "padding": [
+                            10,
+                            0
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "yKndo",
+                              "width": 12,
+                              "height": 12,
+                              "icon": "arrow-left",
+                              "library": "lucide",
+                              "fill": "#6B6B6B"
+                            },
+                            {
+                              "type": "text",
+                              "id": "yvGyz",
+                              "fill": "#6B6B6B",
+                              "content": "Projects",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 13,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "S6r82k",
+                          "name": "Project Header",
+                          "width": "fill_container",
+                          "padding": [
+                            12,
+                            0,
+                            6,
+                            0
+                          ],
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "qM0Dz",
+                              "fill": "#2C2C2C",
+                              "content": "Project Alpha",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 11,
+                              "fontWeight": "600",
+                              "letterSpacing": 0.5
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "WN7nj",
+                          "name": "Nav Overview",
+                          "width": "fill_container",
+                          "gap": 10,
+                          "padding": [
+                            10,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "bvu9M",
+                              "width": 16,
+                              "height": 16,
+                              "icon": "layout-dashboard",
+                              "library": "lucide",
+                              "fill": "#6B6B6B"
+                            },
+                            {
+                              "type": "text",
+                              "id": "PvOLL",
+                              "fill": "#6B6B6B",
+                              "content": "Overview",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 13,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "CvP6G",
+                          "name": "Nav Ideas",
+                          "width": "fill_container",
+                          "gap": 10,
+                          "padding": [
+                            10,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "eTQKs",
+                              "width": 16,
+                              "height": 16,
+                              "icon": "lightbulb",
+                              "library": "lucide",
+                              "fill": "#6B6B6B"
+                            },
+                            {
+                              "type": "text",
+                              "id": "b1y1GY",
+                              "fill": "#6B6B6B",
+                              "content": "Ideas",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 13,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "MfMLF",
+                          "name": "Nav Documents",
+                          "width": "fill_container",
+                          "gap": 10,
+                          "padding": [
+                            10,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "T5m44",
+                              "width": 16,
+                              "height": 16,
+                              "icon": "file-text",
+                              "library": "lucide",
+                              "fill": "#6B6B6B"
+                            },
+                            {
+                              "type": "text",
+                              "id": "gmdPi",
+                              "fill": "#6B6B6B",
+                              "content": "Documents",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 13,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "EDx7F",
+                          "name": "Nav Proposals",
+                          "width": "fill_container",
+                          "fill": "#FFFFFF",
+                          "cornerRadius": 8,
+                          "gap": 10,
+                          "padding": [
+                            10,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "Yr8pa",
+                              "width": 16,
+                              "height": 16,
+                              "icon": "clipboard-list",
+                              "library": "lucide",
+                              "fill": "#6B6B6B"
+                            },
+                            {
+                              "type": "text",
+                              "id": "HVSJc",
+                              "fill": "#6B6B6B",
+                              "content": "Proposals",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 13,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "T9rD90",
+                          "name": "Nav Tasks",
+                          "width": "fill_container",
+                          "gap": 10,
+                          "padding": [
+                            10,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "Xiq87",
+                              "width": 16,
+                              "height": 16,
+                              "icon": "check-square",
+                              "library": "lucide",
+                              "fill": "#6B6B6B"
+                            },
+                            {
+                              "type": "text",
+                              "id": "E9rpu",
+                              "fill": "#6B6B6B",
+                              "content": "Tasks",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 13,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "n8dj9",
+                          "name": "Nav Pixel Workspace Active",
+                          "width": "fill_container",
+                          "fill": "#F5F2EC",
+                          "cornerRadius": 8,
+                          "gap": 10,
+                          "padding": [
+                            10,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "qmaGh",
+                              "name": "PixelWorkspaceNavIcon",
+                              "width": 16,
+                              "height": 16,
+                              "icon": "layout-grid",
+                              "library": "lucide",
+                              "fill": "#C67A52"
+                            },
+                            {
+                              "type": "text",
+                              "id": "dHLxZ",
+                              "name": "PixelWorkspaceNavLabel",
+                              "fill": "#2C2C2C",
+                              "content": "Pixel Workspace",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 13,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "VVXwc",
+                          "name": "Nav Activity",
+                          "width": "fill_container",
+                          "gap": 10,
+                          "padding": [
+                            10,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "W0V2yH",
+                              "width": 16,
+                              "height": 16,
+                              "icon": "activity",
+                              "library": "lucide",
+                              "fill": "#6B6B6B"
+                            },
+                            {
+                              "type": "text",
+                              "id": "K7Wm2",
+                              "fill": "#6B6B6B",
+                              "content": "Activity",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 13,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "t8NFj",
+                          "name": "Nav Knowledge",
+                          "width": "fill_container",
+                          "gap": 10,
+                          "padding": [
+                            10,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "swZ5Y",
+                              "width": 16,
+                              "height": 16,
+                              "icon": "book-open",
+                              "library": "lucide",
+                              "fill": "#6B6B6B"
+                            },
+                            {
+                              "type": "text",
+                              "id": "FDocV",
+                              "fill": "#6B6B6B",
+                              "content": "Knowledge",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 13,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "JG0X1",
+                  "name": "Sidebar Bottom",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 24,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "pKzwE",
+                      "name": "User Profile",
+                      "width": "fill_container",
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "hjKBv",
+                          "name": "avatar2",
+                          "width": 36,
+                          "height": 36,
+                          "fill": "#C67A52",
+                          "cornerRadius": 18,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "avDft",
+                              "name": "avatarText2",
+                              "fill": "#FFFFFF",
+                              "content": "JD",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 10,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "NfZx8",
+                          "name": "userInfo2",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "nvE5Q",
+                              "name": "userName2",
+                              "fill": "#2C2C2C",
+                              "content": "John Doe",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 12,
+                              "fontWeight": "500"
+                            },
+                            {
+                              "type": "text",
+                              "id": "d4fVr9",
+                              "name": "userRole2",
+                              "fill": "#6B6B6B",
+                              "content": "Tech Lead",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 10,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "qshYN",
+              "name": "Main Content",
+              "width": "fill_container",
+              "height": "fill_container",
+              "layout": "vertical",
+              "gap": 24,
+              "padding": [
+                32,
+                40
+              ],
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "bME4Q",
+                  "name": "Top Bar",
+                  "width": "fill_container",
+                  "justifyContent": "space_between",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "boM0F",
+                      "name": "breadcrumbs2",
+                      "fill": "#9A9A9A",
+                      "content": "Project Alpha / Pixel Workspace",
+                      "fontFamily": "IBM Plex Sans",
+                      "fontSize": 11,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "u0OFdW",
+                      "name": "topActions2",
+                      "gap": 16,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "w4ApX",
+                          "name": "searchIcon2",
+                          "width": 16,
+                          "height": 16,
+                          "icon": "search",
+                          "library": "lucide",
+                          "fill": "#9A9A9A"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "d8sWU",
+                          "name": "bellIcon2",
+                          "width": 16,
+                          "height": 16,
+                          "icon": "bell",
+                          "library": "lucide",
+                          "fill": "#9A9A9A"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "F3tbJ",
+                  "name": "Title Section",
+                  "width": "fill_container",
+                  "justifyContent": "space_between",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "qc3CU",
+                      "name": "titleLeft2",
+                      "layout": "vertical",
+                      "gap": 8,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "x1mVkK",
+                          "name": "pageTitle2",
+                          "fill": "#2C2C2C",
+                          "content": "Pixel Workspace",
+                          "fontFamily": "IBM Plex Sans",
+                          "fontSize": 24,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "LRmzw",
+                          "name": "pageSubtitle2",
+                          "fill": "#6B6B6B",
+                          "content": "Live view of active workers in E2E Alpha Project",
+                          "fontFamily": "IBM Plex Sans",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "GaktO",
+                      "name": "pendingBadge",
+                      "fill": "#C67A52",
+                      "cornerRadius": 6,
+                      "gap": 8,
+                      "padding": [
+                        5,
+                        10
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "aird8",
+                          "name": "pendingBadgeText",
+                          "fill": "#FFFFFF",
+                          "content": "2 agents",
+                          "fontFamily": "IBM Plex Sans",
+                          "fontSize": 12,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "fh7zF",
+                  "name": "Workspace Content",
+                  "width": "fill_container",
+                  "height": "fill_container",
+                  "layout": "vertical",
+                  "gap": 16,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "DVkLr",
+                      "name": "Worker Count Summary",
+                      "fill": "#6B6B6B",
+                      "content": "2 agents",
+                      "fontFamily": "IBM Plex Sans",
+                      "fontSize": 13,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Z1QB24",
+                      "name": "Pixel Canvas",
+                      "clip": true,
+                      "width": "fill_container",
+                      "height": 520,
+                      "fill": "#2A2A44",
+                      "cornerRadius": 12,
+                      "layout": "none",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "c8ihD",
+                          "x": 0,
+                          "y": 0,
+                          "name": "Worker Top Bar",
+                          "width": 1120,
+                          "height": 36,
+                          "fill": "#d0d0e0",
+                          "padding": [
+                            0,
+                            12
+                          ],
+                          "justifyContent": "space_between",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "wLTAD",
+                              "name": "Worker Top Bar Name",
+                              "fill": "#333333",
+                              "content": "Pixel-Agent-Alpha",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 12,
+                              "fontWeight": "500"
+                            },
+                            {
+                              "type": "text",
+                              "id": "SZ0VE",
+                              "name": "Worker Top Bar Meta",
+                              "fill": "#333366",
+                              "content": "2 agents",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 11,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 4,
+                          "id": "j0IKEy",
+                          "x": 120,
+                          "y": 140,
+                          "name": "Worker Sprite 1",
+                          "fill": "#C67A52",
+                          "width": 18,
+                          "height": 18
+                        },
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 4,
+                          "id": "BPmSW",
+                          "x": 184,
+                          "y": 180,
+                          "name": "Worker Sprite 2",
+                          "fill": "#6B8FB4",
+                          "width": 18,
+                          "height": 18
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "ClerP",
+          "x": 0,
+          "y": 51000,
+          "name": "Chorus - Global Grid (/workspace)",
+          "width": 1440,
+          "height": 900,
+          "fill": "#FAF8F4",
+          "children": [
+            {
+              "type": "frame",
+              "id": "fIFNQ",
+              "name": "Sidebar",
+              "width": 240,
+              "height": "fill_container",
+              "fill": "#FFFFFF",
+              "stroke": "#E5E0D8",
+              "strokeWidth": {
+                "right": 1
+              },
+              "strokeAlignment": "inner",
+              "strokeLinejoin": "round",
+              "layout": "vertical",
+              "gap": 48,
+              "padding": [
+                32,
+                24
+              ],
+              "justifyContent": "space_between",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "gV8oN",
+                  "name": "Sidebar Top",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 48,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "E4JpU7",
+                      "name": "Logo",
+                      "gap": 12,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 4,
+                          "id": "PnZv0",
+                          "name": "logoMark2",
+                          "fill": "#C67A52",
+                          "width": 28,
+                          "height": 28
+                        },
+                        {
+                          "type": "text",
+                          "id": "zStFX",
+                          "name": "logoText2",
+                          "fill": "#2C2C2C",
+                          "content": "Chorus",
+                          "fontFamily": "IBM Plex Sans",
+                          "fontSize": 18,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "fWMcF",
+                      "name": "Navigation",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 8,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "tCw82",
+                          "name": "Nav Projects",
+                          "width": "fill_container",
+                          "gap": 10,
+                          "padding": [
+                            10,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "pZ3YI",
+                              "width": 16,
+                              "height": 16,
+                              "icon": "folder-kanban",
+                              "library": "lucide",
+                              "fill": "#6B6B6B"
+                            },
+                            {
+                              "type": "text",
+                              "id": "JL2dt",
+                              "fill": "#6B6B6B",
+                              "content": "Projects",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 13,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "MtO16",
+                          "name": "Nav Pixel Workspace Active",
+                          "width": "fill_container",
+                          "fill": "#F5F2EC",
+                          "cornerRadius": 8,
+                          "gap": 10,
+                          "padding": [
+                            10,
+                            12
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "icon",
+                              "id": "hXD7h",
+                              "name": "PixelWorkspaceNavIcon",
+                              "width": 16,
+                              "height": 16,
+                              "icon": "layout-grid",
+                              "library": "lucide",
+                              "fill": "#C67A52"
+                            },
+                            {
+                              "type": "text",
+                              "id": "SJRaH",
+                              "name": "PixelWorkspaceNavLabel",
+                              "fill": "#2C2C2C",
+                              "content": "Pixel Workspace",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 13,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "T8jaPm",
+                  "name": "Sidebar Bottom",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 24,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "U0RIg",
+                      "name": "User Profile",
+                      "width": "fill_container",
+                      "gap": 8,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "kcnOD",
+                          "name": "avatar2",
+                          "width": 36,
+                          "height": 36,
+                          "fill": "#C67A52",
+                          "cornerRadius": 18,
+                          "justifyContent": "center",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "PDSk8",
+                              "name": "avatarText2",
+                              "fill": "#FFFFFF",
+                              "content": "JD",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 10,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "VBEYt",
+                          "name": "userInfo2",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "i6qvo",
+                              "name": "userName2",
+                              "fill": "#2C2C2C",
+                              "content": "John Doe",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 12,
+                              "fontWeight": "500"
+                            },
+                            {
+                              "type": "text",
+                              "id": "u7CSAo",
+                              "name": "userRole2",
+                              "fill": "#6B6B6B",
+                              "content": "Tech Lead",
+                              "fontFamily": "IBM Plex Sans",
+                              "fontSize": 10,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "KEytI",
+              "name": "Main Content",
+              "width": "fill_container",
+              "height": "fill_container",
+              "layout": "vertical",
+              "gap": 24,
+              "padding": [
+                32,
+                40
+              ],
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "kqcz5",
+                  "name": "Top Bar",
+                  "width": "fill_container",
+                  "justifyContent": "space_between",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "X8RMbw",
+                      "name": "breadcrumbs2",
+                      "fill": "#9A9A9A",
+                      "content": "Project Alpha / Proposals",
+                      "fontFamily": "IBM Plex Sans",
+                      "fontSize": 11,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "SrHgg",
+                      "name": "topActions2",
+                      "gap": 16,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "oBiwO",
+                          "name": "searchIcon2",
+                          "width": 16,
+                          "height": 16,
+                          "icon": "search",
+                          "library": "lucide",
+                          "fill": "#9A9A9A"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "qUK8k",
+                          "name": "bellIcon2",
+                          "width": 16,
+                          "height": 16,
+                          "icon": "bell",
+                          "library": "lucide",
+                          "fill": "#9A9A9A"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "EJ3qM",
+                  "name": "Title Section",
+                  "width": "fill_container",
+                  "justifyContent": "space_between",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "IB8Ye",
+                      "name": "titleLeft2",
+                      "layout": "vertical",
+                      "gap": 8,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "nNcTh",
+                          "name": "pageTitle2",
+                          "fill": "#2C2C2C",
+                          "content": "Pixel Workspace",
+                          "fontFamily": "IBM Plex Sans",
+                          "fontSize": 24,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "JivlA",
+                          "name": "pageSubtitle2",
+                          "fill": "#6B6B6B",
+                          "content": "Live view of active workers across your projects",
+                          "fontFamily": "IBM Plex Sans",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "aw1DX",
+                      "name": "pendingBadge",
+                      "fill": "#C67A52",
+                      "cornerRadius": 6,
+                      "gap": 8,
+                      "padding": [
+                        5,
+                        10
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "ZH7T3",
+                          "name": "pendingBadgeText",
+                          "fill": "#FFFFFF",
+                          "content": "2 active projects",
+                          "fontFamily": "IBM Plex Sans",
+                          "fontSize": 12,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "UWSyU",
+                  "name": "Project Tiles",
+                  "width": "fill_container",
+                  "height": "fill_container",
+                  "layout": "vertical",
+                  "gap": 16,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "f75ru0",
+                      "name": "Project Tile - E2E Alpha Project",
+                      "width": "fill_container",
+                      "height": 320,
+                      "fill": "#FFFFFF",
+                      "cornerRadius": 12,
+                      "stroke": "#E5E0D8",
+                      "strokeWidth": 1,
+                      "layout": "vertical",
+                      "gap": 12,
+                      "padding": 16,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "TDpow",
+                          "name": "Tile Project Name",
+                          "fill": "#2C2C2C",
+                          "content": "E2E Alpha Project",
+                          "fontFamily": "IBM Plex Sans",
+                          "fontSize": 16,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "tXpxb",
+                          "name": "Tile Worker Count",
+                          "fill": "#6B6B6B",
+                          "content": "2 agents",
+                          "fontFamily": "IBM Plex Sans",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        },
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 8,
+                          "id": "Do29M",
+                          "name": "Tile Mini Canvas",
+                          "fill": "#2A2A44",
+                          "width": "fill_container",
+                          "height": 200
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "I3SvbO",
+                      "name": "Project Tile - E2E Gamma Project",
+                      "width": "fill_container",
+                      "height": 320,
+                      "fill": "#FFFFFF",
+                      "cornerRadius": 12,
+                      "stroke": "#E5E0D8",
+                      "strokeWidth": 1,
+                      "layout": "vertical",
+                      "gap": 12,
+                      "padding": 16,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "TSjIl",
+                          "name": "Tile Project Name",
+                          "fill": "#2C2C2C",
+                          "content": "E2E Gamma Project",
+                          "fontFamily": "IBM Plex Sans",
+                          "fontSize": 16,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "f9FOHQ",
+                          "name": "Tile Worker Count",
+                          "fill": "#6B6B6B",
+                          "content": "1 agent",
+                          "fontFamily": "IBM Plex Sans",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        },
+                        {
+                          "type": "rectangle",
+                          "cornerRadius": 8,
+                          "id": "N9zOfK",
+                          "name": "Tile Mini Canvas",
+                          "fill": "#2A2A44",
+                          "width": "fill_container",
+                          "height": 200
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "note",
+          "id": "scBVQ",
+          "x": 3060,
+          "y": 24126,
+          "name": "Presence Popover Note",
+          "width": 0,
+          "height": 0,
+          "content": "Agent Presence popover (DaemonPresenceEntry): roster + Open chat only. The legacy Open pixel workspace action was removed in 9b482630. Pixel workspace is reached via project sidebar nav (/projects/[uuid]/workspace) and global nav (/workspace)."
         }
       ]
     }

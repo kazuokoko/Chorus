@@ -58,9 +58,11 @@ function WorkspaceTile({ summary }: { summary: PixelWorkspaceSummary }) {
  * Global read-only Pixel Workspace grid shown at /workspace.
  *
  * Renders one passive tile per active accessible project (batched via
- * {@link useActiveWorkspaces}) in a mobile-responsive grid. States:
- * - initial loading → skeleton grid;
- * - initial failure (no data yet) → dedicated error card with retry;
+ * {@link useActiveWorkspaces}) in a mobile-responsive grid. States (all of
+ * them render the semantic page <h1> so the heading is present in every
+ * state):
+ * - initial loading → real <h1> title + skeleton description/tiles;
+ * - initial failure (no data yet) → <h1> header + dedicated error card with retry;
  * - refresh failure with last-good data → non-blocking banner, tiles kept;
  * - no active workers anywhere → localized global empty state.
  *
@@ -90,7 +92,7 @@ export function GlobalWorkspaceView() {
     return (
       <div className="space-y-6">
         <div className="space-y-2">
-          <Skeleton className="h-7 w-48" />
+          <h1 className="text-2xl font-bold tracking-tight">{t("globalTitle")}</h1>
           <Skeleton className="h-4 w-72" />
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -104,16 +106,22 @@ export function GlobalWorkspaceView() {
 
   if (initialLoadFailed) {
     return (
-      <Card className="border-destructive/40">
-        <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
-          <AlertTriangle className="h-8 w-8 text-destructive" aria-hidden="true" />
-          <p className="text-sm text-muted-foreground">{t("loadError")}</p>
-          <Button variant="outline" size="sm" onClick={refresh}>
-            <RefreshCcw className="mr-2 h-4 w-4" aria-hidden="true" />
-            {t("retry")}
-          </Button>
-        </CardContent>
-      </Card>
+      <div className="space-y-6">
+        <div className="space-y-2">
+          <h1 className="text-2xl font-bold tracking-tight">{t("globalTitle")}</h1>
+          <p className="text-sm text-muted-foreground">{t("globalDescription")}</p>
+        </div>
+        <Card className="border-destructive/40">
+          <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
+            <AlertTriangle className="h-8 w-8 text-destructive" aria-hidden="true" />
+            <p className="text-sm text-muted-foreground">{t("loadError")}</p>
+            <Button variant="outline" size="sm" onClick={refresh}>
+              <RefreshCcw className="mr-2 h-4 w-4" aria-hidden="true" />
+              {t("retry")}
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
     );
   }
 

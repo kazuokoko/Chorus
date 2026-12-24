@@ -27,7 +27,7 @@ vi.mock("@/lib/auth-server", () => ({ getServerAuthContext: mocks.auth }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 vi.mock("@/services/project.service", () => ({ deleteProject: vi.fn() }));
-vi.mock("@/services/session.service", () => ({ getActiveSessionsForProject: vi.fn() }));
+vi.mock("@/services/session.service", () => ({ getActiveWorkersForProject: vi.fn() }));
 vi.mock("@/services/project-agent-cwd.service", () => ({
   CwdServiceError: mocks.CwdServiceError,
   updateProjectWithAgentCwds: mocks.update,
@@ -37,8 +37,9 @@ vi.mock("@/lib/logger", () => ({
 }));
 
 import { CwdServiceError } from "@/services/project-agent-cwd.service";
-import { denyUnlessProjectOperation } from "@/lib/project-access-action";
-import { updateProjectAction } from "../actions";
+import { denyUnlessProjectOperation, denyUnlessProjectAccess } from "@/lib/project-access-action";
+import { getActiveWorkersForProject } from "@/services/session.service";
+import { getProjectActiveWorkersAction, updateProjectAction } from "../actions";
 
 describe("updateProjectAction", () => {
   beforeEach(() => {
@@ -115,5 +116,41 @@ describe("updateProjectAction", () => {
       error: { code: "NOT_FOUND", message: "Project not found" },
     });
     expect(mocks.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("getProjectActiveWorkersAction", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("fails closed with Unauthorized when the caller is not authenticated", async () => {
+    mocks.auth.mockResolvedValue(null);
+
+    await expect(getProjectActiveWorkersAction("project-1")).resolves.toEqual({
+      success: false,
+      error: "Unauthorized",
+    });
+    expect(denyUnlessProjectAccess).not.toHaveBeenCalled();
+    expect(getActiveWorkersForProject).not.toHaveBeenCalled();
+  });
+
+  it("passes through the project-access denial when the caller lacks viewer access", async () => {
+    mocks.auth.mockResolvedValue({ companyUuid: "company-1", actorUuid: "user-1" });
+    vi.mocked(denyUnlessProjectAccess).mockResolvedValueOnce({
+      success: false,
+      error: "You do not have access to this project",
+    });
+
+    await expect(getProjectActiveWorkersAction("project-1")).resolves.toEqual({
+      success: false,
+      error: "You do not have access to this project",
+    });
+    expect(denyUnlessProjectAccess).toHaveBeenCalledWith(
+      { companyUuid: "company-1", actorUuid: "user-1" },
+      "project-1",
+      "viewer",
+    );
+    expect(getActiveWorkersForProject).not.toHaveBeenCalled();
   });
 });

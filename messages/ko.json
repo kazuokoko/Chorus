@@ -269,7 +269,7 @@
     "yesterday": "어제"
   },
   "nav": {
-    "workspacePixel": "Pixel Workspace",
+    "workspacePixel": "Pixel 워크스페이스",
     "projects": "프로젝트",
     "settings": "설정",
     "overview": "개요",
@@ -1774,7 +1774,6 @@
     "retry": "다시 시도"
   },
   "pixelCanvas": {
-    "title": "워크스페이스",
     "workerCount": "{count}개의 에이전트"
   },
   "notifications": {

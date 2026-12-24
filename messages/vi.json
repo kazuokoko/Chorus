@@ -1774,7 +1774,6 @@
     "retry": "Thử lại"
   },
   "pixelCanvas": {
-    "title": "Workspace",
     "workerCount": "{count} agent"
   },
   "notifications": {

@@ -10,11 +10,7 @@ import {
   updateProjectWithAgentCwds,
 } from "@/services/project-agent-cwd.service";
 import { revalidatePath } from "next/cache";
-import {
-  getActiveSessionsForProject,
-  getActiveWorkersForProject,
-  type TaskSessionInfo,
-} from "@/services/session.service";
+import { getActiveWorkersForProject, type TaskSessionInfo } from "@/services/session.service";
 import logger from "@/lib/logger";
 import {
   denyUnlessProjectAccess,
@@ -115,27 +111,6 @@ export async function updateProjectAction(
   }
 }
 
-export async function getProjectActiveSessionsAction(projectUuid: string): Promise<{
-  success: boolean;
-  data?: TaskSessionInfo[];
-  error?: string;
-}> {
-  const auth = await getServerAuthContext();
-  if (!auth) {
-    return { success: false, error: "Unauthorized" };
-  }
-  const denied = await denyUnlessProjectAccess(auth, projectUuid, "viewer");
-  if (denied) return denied;
-
-  try {
-    const sessions = await getActiveSessionsForProject(auth.companyUuid, projectUuid);
-    return { success: true, data: sessions };
-  } catch (error) {
-    logger.error({ err: error }, "Failed to fetch active sessions");
-    return { success: false, error: "Failed to fetch active sessions" };
-  }
-}
-
 /** Data payload of {@link getProjectActiveWorkersAction}. */
 export interface ProjectActiveWorkersData {
   /** Slot-capped worker list (≤ 7) for rendering the pixel canvas. */
@@ -147,14 +122,13 @@ export interface ProjectActiveWorkersData {
 /**
  * Active workers for the project Pixel Workspace page.
  *
- * Result shape is deliberately SEPARATE from {@link getProjectActiveSessionsAction}'s
- * plain `TaskSessionInfo[]`: the Pixel Workspace page must show the TRUE total
- * worker count even when the visual canvas slots are capped at 7, so this action
- * returns `{ workers (capped ≤7 for slots), workerCount (true total) }`.
+ * The Pixel Workspace page must show the TRUE total worker count even when the
+ * visual canvas slots are capped at 7, so this action returns
+ * `{ workers (capped ≤7 for slots), workerCount (true total) }`.
  *
  * @param projectUuid - project whose active workers should be listed
- * @returns `{ success, data?: { workers, workerCount }, error? }`; same auth and
- *   project-access gating (viewer) as the sessions action.
+ * @returns `{ success, data?: { workers, workerCount }, error? }`; requires an
+ *   authenticated caller with project viewer access.
  */
 export async function getProjectActiveWorkersAction(projectUuid: string): Promise<{
   success: boolean;

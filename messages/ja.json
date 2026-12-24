@@ -269,7 +269,7 @@
     "yesterday": "昨日"
   },
   "nav": {
-    "workspacePixel": "Pixel Workspace",
+    "workspacePixel": "Pixel ワークスペース",
     "projects": "プロジェクト",
     "settings": "設定",
     "overview": "概要",
@@ -1774,7 +1774,6 @@
     "retry": "再試行"
   },
   "pixelCanvas": {
-    "title": "ワークスペース",
     "workerCount": "{count}件のエージェント"
   },
   "notifications": {

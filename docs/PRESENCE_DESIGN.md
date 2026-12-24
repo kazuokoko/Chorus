@@ -151,13 +151,13 @@ Sessions answer "who is assigned to what work?" — presence answers "what is ha
 
 ### PixelCanvas Visualization
 
-**Files:** `src/components/pixel-canvas.tsx`, `src/components/pixel-canvas-widget.tsx`
+**Files:** `src/components/pixel-canvas.tsx` (consumers: `src/app/(dashboard)/projects/[uuid]/workspace/project-workspace-view.tsx` for the project page, and `src/app/(dashboard)/workspace/global-workspace-view.tsx` for the global grid)
 
-A project-level visualization showing up to 7 active workers as animated pixel-art sprites. It combines both data sources:
+A workspace visualization showing up to 7 active workers as animated pixel-art sprites. It combines both data sources:
 - Session-based workers (agents with active sessions and task checkins)
 - Sessionless agents (main agents with in_progress task assignments)
 
-Sprite states (`empty`, `idle`, `typing`, `celebrate`, `looking`) are driven by SSE events, providing a playful real-time view of project activity.
+Sprite states (`empty`, `idle`, `typing`, `celebrate`, `looking`) are driven by 5-second polling of the `getActivePixelWorkspacesAction` (global grid) and `getProjectActiveWorkersAction` (project page) server actions — not by SSE. Polling runs through the shared `usePolledAction` hook, which skips intervals while the tab is hidden and refreshes immediately on visibility change. The former project-level `pixel-canvas-widget.tsx` popup entry and its `pixel-activity-context.tsx` SSE bridge were removed (commit 9b482630); PixelCanvas is now rendered only from the two workspace surfaces above.
 
 ## Design Decisions
 

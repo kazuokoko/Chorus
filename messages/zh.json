@@ -269,7 +269,7 @@
     "yesterday": "昨天"
   },
   "nav": {
-    "workspacePixel": "Pixel Workspace",
+    "workspacePixel": "Pixel 工作区",
     "projects": "项目",
     "settings": "设置",
     "overview": "概览",
@@ -1774,7 +1774,6 @@
     "retry": "重试"
   },
   "pixelCanvas": {
-    "title": "工作区",
     "workerCount": "{count} 个智能体"
   },
   "notifications": {
