@@ -2846,7 +2846,6 @@
     "popoverTitle": "オンラインのエージェント",
     "connectionIdle": "アイドル — 実行中またはキュー待ちの作業はありません。",
     "openChat": "会話を開く",
-    "openPixelWorkspace": "ピクセルワークスペースを開く",
     "unknownPath": "不明なパス",
     "unknownHost": "不明なホスト",
     "roster": {

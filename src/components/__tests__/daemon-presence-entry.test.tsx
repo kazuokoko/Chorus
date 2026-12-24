@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 //
 // Component tests for the bottom-right DaemonPresenceEntry (the single floating
-// affordance that replaced the sidebar presence pill + the pixel-canvas button).
+// affordance that replaced the sidebar presence pill + the legacy pixel-canvas
+// button; the legacy "Open pixel workspace" popup entry is removed and must
+// never render again).
 //
 // Focus: the three non-silent presence states the AC calls out, rendered on the
 // floating trigger button:
@@ -106,14 +108,6 @@ vi.mock("@/contexts/agent-presence-context", () => ({
   useAgentPresence: () => mockPresence(),
 }));
 
-// usePixelActivityOptional is the shell↔project bridge for the "View activity"
-// affordance; mock it per-test. Default: null (no project context) — the entry
-// then omits the affordance. Tests that assert its presence set a value.
-const mockPixelActivity = vi.fn(() => null as unknown);
-vi.mock("@/contexts/pixel-activity-context", () => ({
-  usePixelActivityOptional: () => mockPixelActivity(),
-}));
-
 import { DaemonPresenceEntry } from "../daemon-presence-entry";
 import { ExecutionRow } from "@/components/agent-presence";
 
@@ -193,8 +187,6 @@ function setPresence(over: Partial<AgentPresenceValue>) {
 describe("DaemonPresenceEntry — three presence states", () => {
   beforeEach(() => {
     mockPresence.mockReset();
-    mockPixelActivity.mockReset();
-    mockPixelActivity.mockReturnValue(null);
   });
 
   it("idle (0 online): visible, shows the full '0 agents online' unit, no error text", () => {
@@ -305,8 +297,6 @@ describe("DaemonPresenceEntry — three presence states", () => {
 describe("DaemonPresenceEntry — popover content", () => {
   beforeEach(() => {
     mockPresence.mockReset();
-    mockPixelActivity.mockReset();
-    mockPixelActivity.mockReturnValue(null);
   });
 
   it("lists online connections with running/queued executions and drops interrupted rows", async () => {
@@ -444,8 +434,6 @@ describe("DaemonPresenceEntry — popover content", () => {
 describe("DaemonPresenceEntry — widened popover + stacked task rows", () => {
   beforeEach(() => {
     mockPresence.mockReset();
-    mockPixelActivity.mockReset();
-    mockPixelActivity.mockReturnValue(null);
   });
 
   // The popover is a viewport-clamped ~400px so titles get room and it never
@@ -530,65 +518,35 @@ describe("DaemonPresenceEntry — widened popover + stacked task rows", () => {
   });
 });
 
-describe("DaemonPresenceEntry — pixel 'Open pixel workspace' affordance", () => {
+describe("DaemonPresenceEntry — legacy pixel popup entry is gone", () => {
   beforeEach(() => {
     mockPresence.mockReset();
-    mockPixelActivity.mockReset();
   });
 
-  it("shows 'Open pixel workspace' and opens the pixel view when a project context is available", async () => {
+  it("never renders 'Open pixel workspace' in the popover (legacy entry removed)", async () => {
     setPresence({ status: "ok", onlineCount: 0, connections: [] });
-    const setOpen = vi.fn();
-    // Inside a project context: the bridge exists and reports available.
-    mockPixelActivity.mockReturnValue({
-      open: false,
-      setOpen,
-      available: true,
-      setAvailable: vi.fn(),
-    });
 
     const user = userEvent.setup();
     render(<DaemonPresenceEntry />);
     await user.click(screen.getByRole("button", { name: TRIGGER_LABEL }));
 
-    const openPixel = await screen.findByRole("button", {
-      name: "Open pixel workspace",
-    });
-    await user.click(openPixel);
-    expect(setOpen).toHaveBeenCalledWith(true);
-  });
-
-  it("omits 'Open pixel workspace' on a global page (bridge absent → null)", async () => {
-    setPresence({ status: "ok", onlineCount: 0, connections: [] });
-    mockPixelActivity.mockReturnValue(null);
-
-    const user = userEvent.setup();
-    render(<DaemonPresenceEntry />);
-    await user.click(screen.getByRole("button", { name: TRIGGER_LABEL }));
-
-    // The roster/CTA renders (portal mounted) but no "Open pixel workspace" action.
+    // The roster/CTA renders (portal mounted) — but the legacy pixel action
+    // no longer exists anywhere in the popup, project context or not.
     await screen.findByText("npx @chorus-aidlc/chorus daemon");
     expect(
       screen.queryByRole("button", { name: "Open pixel workspace" }),
     ).toBeNull();
+    expect(screen.queryByText("Open pixel workspace")).toBeNull();
   });
 
-  it("omits 'Open pixel workspace' when the bridge exists but reports NOT available (project unmounted)", async () => {
+  it("keeps the roster and 'Open chat' action intact after the removal", async () => {
     setPresence({ status: "ok", onlineCount: 0, connections: [] });
-    mockPixelActivity.mockReturnValue({
-      open: false,
-      setOpen: vi.fn(),
-      available: false,
-      setAvailable: vi.fn(),
-    });
 
     const user = userEvent.setup();
     render(<DaemonPresenceEntry />);
     await user.click(screen.getByRole("button", { name: TRIGGER_LABEL }));
 
     await screen.findByText("npx @chorus-aidlc/chorus daemon");
-    expect(
-      screen.queryByRole("button", { name: "Open pixel workspace" }),
-    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Open chat" })).toBeTruthy();
   });
 });

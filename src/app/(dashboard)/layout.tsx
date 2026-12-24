@@ -19,10 +19,8 @@ import {
   getGlobalNavItems,
   isGlobalPagePathname,
 } from "@/app/(dashboard)/global-nav-items";
-import { PixelCanvasWidget } from "@/components/pixel-canvas-widget";
 import { RealtimeProvider } from "@/contexts/realtime-context";
 import { AgentPresenceProvider } from "@/contexts/agent-presence-context";
-import { PixelActivityProvider } from "@/contexts/pixel-activity-context";
 import { AuthProvider } from "@/contexts/auth-context";
 import { UserIdentityAvatar } from "@/components/user-identity-avatar";
 import { UserIdentityName } from "@/components/user-identity-name";
@@ -587,11 +585,6 @@ export default function DashboardLayout({
         survives route changes and consumes the DashboardEventProvider transport
         alongside the per-route RealtimeProvider branches below. */}
     <AgentPresenceProvider>
-    {/* PixelActivityProvider — the shell↔project bridge that lets the shell-level
-        DaemonPresenceEntry open the project-scoped pixel-canvas activity view.
-        Wraps both the entry (reads `available` + toggles `open`) and the
-        project-branch PixelCanvasWidget (registers `available`, consumes `open`). */}
-    <PixelActivityProvider>
     {/* "View all" modal — mounted once in the shell, open-state bound to the
         provider's modalOpen/setModalOpen. The floating entry's "Open chat"
         action opens it via setModalOpen(true); there is no standalone route. */}
@@ -643,10 +636,6 @@ export default function DashboardLayout({
       {isProjectContext && currentProjectUuid ? (
         <RealtimeProvider projectUuid={currentProjectUuid}>
           <main className="flex-1 flex flex-col overflow-auto pt-14 md:pt-0"><div className={`mx-auto w-full flex-1 flex flex-col ${isFullWidthPage ? "" : "max-w-[1200px]"}`}><PageTransition>{children}</PageTransition></div></main>
-          <PixelCanvasWidget
-            projectUuid={currentProjectUuid}
-            projectName={currentProject?.name || ""}
-          />
         </RealtimeProvider>
       ) : pathname === "/projects" || pathname.startsWith("/project-groups") ? (
         <RealtimeProvider>
@@ -656,7 +645,6 @@ export default function DashboardLayout({
         <main className="flex-1 flex flex-col overflow-auto pt-14 md:pt-0"><div className={`mx-auto w-full flex-1 flex flex-col ${isFullWidthPage ? "" : "max-w-[1200px]"}`}><PageTransition>{children}</PageTransition></div></main>
       )}
     </div>
-    </PixelActivityProvider>
     </AgentPresenceProvider>
     </ProjectQuickAccessProvider>
     </AuthProvider>

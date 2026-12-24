@@ -23,12 +23,12 @@
 // "unavailable", never "0 online"), and online (emphasized count + pulsing dot,
 // reduced-motion-aware). The roster body is the shared `PresenceRosterBody`.
 //
-// The project-scoped pixel "View activity" secondary affordance is added by a
-// follow-on task; this component intentionally leaves a slot (`extraActions`) for
-// it so the pixel bridge can inject it without reworking the entry.
+// The legacy project-scoped "Open pixel workspace" affordance and its pixel
+// bridge have been removed (task e68ba445): pixel workspace now lives on the
+// project full page and the global grid, so no popup entry point remains.
 
 import { useTranslations } from "next-intl";
-import { MessagesSquare, LayoutGrid } from "lucide-react";
+import { MessagesSquare } from "lucide-react";
 import {
   Popover,
   PopoverContent,
@@ -36,7 +36,6 @@ import {
 } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
 import { useAgentPresence } from "@/contexts/agent-presence-context";
-import { usePixelActivityOptional } from "@/contexts/pixel-activity-context";
 import {
   groupConnectionsByAgent,
   onlineConnectionsOnly,
@@ -75,11 +74,6 @@ export function DaemonPresenceEntry() {
     executionsByConnection,
     setModalOpen,
   } = useAgentPresence();
-  // Optional pixel-activity bridge: present only inside a project context (where
-  // the project-scoped pixel widget is mounted and has registered `available`).
-  // On global pages the provider is absent (null) or `available` is false, so the
-  // "View activity" affordance is omitted entirely — not merely disabled.
-  const pixel = usePixelActivityOptional();
 
   // Online-only presence: filter to the ONLINE connection set FIRST, then group by
   // agent. `onlineAgentGroups.length` is the number of DISTINCT agents with >= 1 online
@@ -159,22 +153,6 @@ export function DaemonPresenceEntry() {
             connections={connections}
             executionsByConnection={executionsByConnection}
             onOpenChat={() => setModalOpen(true)}
-            extraActions={
-              // "Open pixel workspace" — present ONLY inside a project context (the
-              // pixel bridge exists AND has registered availability). Opens the
-              // project-scoped pixel-canvas view via the shell↔project bridge.
-              pixel?.available ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => pixel.setOpen(true)}
-                  className="w-full justify-center gap-2 text-[12px] font-medium text-muted-foreground hover:text-foreground"
-                >
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                  {t("openPixelWorkspace")}
-                </Button>
-              ) : undefined
-            }
           />
         </PopoverContent>
       </Popover>
@@ -182,23 +160,19 @@ export function DaemonPresenceEntry() {
   );
 }
 
-// The popover body: a header, a PROMINENT "Open chat" primary action, the shared
-// full roster (online + offline, grouped by the selected lens), and an optional
-// `extraActions` slot (the project-scoped pixel "View activity" affordance is
-// injected here by the pixel bridge). Split out so the 1s tick (which drives
-// running-row elapsed timers) only mounts while the popover is open
-// (PopoverContent is unmounted while closed) — which also scopes the one-shot
-// workgroup fetch to each open session.
+// The popover body: a header, a PROMINENT "Open chat" primary action, and the
+// shared full roster (online + offline, grouped by the selected lens). Split out
+// so the 1s tick (which drives running-row elapsed timers) only mounts while the
+// popover is open (PopoverContent is unmounted while closed) — which also scopes
+// the one-shot workgroup fetch to each open session.
 function EntryPopoverInner({
   connections,
   executionsByConnection,
   onOpenChat,
-  extraActions,
 }: {
   connections: ConnectionView[];
   executionsByConnection: Record<string, ExecutionView[]>;
   onOpenChat: () => void;
-  extraActions?: React.ReactNode;
 }) {
   const t = useTranslations("agentPresence");
   const nowMs = useNowTick();
@@ -225,7 +199,6 @@ function EntryPopoverInner({
         executionsByConnection={executionsByConnection}
         nowMs={nowMs}
       />
-      {extraActions}
     </div>
   );
 }
