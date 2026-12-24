@@ -5,6 +5,7 @@ import { AlertTriangle, RefreshCcw, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { PixelCanvas } from "@/components/pixel-canvas";
+import { Skeleton } from "@/components/ui/skeleton";
 import { workersToSlots } from "@/components/pixel-workspace-workers";
 import { useActiveWorkspaces } from "@/hooks/use-active-workspaces";
 import type { PixelWorkspaceSummary } from "@/services/pixel-workspace.service";
@@ -64,12 +65,15 @@ function WorkspaceTile({ summary }: { summary: PixelWorkspaceSummary }) {
  * - no active workers anywhere → localized global empty state.
  *
  * Tiles are strictly read-only (see {@link WorkspaceTile}). Lazy-mounting
- * offscreen canvases is intentionally NOT done: measurement showed no real
- * rendering cost worth the complexity (per task AC).
+ * offscreen canvases is intentionally NOT done: the grid is bounded by the
+ * number of projects with active workers, so all canvases mount eagerly for
+ * simplicity (per task AC); revisit if grids ever grow large.
  *
  * Lưới Pixel Workspace toàn cục chỉ đọc tại /workspace. Một ô thụ động cho
  * mỗi dự án đang có agent hoạt động, responsive theo mobile. Ô strictly
- * read-only; không lazy-mount canvas vì đo lường cho thấy không cần.
+ * read-only; không lazy-mount canvas vì số dự án có worker đang hoạt động
+ * vốn nhỏ gọn, mount ngay để đơn giản (theo task AC); cân nhắc lại nếu lưới
+ * phình to.
  */
 export function GlobalWorkspaceView() {
   const t = useTranslations("pixelWorkspace");
@@ -86,12 +90,12 @@ export function GlobalWorkspaceView() {
     return (
       <div className="space-y-6">
         <div className="space-y-2">
-          <div className="h-7 w-48 animate-pulse rounded bg-muted" />
-          <div className="h-4 w-72 animate-pulse rounded bg-muted" />
+          <Skeleton className="h-7 w-48" />
+          <Skeleton className="h-4 w-72" />
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {Array.from({ length: 4 }, (_, i) => (
-            <div key={i} className="h-56 animate-pulse rounded-lg bg-muted" />
+            <Skeleton key={i} className="h-56 rounded-lg" />
           ))}
         </div>
       </div>
